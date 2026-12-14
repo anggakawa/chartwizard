@@ -1,0 +1,8 @@
+{
+  "message": "`limit`: Number must be less than or equal to 500",
+  "error": "Unprocessable Entity",
+  "statusCode": 422,
+  "timestamp": "2026-01-05T02:00:00.000Z",
+  "path": "/analysis/running-trade/BBCA?date=2026-01-05&market=RG&orderby=VOLUME&sort=DESC&limit=1000&minimum=100",
+  "requestId": "00000000-0000-4000-8000-000000000000"
+}

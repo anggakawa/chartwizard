@@ -1,0 +1,686 @@
+{
+  "generatedBy": "scripts/fixtures/synth-market.mjs",
+  "presets": [
+    {
+      "id": "popular",
+      "title": "Popular",
+      "subtitle": "What the market is trading today",
+      "icon": "flame",
+      "screens": [
+        {
+          "id": "most-active",
+          "name": "Most Active",
+          "description": "The most traded stocks by average daily value over 20 days.",
+          "filters": [
+            {
+              "metric": "avgValue20",
+              "op": "gte",
+              "value": 10000000000
+            }
+          ],
+          "sort": {
+            "key": "avgValue20",
+            "dir": "desc"
+          },
+          "columns": [
+            "price",
+            "change1d",
+            "volume",
+            "avgValue20",
+            "volRatio20",
+            "marketCap"
+          ]
+        },
+        {
+          "id": "top-gainers",
+          "name": "Top Gainers",
+          "description": "Liquid stocks up 3% or more on the latest day.",
+          "filters": [
+            {
+              "metric": "change1d",
+              "op": "gte",
+              "value": 3
+            },
+            {
+              "metric": "avgValue20",
+              "op": "gte",
+              "value": 1000000000
+            }
+          ],
+          "sort": {
+            "key": "change1d",
+            "dir": "desc"
+          },
+          "columns": [
+            "price",
+            "change1d",
+            "change1w",
+            "volRatio20",
+            "avgValue20",
+            "marketCap"
+          ]
+        },
+        {
+          "id": "top-losers",
+          "name": "Top Losers",
+          "description": "Liquid stocks down 3% or more on the latest day.",
+          "filters": [
+            {
+              "metric": "change1d",
+              "op": "lte",
+              "value": -3
+            },
+            {
+              "metric": "avgValue20",
+              "op": "gte",
+              "value": 1000000000
+            }
+          ],
+          "sort": {
+            "key": "change1d",
+            "dir": "asc"
+          },
+          "columns": [
+            "price",
+            "change1d",
+            "change1w",
+            "volRatio20",
+            "avgValue20",
+            "marketCap"
+          ]
+        },
+        {
+          "id": "unusual-volume",
+          "name": "Unusual Volume",
+          "description": "Latest volume at least 2.5× its 20-day average: something is happening.",
+          "filters": [
+            {
+              "metric": "volRatio20",
+              "op": "gte",
+              "value": 2.5
+            },
+            {
+              "metric": "avgValue20",
+              "op": "gte",
+              "value": 1000000000
+            }
+          ],
+          "sort": {
+            "key": "volRatio20",
+            "dir": "desc"
+          },
+          "columns": [
+            "price",
+            "change1d",
+            "volume",
+            "volMa20",
+            "volRatio20",
+            "avgValue20"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "technical",
+      "title": "Technical",
+      "subtitle": "Follow price and volume",
+      "icon": "trend",
+      "screens": [
+        {
+          "id": "price-momentum",
+          "name": "Price Momentum",
+          "description": "Beat the IHSG over 6 months and 1 year but lagged it over the last month: a leader on a pullback.",
+          "filters": [
+            {
+              "metric": "rs6m",
+              "op": "gte",
+              "value": 0
+            },
+            {
+              "metric": "rs1y",
+              "op": "gte",
+              "value": 0
+            },
+            {
+              "metric": "rs1m",
+              "op": "lte",
+              "value": 0
+            },
+            {
+              "metric": "avgValue20",
+              "op": "gte",
+              "value": 2000000000
+            }
+          ],
+          "sort": {
+            "key": "rs6m",
+            "dir": "desc"
+          },
+          "columns": [
+            "price",
+            "change1m",
+            "rs1m",
+            "rs6m",
+            "rs1y",
+            "avgValue20"
+          ]
+        },
+        {
+          "id": "strong-uptrend",
+          "name": "Strong Uptrend",
+          "description": "Above its 20, 50 and 200-day averages, strongest 3-month gain first.",
+          "filters": [
+            {
+              "metric": "vsMa20",
+              "op": "gte",
+              "value": 0
+            },
+            {
+              "metric": "vsMa50",
+              "op": "gte",
+              "value": 0
+            },
+            {
+              "metric": "vsMa200",
+              "op": "gte",
+              "value": 0
+            },
+            {
+              "metric": "avgValue20",
+              "op": "gte",
+              "value": 2000000000
+            }
+          ],
+          "sort": {
+            "key": "change3m",
+            "dir": "desc"
+          },
+          "columns": [
+            "price",
+            "change3m",
+            "vsMa20",
+            "vsMa50",
+            "vsMa200",
+            "rsi14",
+            "avgValue20"
+          ]
+        },
+        {
+          "id": "near-high",
+          "name": "Near 52-Week High",
+          "description": "Within 3% of the 52-week high, where breakouts start.",
+          "filters": [
+            {
+              "metric": "fromHigh52w",
+              "op": "gte",
+              "value": -3
+            },
+            {
+              "metric": "avgValue20",
+              "op": "gte",
+              "value": 2000000000
+            }
+          ],
+          "sort": {
+            "key": "fromHigh52w",
+            "dir": "desc"
+          },
+          "columns": [
+            "price",
+            "fromHigh52w",
+            "change1m",
+            "change6m",
+            "volRatio20",
+            "avgValue20"
+          ]
+        },
+        {
+          "id": "oversold-uptrend",
+          "name": "Oversold in an Uptrend",
+          "description": "RSI 35 or lower while still above the 200-day average.",
+          "filters": [
+            {
+              "metric": "rsi14",
+              "op": "lte",
+              "value": 35
+            },
+            {
+              "metric": "vsMa200",
+              "op": "gte",
+              "value": 0
+            },
+            {
+              "metric": "avgValue20",
+              "op": "gte",
+              "value": 1000000000
+            }
+          ],
+          "sort": {
+            "key": "rsi14",
+            "dir": "asc"
+          },
+          "columns": [
+            "price",
+            "rsi14",
+            "change1w",
+            "vsMa50",
+            "vsMa200",
+            "avgValue20"
+          ]
+        },
+        {
+          "id": "volume-breakout",
+          "name": "Volume Breakout",
+          "description": "Up 2% or more on twice the usual volume, above the 20-day average.",
+          "filters": [
+            {
+              "metric": "volRatio20",
+              "op": "gte",
+              "value": 2
+            },
+            {
+              "metric": "change1d",
+              "op": "gte",
+              "value": 2
+            },
+            {
+              "metric": "vsMa20",
+              "op": "gte",
+              "value": 0
+            },
+            {
+              "metric": "avgValue20",
+              "op": "gte",
+              "value": 1000000000
+            }
+          ],
+          "sort": {
+            "key": "volRatio20",
+            "dir": "desc"
+          },
+          "columns": [
+            "price",
+            "change1d",
+            "volRatio20",
+            "vsMa20",
+            "fromHigh52w",
+            "avgValue20"
+          ]
+        },
+        {
+          "id": "above-sma20-50",
+          "name": "Above SMA 20 & 50",
+          "description": "Closing above both its 20-day and 50-day simple moving averages.",
+          "filters": [
+            {
+              "metric": "price",
+              "op": "gt",
+              "factor": 1,
+              "other": "sma20"
+            },
+            {
+              "metric": "price",
+              "op": "gt",
+              "factor": 1,
+              "other": "sma50"
+            },
+            {
+              "metric": "avgValue20",
+              "op": "gte",
+              "value": 1000000000
+            }
+          ],
+          "sort": {
+            "key": "change1m",
+            "dir": "desc"
+          },
+          "columns": [
+            "price",
+            "change1m",
+            "sma20",
+            "sma50",
+            "vsMa20",
+            "avgValue20"
+          ]
+        },
+        {
+          "id": "golden-cross",
+          "name": "Golden Cross",
+          "description": "SMA 50 crossed above SMA 200 in the last 5 days and is still above it.",
+          "filters": [
+            {
+              "metric": "sma50",
+              "op": "crossAbove",
+              "factor": 1,
+              "other": "sma200",
+              "days": 5
+            },
+            {
+              "metric": "avgValue20",
+              "op": "gte",
+              "value": 1000000000
+            }
+          ],
+          "sort": {
+            "key": "change1m",
+            "dir": "desc"
+          },
+          "columns": [
+            "price",
+            "sma50",
+            "sma200",
+            "change1m",
+            "change3m",
+            "avgValue20"
+          ]
+        },
+        {
+          "id": "volume-surge",
+          "name": "Volume Surge",
+          "description": "Up on the day on at least twice its 20-day average volume.",
+          "filters": [
+            {
+              "metric": "volume",
+              "op": "gte",
+              "factor": 2,
+              "other": "volMa20"
+            },
+            {
+              "metric": "change1d",
+              "op": "gt",
+              "value": 0
+            },
+            {
+              "metric": "avgValue20",
+              "op": "gte",
+              "value": 1000000000
+            }
+          ],
+          "sort": {
+            "key": "volRatio20",
+            "dir": "desc"
+          },
+          "columns": [
+            "price",
+            "change1d",
+            "volume",
+            "volMa20",
+            "volRatio20",
+            "avgValue20"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "valuation",
+      "title": "Valuation",
+      "subtitle": "Cheap on earnings",
+      "icon": "tag",
+      "screens": [
+        {
+          "id": "low-pe",
+          "name": "Low P/E",
+          "description": "Profitable, liquid stocks priced at 10× earnings or less.",
+          "filters": [
+            {
+              "metric": "pe",
+              "op": "lte",
+              "value": 10
+            },
+            {
+              "metric": "avgValue20",
+              "op": "gte",
+              "value": 2000000000
+            }
+          ],
+          "sort": {
+            "key": "pe",
+            "dir": "asc"
+          },
+          "columns": [
+            "price",
+            "pe",
+            "earningsYield",
+            "marketCap",
+            "change6m",
+            "avgValue20"
+          ]
+        },
+        {
+          "id": "cheap-blue-chips",
+          "name": "Cheap Blue Chips",
+          "description": "Market cap of Rp50 T or more at 15× earnings or less.",
+          "filters": [
+            {
+              "metric": "marketCap",
+              "op": "gte",
+              "value": 50000000000000
+            },
+            {
+              "metric": "pe",
+              "op": "lte",
+              "value": 15
+            }
+          ],
+          "sort": {
+            "key": "pe",
+            "dir": "asc"
+          },
+          "columns": [
+            "price",
+            "marketCap",
+            "pe",
+            "dividendYield",
+            "change1y",
+            "avgValue20"
+          ]
+        },
+        {
+          "id": "value-momentum",
+          "name": "Value Momentum",
+          "description": "P/E of 12 or less that is also beating the IHSG over 3 months.",
+          "filters": [
+            {
+              "metric": "pe",
+              "op": "lte",
+              "value": 12
+            },
+            {
+              "metric": "rs3m",
+              "op": "gte",
+              "value": 0
+            },
+            {
+              "metric": "avgValue20",
+              "op": "gte",
+              "value": 2000000000
+            }
+          ],
+          "sort": {
+            "key": "rs3m",
+            "dir": "desc"
+          },
+          "columns": [
+            "price",
+            "pe",
+            "rs3m",
+            "change3m",
+            "vsMa200",
+            "avgValue20"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dividend",
+      "title": "Dividend",
+      "subtitle": "Stocks that pay you to hold them",
+      "icon": "coins",
+      "screens": [
+        {
+          "id": "high-yield",
+          "name": "High Dividend Yield",
+          "description": "A dividend yield of 5% or more, liquid enough to trade.",
+          "filters": [
+            {
+              "metric": "dividendYield",
+              "op": "gte",
+              "value": 5
+            },
+            {
+              "metric": "avgValue20",
+              "op": "gte",
+              "value": 1000000000
+            }
+          ],
+          "sort": {
+            "key": "dividendYield",
+            "dir": "desc"
+          },
+          "columns": [
+            "price",
+            "dividendYield",
+            "pe",
+            "marketCap",
+            "change1y",
+            "avgValue20"
+          ]
+        },
+        {
+          "id": "dividend-blue-chips",
+          "name": "Dividend Blue Chips",
+          "description": "Rp20 T or more in market cap with a yield of at least 3%.",
+          "filters": [
+            {
+              "metric": "marketCap",
+              "op": "gte",
+              "value": 20000000000000
+            },
+            {
+              "metric": "dividendYield",
+              "op": "gte",
+              "value": 3
+            }
+          ],
+          "sort": {
+            "key": "dividendYield",
+            "dir": "desc"
+          },
+          "columns": [
+            "price",
+            "dividendYield",
+            "marketCap",
+            "pe",
+            "change1y",
+            "avgValue20"
+          ]
+        },
+        {
+          "id": "dividend-uptrend",
+          "name": "Dividend in an Uptrend",
+          "description": "A 4% yield or more on a stock above its 200-day average.",
+          "filters": [
+            {
+              "metric": "dividendYield",
+              "op": "gte",
+              "value": 4
+            },
+            {
+              "metric": "vsMa200",
+              "op": "gte",
+              "value": 0
+            },
+            {
+              "metric": "avgValue20",
+              "op": "gte",
+              "value": 1000000000
+            }
+          ],
+          "sort": {
+            "key": "dividendYield",
+            "dir": "desc"
+          },
+          "columns": [
+            "price",
+            "dividendYield",
+            "vsMa200",
+            "change6m",
+            "pe",
+            "avgValue20"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "size",
+      "title": "Size",
+      "subtitle": "Big caps and small-cap movers",
+      "icon": "building",
+      "screens": [
+        {
+          "id": "big-caps",
+          "name": "Big Caps",
+          "description": "The largest companies on the exchange, Rp100 T and up.",
+          "filters": [
+            {
+              "metric": "marketCap",
+              "op": "gte",
+              "value": 100000000000000
+            }
+          ],
+          "sort": {
+            "key": "marketCap",
+            "dir": "desc"
+          },
+          "columns": [
+            "price",
+            "marketCap",
+            "change1d",
+            "change1y",
+            "pe",
+            "dividendYield"
+          ]
+        },
+        {
+          "id": "small-cap-momentum",
+          "name": "Small-Cap Momentum",
+          "description": "Rp500 bn to Rp5 T in market cap, up 20% or more in 3 months.",
+          "filters": [
+            {
+              "metric": "marketCap",
+              "op": "gte",
+              "value": 500000000000
+            },
+            {
+              "metric": "marketCap",
+              "op": "lte",
+              "value": 5000000000000
+            },
+            {
+              "metric": "change3m",
+              "op": "gte",
+              "value": 20
+            },
+            {
+              "metric": "avgValue20",
+              "op": "gte",
+              "value": 1000000000
+            }
+          ],
+          "sort": {
+            "key": "change3m",
+            "dir": "desc"
+          },
+          "columns": [
+            "price",
+            "marketCap",
+            "change3m",
+            "rs3m",
+            "volRatio20",
+            "avgValue20"
+          ]
+        }
+      ]
+    }
+  ]
+}

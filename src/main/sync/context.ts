@@ -1,0 +1,103 @@
+import type { FlowSource } from '../../shared/foreign-flow';
+import type { Db } from '../db/open';
+import { getSyncState, markDormant, setSyncError } from '../db/sync-state';
+import type { Log } from '../log';
+import { ProviderError } from '../providers/types';
+import { DORMANT_AFTER_DAYS, DORMANT_RECHECK_DAYS } from './config';
+import { addDaysYmd, fromYmd, wibDate } from './dates';
+import type { DataProvider } from '../providers/types';
+
+export type SyncPhase = 'symbols' | 'backfill' | 'daily' | 'catchup' | 'live' | 'foreign' | 'flow';
+
+export type SyncProgress = {
+  phase: SyncPhase;
+  done: number;
+  total: number;
+  /** API calls charged since the run started. */
+  apiCalls: number;
+};
+
+export type SyncDeps = {
+  db: Db;
+  provider: DataProvider;
+  now: () => Date;
+  log: Log;
+  onProgress?: (p: SyncProgress) => void;
+  /** Where foreign flow comes from; without it the foreign-flow step does nothing. */
+  flow?: FlowSource;
+  /** Waits between two foreign-flow requests; default a timer. Tests pass a fake. */
+  sleep?: (ms: number) => Promise<void>;
+};
+
+export type SyncOptions = {
+  /** Limit the run to these stock codes (`JKSE.INDX` is always included). */
+  codes?: readonly string[];
+  /** Also store today's live bars during the session; only a manual Sync now asks for them. */
+  live?: boolean;
+  /** The market's rule for the day still in progress, as `PrepareOptions.provisional`. Default: the WIB rule. */
+  provisional?: (now: Date) => number | null;
+};
+
+/** One run's dependencies plus what the run has done so far. */
+export type SyncCtx = SyncDeps & {
+  opts: SyncOptions;
+  /** Codes that received new or replaced bars. */
+  updated: Set<string>;
+  /** Codes whose complete history was stored in this run. */
+  fullyFetched: Set<string>;
+  /** Codes whose fetch failed in this run; later steps leave them alone. */
+  failed: Set<string>;
+  /** `${code}: ${message}` per failed item, in failure order. */
+  failures: string[];
+  /** Codes found dormant in this run (see `handleItemError`): also in `failed`, never in `failures`. */
+  dormant: string[];
+  callsAtStart: number;
+  /**
+   * What the live update stored: how many stocks and the newest quote time (null when none was today's). Null when the run did
+   * not ask for live bars, or today's final bars were already stored.
+   */
+  live: { count: number; asOf: number | null } | null;
+  /** The foreign-flow step's part of the run message (`foreign flow: 12 days stored`), or null when it has nothing to say. */
+  flowNote: string | null;
+};
+
+export function createCtx(deps: SyncDeps, opts: SyncOptions = {}): SyncCtx {
+  return {
+    ...deps,
+    opts,
+    updated: new Set(),
+    fullyFetched: new Set(),
+    failed: new Set(),
+    failures: [],
+    dormant: [],
+    callsAtStart: deps.provider.callsUsed,
+    live: null,
+    flowNote: null,
+  };
+}
+
+export function report(ctx: SyncCtx, phase: SyncPhase, done: number, total: number): void {
+  ctx.onProgress?.({ phase, done, total, apiCalls: ctx.provider.callsUsed - ctx.callsAtStart });
+}
+
+/**
+ * Records a per-item failure (an `http` or `format` ProviderError) on the code and lets the run go on. Anything else, an
+ * `auth`, `network` or `quota` error included, is rethrown, because it ends the run. A stock whose newest stored bar is more
+ * than `DORMANT_AFTER_DAYS` old has stopped trading: it is marked dormant and left out of the run's failures.
+ */
+export function handleItemError(ctx: SyncCtx, code: string, err: unknown): void {
+  if (!(err instanceof ProviderError) || (err.kind !== 'http' && err.kind !== 'format')) throw err;
+  const now = ctx.now();
+  const lastDate = getSyncState(ctx.db, code)?.lastDate ?? null;
+  if (lastDate !== null && addDaysYmd(lastDate, DORMANT_AFTER_DAYS) < wibDate(now)) {
+    markDormant(ctx.db, code, err.message, now.toISOString());
+    ctx.failed.add(code);
+    ctx.dormant.push(code);
+    ctx.log.info(`${code}: no bars since ${fromYmd(lastDate)}, dormant, checked again in ${DORMANT_RECHECK_DAYS} days: ${err.message}`);
+    return;
+  }
+  setSyncError(ctx.db, code, err.message);
+  ctx.failed.add(code);
+  ctx.failures.push(`${code}: ${err.message}`);
+  ctx.log.warn(`${code}: ${err.message}`);
+}

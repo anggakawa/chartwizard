@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:" />
+    <title>Chartwizard chart image</title>
+    <!-- The MCP chart image page: a hidden 1280×720 window draws one chart per request (render.ts). -->
+    <style>
+      html, body { margin: 0; padding: 0; width: 1280px; height: 720px; overflow: hidden; background: var(--bg, #131722); }
+      body { font: 13px/1.4 -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif; -webkit-font-smoothing: antialiased; }
+      #header {
+        box-sizing: border-box; height: 28px; padding: 0 12px; display: flex; align-items: center; white-space: nowrap;
+        overflow: hidden; color: var(--text-strong, #f0f3fa); font-size: 13px; font-weight: 600;
+        border-bottom: 1px solid var(--border, #2a2e39);
+      }
+      #wrap { position: relative; width: 1280px; height: 692px; }
+      #chart { width: 1280px; height: 692px; }
+      .labels { position: absolute; left: 8px; display: flex; flex-direction: column; gap: 1px; pointer-events: none; z-index: 3; }
+      .label { font-size: 12px; color: var(--text, #d1d4dc); background: var(--overlay, rgba(30, 34, 45, 0.88)); padding: 0 5px; border-radius: 3px; width: max-content; }
+      .label i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }
+    </style>
+  </head>
+  <body>
+    <div id="header"></div>
+    <div id="wrap"><div id="chart"></div></div>
+    <script type="module" src="./render.ts"></script>
+  </body>
+</html>

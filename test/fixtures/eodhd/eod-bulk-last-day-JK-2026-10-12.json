@@ -1,0 +1,58 @@
+[
+  {
+    "code": "BBCA",
+    "exchange_short_name": "JK",
+    "date": "2026-10-12",
+    "open": 3693,
+    "high": 3693,
+    "low": 3653,
+    "close": 3678,
+    "adjusted_close": 3678,
+    "volume": 133145532,
+    "prev_close": 3729,
+    "change": -51,
+    "change_p": -1.37
+  },
+  {
+    "code": "TLKM",
+    "exchange_short_name": "JK",
+    "date": "2026-10-12",
+    "open": 7621,
+    "high": 7659,
+    "low": 7559,
+    "close": 7616,
+    "adjusted_close": 7616,
+    "volume": 57796150,
+    "prev_close": 7560,
+    "change": 56,
+    "change_p": 0.74
+  },
+  {
+    "code": "BBCA",
+    "exchange_short_name": "US",
+    "date": "2026-10-12",
+    "open": 2371,
+    "high": 2381,
+    "low": 2327,
+    "close": 2340,
+    "adjusted_close": 2340,
+    "volume": 114700935,
+    "prev_close": 2349,
+    "change": -9,
+    "change_p": -0.38
+  },
+  {
+    "code": "ASII",
+    "exchange_short_name": "JK",
+    "date": "2026-10-09",
+    "open": 4494,
+    "high": 4544,
+    "low": 4471,
+    "close": 4538,
+    "adjusted_close": 4538,
+    "volume": 32686614,
+    "prev_close": 4456,
+    "change": 82,
+    "change_p": 1.84
+  }
+]

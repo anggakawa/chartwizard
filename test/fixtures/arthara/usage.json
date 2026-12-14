@@ -1,0 +1,51 @@
+{
+  "data": {
+    "limits": {
+      "batch_max": 3,
+      "concurrency": 2,
+      "history_years": 3,
+      "rate_per_min": 60,
+      "rows_per_page": 5000
+    },
+    "period": {
+      "end": "2026-12-16T08:58:32Z",
+      "start": "2026-11-16T08:58:32Z"
+    },
+    "plan": {
+      "code": "api_investor_monthly",
+      "licence": "personal",
+      "name": "Investor (1 month)",
+      "tier": "investor"
+    },
+    "quota": {
+      "families": {
+        "financials": {
+          "limit": 2000,
+          "name": "Financials",
+          "remaining": 2000
+        },
+        "macro": {
+          "limit": 500,
+          "name": "Macro",
+          "remaining": 500
+        },
+        "market": {
+          "limit": 7500,
+          "name": "Market",
+          "remaining": 7500
+        }
+      },
+      "limit": 10000,
+      "remaining": 10000,
+      "resets_at": "2026-12-16T08:58:32Z"
+    },
+    "status": "active"
+  },
+  "meta": {
+    "as_of": null,
+    "cost": 0,
+    "licence": "personal",
+    "next_cursor": null,
+    "request_id": "00000000-0000-4000-8000-000000000001"
+  }
+}

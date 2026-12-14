@@ -1,0 +1,72 @@
+[
+  {
+    "code": "BBCA",
+    "buy_freq": "1",
+    "buy_volume": "100",
+    "buy_value": "162500",
+    "sell_freq": "1",
+    "sell_volume": "600",
+    "sell_value": "975000",
+    "buy_avg": "1625.0000000000",
+    "sell_avg": "1625.0000000000",
+    "net_value": "-812500",
+    "net_volume": "-500",
+    "net_freq": "0"
+  },
+  {
+    "code": "BBRI",
+    "buy_freq": "9",
+    "buy_volume": "8700",
+    "buy_value": "17400000",
+    "sell_freq": "6",
+    "sell_volume": "6300",
+    "sell_value": "12600000",
+    "buy_avg": "2000.0000000000",
+    "sell_avg": "2000.0000000000",
+    "net_value": "4800000",
+    "net_volume": "2400",
+    "net_freq": "3"
+  },
+  {
+    "code": "TLKM",
+    "buy_freq": "0",
+    "buy_volume": "0",
+    "buy_value": "0",
+    "sell_freq": "8",
+    "sell_volume": "7800",
+    "sell_value": "17355000",
+    "buy_avg": "0",
+    "sell_avg": "2225.0000000000",
+    "net_value": "-17355000",
+    "net_volume": "-7800",
+    "net_freq": "-8"
+  },
+  {
+    "code": "ASII",
+    "buy_freq": "8",
+    "buy_volume": "8300",
+    "buy_value": "20542500",
+    "sell_freq": "0",
+    "sell_volume": "0",
+    "sell_value": "0",
+    "buy_avg": "2475.0000000000",
+    "sell_avg": "0",
+    "net_value": "20542500",
+    "net_volume": "8300",
+    "net_freq": "8"
+  },
+  {
+    "code": "BMRI",
+    "buy_freq": "1",
+    "buy_volume": "200",
+    "buy_value": "215000",
+    "sell_freq": "6",
+    "sell_volume": "5800",
+    "sell_value": "6235000",
+    "buy_avg": "1075.0000000000",
+    "sell_avg": "1075.0000000000",
+    "net_value": "-6020000",
+    "net_volume": "-5600",
+    "net_freq": "-5"
+  }
+]

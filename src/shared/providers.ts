@@ -1,0 +1,31 @@
+// The market-data providers the app can sync from. Main maps each id to its adapter in src/main/providers/registry.ts.
+
+/**
+ * `tokenEnv`: the environment variable the sync CLI reads the token from, and the worker's environment drops; null for a
+ * provider that needs no token. `has`: what it supplies besides daily bars, so the window can leave the rest blank and
+ * say why (`fundamentals`: market cap, EPS and dividend yield; `sectors`: each stock's sector; `live`: delayed quotes; `intraday`: 1m to 4h bars).
+ * `experimental`: an unofficial source that may break at any time; the provider list labels it so.
+ */
+export const PROVIDERS = [
+  { id: 'eodhd', name: 'EODHD', tokenEnv: 'EODHD_API_TOKEN', has: { fundamentals: true, sectors: true, live: true, intraday: false }, experimental: false },
+  { id: 'yahoo', name: 'Yahoo Finance', tokenEnv: null, has: { fundamentals: true, sectors: false, live: true, intraday: true }, experimental: true },
+] as const;
+
+/** The provider's name as the provider list shows it: an experimental one says so. */
+export const providerLabel = (p: ProviderInfo): string => (p.experimental ? `${p.name} (experimental, free, may break)` : p.name);
+
+export type ProviderId = (typeof PROVIDERS)[number]['id'];
+export type ProviderInfo = (typeof PROVIDERS)[number];
+
+/** The provider used until the user picks another; the only one before providers were pluggable. */
+export const DEFAULT_PROVIDER: ProviderId = 'eodhd';
+
+export const isProviderId = (x: unknown): x is ProviderId => PROVIDERS.some(p => p.id === x);
+
+export function providerInfo(id: ProviderId): ProviderInfo {
+  const p = PROVIDERS.find(q => q.id === id);
+  if (p === undefined) throw new Error(`Unknown data provider: ${String(id)}`);
+  return p;
+}
+
+export const needsToken = (id: ProviderId): boolean => providerInfo(id).tokenEnv !== null;

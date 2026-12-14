@@ -1,0 +1,220 @@
+// Tests for Settings → Data, rendered without a window: a row a kind of data, its picker and what it shows.
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { expect, it, vi } from 'vitest';
+import type { AppStatus } from '../../../src/shared/ipc';
+import { settingsView as view, type ViewOver } from '../../helpers/settings-view';
+
+// The renderer's api module reads the preload bridge (window.idx) when it loads, and there is no window under Node.
+vi.mock('../../../src/renderer/api', () => ({ api: {} }));
+const { DataSection } = await import('../../../src/renderer/settings/DataSection');
+
+const section = (over: ViewOver = {}, status: AppStatus | null = null): string =>
+  renderToStaticMarkup(createElement(DataSection, { settings: view(over), status, onSettings: () => {} }));
+
+/** The `<select>` with that test id: its opening tag, and its options as `[value, text, selected]`. */
+function select(html: string, testId: string): { tag: string; options: [string, string][]; value: string | null } {
+  const m = new RegExp(`<select[^>]*data-testid="${testId}"[^>]*>(.*?)</select>`, 's').exec(html);
+  if (m === null) throw new Error(`no select ${testId}`);
+  const options: [string, string][] = [];
+  let value: string | null = null;
+  for (const o of m[1].matchAll(/<option value="([^"]*)"( selected="")?>([^<]*)<\/option>/g)) {
+    options.push([o[1], o[3]]);
+    if (o[2]) value = o[1];
+  }
+  return { tag: m[0].slice(0, m[0].indexOf('>') + 1), options, value };
+}
+
+it('draws a row a kind of data, in order, each with its picker', () => {
+  const html = section();
+  const at = ['Prices', 'Foreign flow (estimated)', 'Broker summary and exact foreign flow', 'Order flow'].map(l => html.indexOf(`>${l}<`));
+  expect(at.every(i => i >= 0)).toBe(true);
+  expect([...at].sort((a, b) => a - b)).toEqual(at);
+  for (const id of ['flow-source', 'extra-source', 'orderflow-mode']) expect(html).toContain(`data-testid="${id}"`);
+  expect(html).toContain('aria-label="Data provider"');
+});
+
+it('offers only the providers of each kind, and shows the one chosen', () => {
+  const html = section();
+  expect(select(html, 'extra-source')).toMatchObject({ options: [['arthara', 'Arthara'], ['invezgo', 'Invezgo']], value: 'invezgo' });
+  expect(select(html, 'orderflow-mode')).toMatchObject({ options: [['off', 'Off'], ['invezgo', 'Invezgo']], value: 'invezgo' });
+  expect(select(html, 'flow-source')).toMatchObject({ options: [['off', 'Off'], ['idx', 'idx.co.id']], value: 'off' });
+  expect(select(section({ flowEnabled: true }), 'flow-source').value).toBe('idx');
+  expect(select(section({ orderflowMode: 'off' }), 'orderflow-mode').value).toBe('off');
+});
+
+it('keeps what needs a key disabled without it, and says where to add it', () => {
+  const html = section({ invezgoHasKey: false });
+  expect(select(html, 'orderflow-mode').tag).toContain('disabled');
+  expect(select(html, 'invezgo-mode').tag).toContain('disabled');
+  expect(select(html, 'invezgo-history').tag).toContain('disabled');
+  expect(select(html, 'orderflow-liquid').tag).toContain('disabled');
+  expect(select(html, 'extra-source').tag).not.toContain('disabled');
+  expect(html.match(/Add the Invezgo key under Providers\./g)).toHaveLength(2);
+  expect(select(html, 'extra-source').options[1]).toEqual(['invezgo', 'Invezgo (no key)']);
+  const arthara = section({ artharaHasKey: false, extraSource: 'arthara' });
+  expect(select(arthara, 'extra-source').options[0]).toEqual(['arthara', 'Arthara (no key)']);
+  expect(arthara).toContain('Add the Arthara key under Providers.');
+  expect(select(arthara, 'arthara-brokers-mode').tag).toContain('disabled');
+});
+
+it('enables them with the key', () => {
+  const html = section();
+  for (const id of ['orderflow-mode', 'invezgo-mode', 'invezgo-history', 'orderflow-liquid']) expect(select(html, id).tag).not.toContain('disabled');
+  expect(html).not.toContain('under Providers.');
+});
+
+it('shows the source’s own options and lines only', () => {
+  const invezgo = section();
+  expect(invezgo).toContain('data-testid="invezgo-history"');
+  expect(invezgo).toContain('data-testid="invezgo-stored"');
+  expect(invezgo).not.toContain('data-testid="arthara-history"');
+  const arthara = section({ extraSource: 'arthara' });
+  expect(arthara).toContain('data-testid="arthara-brokers-mode"');
+  expect(arthara).toContain('data-testid="arthara-coverage"');
+  expect(arthara).not.toContain('data-testid="invezgo-mode"');
+});
+
+it('shows what each paid kind of data costs a month', () => {
+  const html = section();
+  expect(html).toMatch(/data-testid="brokers-cost"[^>]*>about 3,990 requests a month \(190 a session\)</);
+  expect(html).toMatch(/data-testid="orderflow-estimate"[^>]*>about 11,466 requests a month \(3 a stock a session\)</);
+  expect(section({ extraSource: 'arthara' })).toMatch(/data-testid="brokers-cost"[^>]*>about 1,500 calls a month</);
+});
+
+it('leaves out the rows this install has no part for', () => {
+  const html = section({ arthara: null, invezgo: null, orderflow: null });
+  expect(html).not.toContain('Broker summary and exact foreign flow');
+  expect(html).not.toContain('>Order flow<');
+  expect(html).toContain('>Prices<');
+  expect(html).toContain('>Foreign flow (estimated)<');
+  // Arthara alone: the row is there, and Invezgo is not offered.
+  const one = section({ invezgo: null, orderflow: null, extraSource: 'arthara' });
+  expect(select(one, 'extra-source').options).toEqual([['arthara', 'Arthara']]);
+});
+
+it('offers the add-on for order flow only with its switch on, and needs no Invezgo key for it', () => {
+  expect(select(section(), 'orderflow-mode').options.map(o => o[0])).toEqual(['off', 'invezgo']);
+  const on = section({ artharaAddonEnabled: true });
+  expect(select(on, 'orderflow-mode')).toMatchObject({
+    options: [['off', 'Off'], ['invezgo', 'Invezgo'], ['artharaAddon', 'Arthara live (add-on)']], value: 'invezgo',
+  });
+  const addon = section({ artharaAddonEnabled: true, orderflowSource: 'artharaAddon', invezgoHasKey: false, extraSource: 'artharaAddon' });
+  expect(select(addon, 'orderflow-mode')).toMatchObject({ value: 'artharaAddon' });
+  expect(select(addon, 'orderflow-mode').options[1]).toEqual(['invezgo', 'Invezgo (no key)']);
+  expect(select(addon, 'orderflow-mode').tag).not.toContain('disabled');
+  expect(addon).toMatch(/data-testid="orderflow-estimate"[^>]*>included with the add-on</);
+  expect(addon).toMatch(/data-testid="orderflow-collection"[^>]*>Every active IDX stock \(700 stocks\) is collected at the close\.</);
+  expect(addon).not.toContain('data-testid="orderflow-options"');
+  expect(addon).not.toContain('data-testid="orderflow-liquid"');
+  expect(addon).not.toContain('data-testid="orderflow-last-run"');
+  expect(addon).not.toContain('Add the Invezgo key under Providers.');
+  // Off is Off, whoever the source is.
+  expect(select(section({ artharaAddonEnabled: true, orderflowSource: 'artharaAddon', orderflowMode: 'off' }), 'orderflow-mode').value).toBe('off');
+  // Without an Invezgo key and without the switch, the row stays as it was: disabled.
+  expect(select(section({ invezgoHasKey: false }), 'orderflow-mode').tag).toContain('disabled');
+});
+
+it('opens Options when the data is on and nothing is stored yet', () => {
+  expect(section({ orderflowStored: 0 })).toMatch(/<details[^>]*open[^>]*data-testid="orderflow-options"/);
+  expect(section({ orderflowStored: 120 })).not.toMatch(/<details[^>]*open[^>]*data-testid="orderflow-options"/);
+  expect(section({ orderflowStored: 0, orderflowMode: 'off' })).not.toMatch(/<details[^>]*open[^>]*data-testid="orderflow-options"/);
+  expect(section()).toContain('data-testid="brokers-options"');
+});
+
+it('holds no key, account or reserve: those are under Providers', () => {
+  const html = section();
+  for (const id of ['invezgo-key', 'arthara-key', 'invezgo-account', 'arthara-account', 'invezgo-reserve', 'arthara-reserve']) {
+    expect(html).not.toContain(`data-testid="${id}"`);
+  }
+});
+
+it('names what the price provider lacks, and that switching starts a sync', () => {
+  const yahoo = section({ provider: 'yahoo' });
+  expect(yahoo).toContain('Yahoo Finance has no sectors (the Sectors tab stays empty).');
+  expect(yahoo).toContain('Switching the provider starts a sync.');
+  expect(section()).not.toContain('has no');
+  const notAgreed = section({ acceptedNotices: [] });
+  expect(notAgreed).toContain('Chartwizard downloads nothing from EODHD until you agree to its data notice.');
+  expect(notAgreed).toContain('Read it under Providers.');
+  // The status says it was agreed to since the settings were read.
+  const since = renderToStaticMarkup(createElement(DataSection, { settings: view({ acceptedNotices: [] }), onSettings: () => {}, noticeAccepted: true }));
+  expect(since).not.toContain('downloads nothing');
+  expect(yahoo).toContain('<option value="yahoo" selected="">Yahoo Finance (experimental, free, may break)</option>');
+  expect(yahoo).toContain('<option value="eodhd">EODHD</option>');
+  expect(section({ hasToken: false, tokenMask: null })).toContain('Add the EODHD token under Providers.');
+  expect(yahoo).not.toContain('token under Providers');
+});
+
+it('the foreign-flow row shows the live status view when a status is given', () => {
+  const idle = { running: false, calls: 0, done: 0, total: 0, lastAttempt: null };
+  const live = {
+    flow: { enabled: true, stored: 15, wanted: 60, through: 20261109, lastAttempt: null },
+    arthara: { ...idle, flowVersion: 0 }, invezgo: idle, orderflow: { ...idle, version: 0 },
+  } as unknown as AppStatus;
+  const html = section({}, live);
+  expect(html).toContain('15 of 60 days, through 2026-11-09.');
+  expect(select(html, 'flow-source').value).toBe('idx');
+  expect(section()).toContain('Off. Chartwizard makes no request to idx.co.id.');
+});
+
+const fund = (source: 'prices' | 'arthara') => ({ source, perRefresh: 281, dueCalls: 281, monthly: 602, toReset: 562, stored: 700, lastAttempt: null });
+
+it('leaves the fundamentals row out while its view is null, and draws it right after Prices', () => {
+  expect(section()).not.toContain('data-testid="data-fundamentals"');
+  const html = section({ fundamentals: fund('prices') });
+  expect(html).toContain('data-testid="data-fundamentals"');
+  expect(html.indexOf('>Prices<')).toBeLessThan(html.indexOf('>Fundamentals and sectors<'));
+  expect(html.indexOf('>Fundamentals and sectors<')).toBeLessThan(html.indexOf('>Foreign flow (estimated)<'));
+});
+
+it('shows the stored fundamentals source, with the Arthara cost, status and note', () => {
+  const html = section({ fundamentals: fund('arthara') });
+  expect(select(html, 'fundamentals-source')).toMatchObject({ options: [['prices', 'Same as prices'], ['arthara', 'Arthara']], value: 'arthara' });
+  expect(html).toContain('aria-label="Fundamentals and sectors provider"');
+  expect(html).toMatch(/data-testid="fundamentals-cost"[^>]*>about 602 Financials requests a month</);
+  expect(html).toMatch(/data-testid="fundamentals-status"[^>]*>Read for 700 of 700 stocks\./);
+  expect(html).toContain(
+    'data-testid="fundamentals-sectors">Sectors come from Arthara&#x27;s IDX-IC classification, which is read with the fundamentals when'
+    + ' it is missing or a week old (about 2 Market requests); until it is read the price provider&#x27;s sectors are kept.',
+  );
+  expect(select(section({ fundamentals: fund('prices') }), 'fundamentals-source').value).toBe('prices');
+});
+
+it('with prices picked shows one note and no cost or status', () => {
+  const html = section({ fundamentals: fund('prices'), provider: 'yahoo' });
+  expect(html).not.toContain('data-testid="fundamentals-cost"');
+  expect(html).not.toContain('data-testid="fundamentals-status"');
+  expect(html).toContain('Yahoo Finance has no sectors (the Sectors tab stays empty).');
+});
+
+it('words a missing Arthara key as the brokers picker does', () => {
+  const html = section({ fundamentals: fund('arthara'), artharaHasKey: false });
+  expect(select(html, 'fundamentals-source').options[1]).toEqual(['arthara', 'Arthara (no key)']);
+  expect(html).toMatch(/data-testid="fundamentals-cost"[^>]*>Add the Arthara key under Providers\.</);
+  expect(html).toContain('Until then the price provider&#x27;s figures are used.');
+  expect(html).not.toContain('data-testid="fundamentals-status"');
+  expect(html).not.toContain('IDX-IC');
+});
+
+it('treats a missing Arthara part as no key', () => {
+  const html = section({ fundamentals: fund('arthara'), arthara: null });
+  expect(html).toMatch(/data-testid="fundamentals-cost"[^>]*>Add the Arthara key under Providers\.</);
+});
+
+it('offers the "Intraday prices" choice only while the developer switch is on, and credits the add-on when it is chosen', () => {
+  expect(section()).not.toContain('data-testid="intraday-source"');
+  expect(section({ intradaySource: 'artharaAddon' })).not.toContain('Data: Arthara');
+  const on = section({ artharaAddonEnabled: true });
+  expect(select(on, 'intraday-source')).toMatchObject({ options: [['yahoo', 'Yahoo Finance'], ['artharaAddon', 'Arthara live (add-on)']], value: 'yahoo' });
+  expect(on).not.toContain('data-testid="intraday-credit"');
+  const addon = section({ artharaAddonEnabled: true, intradaySource: 'artharaAddon' });
+  expect(select(addon, 'intraday-source').value).toBe('artharaAddon');
+  expect(addon).toMatch(/data-testid="intraday-credit"[^>]*>Data: Arthara</);
+});
+
+it('offers the add-on as a brokers source only while the developer switch is on', () => {
+  expect(select(section(), 'extra-source').options.map(o => o[0])).toEqual(['arthara', 'invezgo']);
+  const on = section({ artharaAddonEnabled: true, extraSource: 'artharaAddon' });
+  expect(select(on, 'extra-source')).toMatchObject({ options: [['arthara', 'Arthara'], ['invezgo', 'Invezgo'], ['artharaAddon', 'Arthara live (add-on)']], value: 'artharaAddon' });
+});

@@ -1,0 +1,107 @@
+import { describe, expect, it } from 'vitest';
+import { createEmptyPaperState, placeOrder } from '../../src/shared/paper-engine';
+import { evaluateBars, isBarAfter, type OhlcBar } from '../../src/shared/paper-eval';
+
+let seq = 0;
+const idGen = () => `ev-${++seq}`;
+
+describe('paper bar evaluator', () => {
+  it('compares daily and intraday bar keys cleanly via isBarAfter', () => {
+    expect(isBarAfter(20261102, 20261101)).toBe(true);
+    expect(isBarAfter(20261101, 20261101)).toBe(false);
+    expect(isBarAfter(202611011015, 202611011000)).toBe(true);
+    expect(isBarAfter(202611011000, 202611011000)).toBe(false);
+    // Intraday bar on the same day as a daily evaluation is NOT after it; next day is.
+    expect(isBarAfter(202611011500, 20261101)).toBe(false);
+    expect(isBarAfter(202611020900, 20261101)).toBe(true);
+    expect(isBarAfter(20261101, 202611011500)).toBe(false);
+    expect(isBarAfter(20261102, 202611011500)).toBe(true);
+  });
+
+  it('applies conservative SL-before-TP tie-break when a single bar touches both levels', () => {
+    let s = createEmptyPaperState(1000);
+    s = placeOrder(s, {
+      code: 'BBCA', side: 'buy', orderType: 'market', qty: 1000, price: 9000, currentPrice: 9000, barTime: 20261101,
+      sl: 8800, tp: 9400,
+    }, { idGen });
+
+    const bars: OhlcBar[] = [
+      { t: 20261101, o: 9000, h: 9500, l: 8500, c: 9000 }, // same bar as open: ignored!
+      { t: 20261102, o: 9000, h: 9500, l: 8700, c: 9300 }, // touches both SL (8800) and TP (9400) -> SL wins
+    ];
+    const res = evaluateBars(s, 'BBCA', bars, { idGen });
+    expect(res.events).toHaveLength(1);
+    expect(res.events[0]).toMatchObject({ kind: 'sl', price: 8800, barTime: 20261102 });
+    expect(res.state.positions).toHaveLength(0);
+    expect(res.state.trades[0]).toMatchObject({ exitPrice: 8800, exitReason: 'sl', netPnl: -200_000 });
+  });
+
+  it('fills gap-through SL and TP at the bar open', () => {
+    let s = createEmptyPaperState(1000);
+    s = placeOrder(s, {
+      code: 'AAPL.US', side: 'buy', orderType: 'market', qty: 10, price: 200, currentPrice: 200, barTime: 20261101,
+      sl: 190, tp: 220,
+    }, { idGen });
+    const res = evaluateBars(s, 'AAPL.US', [{ t: 20261102, o: 185, h: 195, l: 180, c: 192 }], { idGen });
+    expect(res.events[0]).toMatchObject({ kind: 'sl', price: 185 });
+    expect(res.state.trades[0].exitPrice).toBe(185);
+  });
+
+  it('mirrors SL/TP checks for Short positions', () => {
+    let s = createEmptyPaperState(1000);
+    s = placeOrder(s, {
+      code: 'ETH-USD.CC', side: 'sell', orderType: 'market', qty: 2, price: 3000, currentPrice: 3000, barTime: 20261101,
+      sl: 3150, tp: 2700,
+    }, { idGen });
+    const res = evaluateBars(s, 'ETH-USD.CC', [
+      { t: 20261102, o: 2990, h: 3100, l: 2800, c: 2850 },
+      { t: 20261103, o: 2840, h: 2860, l: 2680, c: 2720 }, // hits TP at 2700
+    ], { idGen });
+    expect(res.events[0]).toMatchObject({ kind: 'tp', price: 2700, barTime: 20261103 });
+    expect(res.state.trades[0].netPnl).toBeCloseTo(600, 4);
+  });
+
+  it('triggers pending Buy Limit and attaches its SL/TP for subsequent bars', () => {
+    let s = createEmptyPaperState(1000);
+    s = placeOrder(s, {
+      code: 'AAPL.US', side: 'buy', orderType: 'limit', qty: 10, price: 190, currentPrice: 200, barTime: 20261101,
+      sl: 180, tp: 210,
+    }, { idGen });
+    const bars: OhlcBar[] = [
+      { t: 20261102, o: 198, h: 202, l: 192, c: 196 }, // not low enough
+      { t: 20261103, o: 195, h: 196, l: 188, c: 193 }, // fills Buy Limit @ 190
+      { t: 20261104, o: 194, h: 212, l: 193, c: 211 }, // hits attached TP @ 210
+    ];
+    const res = evaluateBars(s, 'AAPL.US', bars, { idGen });
+    expect(res.events.map(e => [e.kind, e.price, e.barTime])).toEqual([
+      ['limit', 190, 20261103],
+      ['tp', 210, 20261104],
+    ]);
+    expect(res.state.orders).toHaveLength(0);
+    expect(res.state.positions).toHaveLength(0);
+    expect(res.state.trades[0].netPnl).toBeCloseTo(200, 4);
+  });
+
+  it('is idempotent and has no lookahead when bars after an exit change', () => {
+    let s = createEmptyPaperState(1000);
+    s = placeOrder(s, {
+      code: 'BBCA', side: 'buy', orderType: 'market', qty: 100, price: 9000, currentPrice: 9000, barTime: 20261101,
+      sl: 8700, tp: 9500,
+    }, { idGen });
+    const barsA: OhlcBar[] = [
+      { t: 20261102, o: 9050, h: 9600, l: 9000, c: 9550 },
+      { t: 20261103, o: 5000, h: 5000, l: 4000, c: 4000 },
+    ];
+    const barsB: OhlcBar[] = [
+      { t: 20261102, o: 9050, h: 9600, l: 9000, c: 9550 },
+    ];
+    const a = evaluateBars(s, 'BBCA', barsA, { idGen });
+    const b = evaluateBars(s, 'BBCA', barsB, { idGen });
+    expect(a.state.trades[0].exitPrice).toBe(b.state.trades[0].exitPrice);
+    expect(a.state.trades[0].netPnl).toBe(b.state.trades[0].netPnl);
+
+    // Re-evaluating the same bars again produces zero duplicate events.
+    const again = evaluateBars(a.state, 'BBCA', barsA, { idGen });
+    expect(again.events).toHaveLength(0);
+  });
+});

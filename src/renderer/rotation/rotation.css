@@ -1,0 +1,350 @@
+/* Broker flow tab. Buttons, the segmented control and sortable headings come from ../styles.css. */
+
+.rotation-tab {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  background: var(--surface);
+}
+
+.br-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.br-head h1 {
+  margin: 0;
+  color: var(--text-strong);
+  font-size: 18px;
+}
+
+.br-asof,
+.br-muted {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.br-spacer {
+  flex: 1;
+}
+
+.br-empty,
+.br-none {
+  padding: 32px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.br-empty p {
+  max-width: 520px;
+  margin: 0 auto 12px;
+}
+
+.br-none {
+  margin: 0;
+  padding: 12px 16px;
+  text-align: left;
+}
+
+.br-crumb {
+  padding: 10px 16px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.br-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+}
+
+.br-filter {
+  width: 220px;
+  height: 30px;
+  padding: 0 8px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  font: inherit;
+}
+
+.br-scroll {
+  overflow-x: auto;
+}
+
+/* A list fills the tab and scrolls under its own headings, so the footnote stays in view. */
+.rotation-tab > .br-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.br-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.br-table th,
+.br-table td {
+  padding: 6px 10px;
+  white-space: nowrap;
+  text-align: left;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.br-table th {
+  height: 34px;
+  padding-top: 0;
+  padding-bottom: 0;
+  background: var(--panel-2);
+  border-bottom-color: var(--border);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.br-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.br-table th.num .th-sort {
+  margin-left: auto;
+}
+
+.br-rows th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.br-rows tbody tr {
+  cursor: pointer;
+}
+
+.br-rows tbody tr:hover,
+.br-rows tbody tr:focus-visible {
+  background: var(--panel);
+  outline: none;
+}
+
+.rotation-tab .up {
+  color: var(--bull-text);
+}
+
+.rotation-tab .down {
+  color: var(--bear-text);
+}
+
+.br-code {
+  display: inline-block;
+  min-width: 3.4em;
+  margin-right: 10px;
+  color: var(--text-strong);
+  font-weight: 700;
+}
+
+.br-name {
+  display: inline-block;
+  max-width: 200px;
+  margin-left: 8px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+
+.br-code + .br-name {
+  margin-left: 0;
+}
+
+.br-link {
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-text);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.br-link:hover:not(:disabled) {
+  background: none;
+  text-decoration: underline;
+}
+
+.br-self {
+  color: var(--text-strong);
+  text-decoration: underline;
+}
+
+.br-dot {
+  margin: 0 6px;
+  color: var(--muted);
+}
+
+.br-spark {
+  display: block;
+}
+
+.br-bar-up {
+  fill: var(--bull);
+}
+
+.br-bar-down {
+  fill: var(--bear);
+}
+
+.br-surge {
+  fill: var(--warn);
+}
+
+.br-line-up,
+.br-line-down {
+  fill: none;
+  stroke-width: 1.5;
+}
+
+.br-line-up {
+  stroke: var(--bull);
+}
+
+.br-line-down {
+  stroke: var(--bear);
+}
+
+.br-page {
+  padding: 12px 16px 0;
+}
+
+.br-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 28px;
+  padding: 12px 14px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.br-stat b {
+  display: block;
+  color: var(--text-strong);
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.br-stat > span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.br-moves {
+  flex-basis: 100%;
+  line-height: 1.8;
+}
+
+.br-section h2 {
+  margin: 22px 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.br-section .br-scroll {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.br-section .br-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.br-lines {
+  margin: 0;
+  padding: 10px 14px 10px 32px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  line-height: 1.6;
+}
+
+.br-lines li {
+  margin: 3px 0;
+}
+
+.br-chip {
+  display: inline-block;
+  margin-right: 4px;
+  padding: 1px 8px;
+  background: var(--hover);
+  border-radius: 10px;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.br-chip-a {
+  background: color-mix(in srgb, var(--bull) 22%, transparent);
+  color: var(--bull-text);
+}
+
+.br-chip-b {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.br-chip-warn {
+  color: var(--warn-text);
+}
+
+.br-more {
+  margin-top: 8px;
+}
+
+.br-more summary {
+  padding: 4px 0;
+  color: var(--accent-text);
+  cursor: pointer;
+}
+
+.br-note {
+  margin: 8px 0 0;
+  padding: 8px 14px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.br-tier {
+  margin-bottom: 12px;
+}
+
+.br-tier h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.br-foot,
+.br-limits {
+  margin: 12px 16px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.br-foot {
+  margin: 10px 0 0;
+}

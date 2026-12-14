@@ -1,0 +1,47 @@
+[
+  {
+    "Code": "BBCA",
+    "Name": "Bank Central Asia Tbk",
+    "Country": "Indonesia",
+    "Exchange": "JK",
+    "Currency": "IDR",
+    "Type": "Common Stock",
+    "Isin": "ID1000109507"
+  },
+  {
+    "Code": "TLKM",
+    "Name": "Telkom Indonesia (Persero) Tbk",
+    "Country": "Indonesia",
+    "Exchange": "JK",
+    "Currency": "IDR",
+    "Type": "Common Stock",
+    "Isin": "ID1000129000"
+  },
+  {
+    "Code": "BBCA",
+    "Name": "BBCA Holdings",
+    "Country": "USA",
+    "Exchange": "US",
+    "Currency": "USD",
+    "Type": "Common Stock",
+    "Isin": null
+  },
+  {
+    "Code": "XETF",
+    "Name": "Example ETF",
+    "Country": "Indonesia",
+    "Exchange": "JK",
+    "Currency": "IDR",
+    "Type": "ETF",
+    "Isin": ""
+  },
+  {
+    "Code": "XWAR",
+    "Name": "Example Warrant",
+    "Country": "Indonesia",
+    "Exchange": "JK",
+    "Currency": "IDR",
+    "Type": "Warrant",
+    "Isin": ""
+  }
+]

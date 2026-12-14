@@ -1,0 +1,51 @@
+{
+  "name": "chartwizard",
+  "version": "0.8.0",
+  "description": "Chartwizard: IDX charting and pattern scanner",
+  "author": "anggakawa",
+  "private": true,
+  "type": "module",
+  "main": "./out/main/index.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "setup": "npm ci --ignore-scripts && npm rebuild esbuild && node node_modules/electron/install.js",
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "audit:flavor": "node scripts/audit-flavor.mjs",
+    "audit:boundary": "node scripts/audit-open-core-boundary.mjs",
+    "preview": "electron-vite preview",
+    "dist": "electron-vite build && electron-builder --win nsis --x64 --publish never",
+    "dist:mac": "electron-vite build && electron-builder --mac dmg zip --arm64 --publish never",
+    "dist:linux": "electron-vite build && electron-builder --linux tar.gz --x64 --publish never",
+    "test": "vitest run",
+    "test:smoke": "electron-vite build && playwright test",
+    "typecheck": "tsc --noEmit",
+    "sync:cli": "tsx src/cli/sync-cli.ts"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.64.0",
+    "@types/better-sqlite3": "9.6.0",
+    "@types/node": "22.20.5",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "5.2.0",
+    "electron": "44.9.3",
+    "electron-builder": "26.15.3",
+    "electron-vite": "5.0.0",
+    "lightweight-charts": "5.2.1",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2",
+    "vite": "7.3.7",
+    "vitest": "5.0.4"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "better-sqlite3": "13.0.3",
+    "electron-updater": "6.8.10",
+    "zod": "4.6.7"
+  }
+}

@@ -1,0 +1,54 @@
+appId: local.idxchart.app
+# Renamed from IDX Chart. Keep appId as it is: the installer keys its uninstall entry on it, so it finds the earlier install.
+# The data folder stays %APPDATA%\idx-chart (src/main/paths.ts), so the data and licence carry over.
+productName: Chartwizard
+directories:
+  output: dist
+  buildResources: build
+files:
+  - out/**
+  - package.json
+extraResources:
+  - from: THIRD_PARTY_NOTICES.md
+    to: THIRD_PARTY_NOTICES.md
+asarUnpack:
+  - node_modules/better-sqlite3/**
+npmRebuild: false
+win:
+  # Rendered from build/icon.svg by scripts/render-icon.mjs; electron-builder makes the .ico from it.
+  icon: build/icon.png
+  target:
+    - target: nsis
+      arch: [x64]
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false
+  # The installer carries the name of its release asset (Chartwizard-Setup-0.3.0.exe), and latest.yml names it the same way.
+  artifactName: Chartwizard-Setup-${version}.${ext}
+mac:
+  # Unsigned trial builds only. Gatekeeper will warn; no Apple Developer ID yet.
+  icon: build/icon.png
+  category: public.app-category.finance
+  target:
+    - target: dmg
+      arch: [arm64]
+    - target: zip
+      arch: [arm64]
+  artifactName: Chartwizard-${version}-mac-${arch}.${ext}
+linux:
+  # The headless VPS build only (docs/superpowers/specs/2026-11-03-headless-vps-design.md): not published, no auto-update.
+  icon: build/icon.png
+  category: Finance
+  executableName: chartwizard
+  target:
+    - target: tar.gz
+      arch: [x64]
+  artifactName: Chartwizard-${version}-linux-${arch}.${ext}
+# Where installed copies look for updates: the public releases repo. It is written into the app as app-update.yml.
+# `npm run dist` builds with --publish never, so nothing is uploaded; each release is made by hand (see README.md, "Releasing").
+publish:
+  provider: github
+  owner: anggakawa
+  repo: chartwizard-releases

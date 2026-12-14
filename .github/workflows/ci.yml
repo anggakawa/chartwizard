@@ -1,0 +1,95 @@
+name: CI
+
+# The public chartwizard repository: typecheck and test the core, build every flavor, and scan for secrets.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A new push to the same ref supersedes the run already in flight.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Typecheck, test, boundary audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm run setup
+
+      # Only in the private monorepo, which still holds server/; the public repo has no server/ and skips this.
+      - name: Install server dependencies
+        if: hashFiles('server/package-lock.json') != ''
+        run: npm --prefix server ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test
+
+      - name: Boundary audit
+        run: npm run audit:boundary
+
+  build:
+    name: Build (${{ matrix.flavor }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        flavor: [community, commercial, arthara]
+    env:
+      BUILD_FLAVOR: ${{ matrix.flavor }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm run setup
+
+      - name: Build
+        run: npm run build
+
+      - name: Flavor audit
+        run: npm run audit:flavor
+
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # Scan the whole history, not just the merge commit.
+          fetch-depth: 0
+
+      - name: gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # gitleaks-action reads its config from this variable; it has no config-path input.
+          GITLEAKS_CONFIG: .gitleaks.toml

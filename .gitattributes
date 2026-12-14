@@ -1,0 +1,2 @@
+# Linux units and scripts run on the VPS: LF whatever the checkout.
+deploy/*.service text eol=lf

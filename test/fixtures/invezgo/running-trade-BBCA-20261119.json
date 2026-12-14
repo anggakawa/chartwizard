@@ -1,0 +1,82 @@
+{
+  "totalPage": 28,
+  "page": 1,
+  "nextPage": 2,
+  "data": [
+    {
+      "order_id": 202611190000000000,
+      "buy_order_id": 400,
+      "sell_order_id": 13000,
+      "board": "RG",
+      "time": "08:58:00",
+      "price": 5600,
+      "volume": 500000,
+      "buyer": "AE",
+      "seller": "AB",
+      "buyer_dom": "F",
+      "seller_dom": "D",
+      "type": "SELL",
+      "avg_price": 5592.42
+    },
+    {
+      "order_id": 202611190000001000,
+      "buy_order_id": 407,
+      "sell_order_id": 13011,
+      "board": "RG",
+      "time": "09:02:17",
+      "price": 5625,
+      "volume": 300000,
+      "buyer": "BX",
+      "seller": "AM",
+      "buyer_dom": "F",
+      "seller_dom": "D",
+      "type": "BUY",
+      "avg_price": 5632.57
+    },
+    {
+      "order_id": 202611190000002000,
+      "buy_order_id": 414,
+      "sell_order_id": 13022,
+      "board": "RG",
+      "time": "09:15:07",
+      "price": 5650,
+      "volume": 150000,
+      "buyer": "AP",
+      "seller": "BU",
+      "buyer_dom": "F",
+      "seller_dom": "F",
+      "type": "BUY",
+      "avg_price": 5642.02
+    },
+    {
+      "order_id": 202611190000003000,
+      "buy_order_id": 421,
+      "sell_order_id": 13033,
+      "board": "RG",
+      "time": "10:31:44",
+      "price": 5675,
+      "volume": 50000,
+      "buyer": "AL",
+      "seller": "BI",
+      "buyer_dom": "D",
+      "seller_dom": "F",
+      "type": "SELL",
+      "avg_price": 5681.77
+    },
+    {
+      "order_id": 202611190000004000,
+      "buy_order_id": 428,
+      "sell_order_id": 13044,
+      "board": "RG",
+      "time": "14:02:59",
+      "price": 5600,
+      "volume": 1200,
+      "buyer": "BA",
+      "seller": "AW",
+      "buyer_dom": "F",
+      "seller_dom": "F",
+      "type": "UNKNOWN",
+      "avg_price": 5605.65
+    }
+  ]
+}

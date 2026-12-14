@@ -1,0 +1,18 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "types": ["node", "electron-vite/node", "vite/client"],
+    "strict": true,
+    "noEmit": true,
+    "isolatedModules": true,
+    "skipLibCheck": true,
+    "paths": {
+      "@flavor-addons": ["./src/main/addons/flavors/active.ts"]
+    }
+  },
+  "include": ["src", "test", "vitest.config.ts", "electron.vite.config.ts", "playwright.config.ts"]
+}

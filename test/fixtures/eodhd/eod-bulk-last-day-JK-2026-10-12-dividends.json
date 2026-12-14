@@ -1,0 +1,26 @@
+[
+  {
+    "code": "BBCA",
+    "exchange": "JK",
+    "date": "2026-10-12",
+    "dividend": "55.00000",
+    "currency": "IDR",
+    "declarationDate": "2026-09-20",
+    "recordDate": "2026-10-13",
+    "paymentDate": "2026-10-30",
+    "period": "Interim",
+    "unadjustedValue": "55.0000000000"
+  },
+  {
+    "code": "BBRI",
+    "exchange": "JK",
+    "date": "2026-10-09",
+    "dividend": "100",
+    "currency": "IDR",
+    "declarationDate": null,
+    "recordDate": null,
+    "paymentDate": null,
+    "period": null,
+    "unadjustedValue": "100"
+  }
+]

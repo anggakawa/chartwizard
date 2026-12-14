@@ -1,0 +1,25 @@
+# Secret scan for the public chartwizard repository. Extends the default gitleaks rules with the vendor/signing env
+# names this codebase uses, and allowlists the licence verifier's *public* keys (never a private half).
+title = "chartwizard public repository"
+
+[extend]
+useDefault = true
+
+# src/main/license/config.ts ships Ed25519 PUBLIC KEY blocks by design. Keep the allowlist to lines carrying that marker so
+# any other secret in the same file still fails the scan.
+[allowlist]
+description = "Licence verification public keys in src/main/license/config.ts"
+paths = ['''src/main/license/config\.ts''']
+regexTarget = "line"
+regexes = ['''-----BEGIN PUBLIC KEY-----''']
+condition = "AND"
+
+[[rules]]
+id = "arthara-invezgo-api-key"
+description = "Arthara or Invezgo API key assignment"
+regex = '''(ARTHARA_API_KEY|INVEZGO_API_KEY)\s*[=:]\s*['"]?[A-Za-z0-9_-]{12,}'''
+
+[[rules]]
+id = "registry-signing-key"
+description = "Add-on registry signing key assignment"
+regex = '''(REGISTRY_SIGNING_KEY|SIGNING_KEY)\s*[=:]\s*['"]?[A-Za-z0-9+/_=-]{8,}'''

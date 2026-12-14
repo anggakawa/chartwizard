@@ -1,0 +1,89 @@
+/* The rule builder shared by the Screener editor and the Scanner's filters */
+
+.sf-rules {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sf-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sf-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* A row wraps where its items' bases no longer fit, so the selects start small and grow to their width: a narrow window
+   keeps a rule on one line as long as it can. */
+.sf-row select {
+  flex: 1 1 96px;
+  width: auto;
+  max-width: 190px;
+}
+
+.sf-row select.sf-op {
+  flex: 1 1 64px;
+  max-width: 120px;
+}
+
+.sf-row .input-affix input[type='text'] {
+  width: 6em;
+}
+
+.sf-row input.sf-factor {
+  width: 5em;
+  text-align: right;
+}
+
+.sf-row input[aria-invalid='true'] {
+  border-color: var(--bear);
+}
+
+.sf-times {
+  color: var(--muted);
+}
+
+.sf-days {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+
+.sf-days input[type='text'] {
+  width: 3.5em;
+  text-align: right;
+}
+
+.sf-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.sf-add-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sf-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  border-style: dashed;
+  background: none;
+  color: var(--muted);
+}
+
+.sf-add:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}

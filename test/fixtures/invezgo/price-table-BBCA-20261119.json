@@ -1,0 +1,37 @@
+[
+  {
+    "price": 5300,
+    "buy_volume": 1500,
+    "sell_volume": 0,
+    "buy_freq": 1,
+    "sell_freq": 0
+  },
+  {
+    "price": 5325,
+    "buy_volume": 1100,
+    "sell_volume": 1000,
+    "buy_freq": 2,
+    "sell_freq": 8
+  },
+  {
+    "price": 5350,
+    "buy_volume": 1000,
+    "sell_volume": 100,
+    "buy_freq": 4,
+    "sell_freq": 6
+  },
+  {
+    "price": 5375,
+    "buy_volume": 0,
+    "sell_volume": 200,
+    "buy_freq": 0,
+    "sell_freq": 2
+  },
+  {
+    "price": 5400,
+    "buy_volume": 700,
+    "sell_volume": 2000,
+    "buy_freq": 9,
+    "sell_freq": 1
+  }
+]

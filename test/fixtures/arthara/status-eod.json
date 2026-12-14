@@ -1,0 +1,35 @@
+{
+  "data": {
+    "datasets": [
+      {
+        "as_of": "2026-11-13",
+        "dataset": "prices_daily",
+        "ready": false
+      },
+      {
+        "as_of": "2026-11-13",
+        "dataset": "broker_summary",
+        "ready": false
+      },
+      {
+        "as_of": "2026-11-13",
+        "dataset": "foreign_flow",
+        "ready": false
+      }
+    ],
+    "expected_by": "19:00",
+    "next_session": "2026-11-17",
+    "ready": false,
+    "session": "2026-11-16",
+    "timezone": "Asia/Jakarta",
+    "today": "2026-11-16",
+    "trading_day": true
+  },
+  "meta": {
+    "as_of": "2026-11-13",
+    "cost": 0,
+    "licence": "personal",
+    "next_cursor": null,
+    "request_id": "00000000-0000-4000-8000-000000000002"
+  }
+}

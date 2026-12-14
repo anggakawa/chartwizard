@@ -1,0 +1,611 @@
+/* Settings tab: left sticky sidebar + categorized scrollable cards. Controls and colours come from ../styles.css. */
+
+.settings-tab {
+  flex: 1;
+  min-height: 0;
+  background: var(--canvas);
+}
+
+.settings-layout {
+  display: flex;
+  overflow: hidden;
+}
+
+/* Left sidebar navigation */
+.settings-nav {
+  flex: 0 0 232px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 12px 20px;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+}
+
+.settings-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.settings-search input[type='search'] {
+  width: 100%;
+  padding-right: 26px;
+  background: var(--bg);
+}
+
+.settings-search-clear {
+  position: absolute;
+  right: 4px;
+  padding: 0 6px;
+  height: 22px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+}
+
+.settings-search-clear:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text-strong);
+}
+
+.settings-nav-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.settings-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settings-nav-group-title {
+  padding: 0 10px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.settings-nav-item {
+  width: 100%;
+  justify-content: space-between;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+}
+
+.settings-nav-item:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text-strong);
+}
+
+.settings-nav-item.active {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.settings-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.settings-dot--ok {
+  background: var(--bull);
+}
+
+/* Right scrollable content pane */
+.settings-content {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 28px 48px;
+}
+
+.settings-overview {
+  max-width: 920px;
+  margin: 0 auto 20px;
+}
+
+.settings-overview-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.settings-overview-head h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.settings-overview-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 10px;
+}
+
+.settings-overview-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  text-align: left;
+}
+
+.settings-overview-card:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--panel-2);
+}
+
+.settings-overview-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.settings-group {
+  max-width: 920px;
+  margin: 0 auto 22px;
+}
+
+.settings-group-heading {
+  margin: 4px 4px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.settings-anchor {
+  scroll-margin-top: 16px;
+}
+
+.settings-section {
+  max-width: 920px;
+  margin: 0 auto 14px;
+  padding: 14px 20px 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.settings-section h2 {
+  margin: 0 0 8px;
+  color: var(--text-strong);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.settings-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.settings-section-head h2 {
+  margin: 0;
+}
+
+.settings-section p {
+  margin: 6px 0;
+}
+
+.settings-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.settings-status {
+  color: var(--text-strong);
+}
+
+/* Badges / status pills */
+.settings-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.settings-badge--ok {
+  background: color-mix(in srgb, var(--bull) 16%, transparent);
+  color: var(--bull-text);
+}
+
+.settings-badge--warn {
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+  color: var(--warn-text);
+}
+
+.settings-badge--danger {
+  background: color-mix(in srgb, var(--bear) 16%, transparent);
+  color: var(--bear-text);
+}
+
+.settings-badge--accent {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.settings-badge--muted {
+  background: var(--pill-bg);
+  color: var(--muted);
+}
+
+/* Account & Entitlements */
+.account-identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  margin: 6px 0 10px;
+  color: var(--text-strong);
+}
+
+.entitlement-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0 12px;
+}
+
+.entitlement-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--bg);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius);
+}
+
+.account-privacy {
+  margin-top: 12px;
+}
+
+.payment-methods-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.payment-method-card {
+  padding: 12px 14px;
+  background: var(--bg);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius);
+}
+
+.payment-method-card--primary {
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--border));
+}
+
+.payment-order-card {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius);
+}
+
+.btn-danger-ghost {
+  color: var(--bear-text);
+  border-color: color-mix(in srgb, var(--bear) 35%, var(--border));
+}
+
+.btn-danger-ghost:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--bear) 14%, transparent);
+  border-color: var(--bear);
+}
+
+/* Add-ons & Marketplace cards */
+.addon-subsection {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.addon-subsection-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.addon-subsection-head h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.addon-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.addon-card {
+  padding: 12px 14px;
+  background: var(--bg);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius);
+}
+
+.addon-card--catalog {
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
+}
+
+.addon-card-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.addon-card-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-strong);
+}
+
+.addon-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.addon-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+@media (max-width: 860px) {
+  .settings-layout {
+    flex-direction: column;
+  }
+
+  .settings-nav {
+    flex: 0 0 auto;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+    padding: 10px 14px;
+    gap: 8px;
+  }
+
+  .settings-nav-groups {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: 6px;
+    padding-bottom: 2px;
+  }
+
+  .settings-nav-group {
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .settings-nav-group-title {
+    display: none;
+  }
+
+  .settings-nav-item {
+    width: auto;
+    white-space: nowrap;
+    padding: 4px 10px;
+  }
+
+  .settings-content {
+    padding: 16px 16px 32px;
+  }
+}
+
+.settings-tab input[type='password'] {
+  width: 26em;
+}
+
+.settings-note,
+.threshold-default {
+  color: var(--muted);
+}
+
+.settings-error,
+.field-error {
+  color: var(--bear);
+}
+
+.settings-section details {
+  border-top: 1px solid var(--border-soft);
+}
+
+.settings-section summary {
+  padding: 9px 0;
+  cursor: pointer;
+  color: var(--text);
+  font-weight: 600;
+  text-transform: capitalize;
+}
+
+.settings-section summary:hover {
+  color: var(--text-strong);
+}
+
+.threshold-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(400px, 1fr));
+  gap: 8px 28px;
+  margin: 4px 0 14px;
+}
+
+/* name, box, default; an error takes a row of its own */
+.threshold-grid label {
+  display: grid;
+  grid-template-columns: minmax(8em, 1fr) 8em 10em;
+  align-items: center;
+  column-gap: 10px;
+}
+
+.threshold-grid input[type='text'] {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+.threshold-grid .threshold-default {
+  font-size: 12px;
+}
+
+.threshold-grid .field-error {
+  grid-column: 1 / -1;
+  font-size: 12px;
+}
+
+.notices {
+  max-height: 320px;
+  overflow: auto;
+  padding: 10px 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
+.settings-tab a,
+.settings-tab .link-button {
+  color: var(--accent-text);
+}
+
+/* a button that reads as a link */
+.settings-tab .link-button {
+  padding: 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+  font: inherit;
+  text-decoration: underline;
+}
+
+.license-devices {
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* a licence key is read and copied character by character: a fixed-width font keeps 0 apart from O and 1 from I */
+.license-form input[type='text'],
+.license-key {
+  font-family: Consolas, 'Courier New', monospace;
+}
+
+.license-form input[type='text'] {
+  min-width: 22em;
+}
+
+/* the order ID is 32 hex characters, read and pasted like a key */
+.license-claim input[type='text'] {
+  font-family: Consolas, 'Courier New', monospace;
+  min-width: 24em;
+}
+
+.license-claim input[type='email'] {
+  min-width: 16em;
+}
+
+.license-key {
+  color: var(--text-strong);
+  user-select: all;
+}
+
+/* Settings → AI agents (MCP): the snippets are pasted as they are, so they keep their line breaks and are read in a fixed-width font */
+.mcp-snippet pre {
+  margin: 4px 0 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text-strong);
+  font-family: Consolas, 'Courier New', monospace;
+  font-size: 12px;
+  user-select: all;
+}
+
+.mcp-locked .locked-icon {
+  display: inline-flex;
+}
+
+/* Providers and Data: a block a provider, a row a kind of data. */
+.provider-block,
+.data-row {
+  border-top: 1px solid var(--border-soft);
+  padding: 6px 0 4px;
+}
+
+.provider-block h3,
+.data-row h3 {
+  margin: 6px 0 2px;
+  font-size: 1em;
+  font-weight: 600;
+}
+
+.data-row .data-cost {
+  color: var(--muted);
+}
+
+.data-row details {
+  border-top: none;
+  margin-left: 12px;
+}

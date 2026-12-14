@@ -1,0 +1,144 @@
+/* Backtest tab. The filters, summary bar and tables come from ../scanner/scanner.css; this holds only what they lack. */
+
+/* The last column takes the leftover width, so the others sit together instead of spreading out. */
+.backtest-tab .scanner-table th.bt-fill {
+  width: 100%;
+}
+
+.backtest-tab .scanner-table td.up {
+  color: var(--bull-text);
+}
+
+.backtest-tab .scanner-table td.down {
+  color: var(--bear-text);
+}
+
+.backtest-tab .scanner-table tbody tr.selected {
+  background: var(--accent-soft);
+}
+
+/* A row with too few signals to read much into: dimmed, and tagged. */
+.bt-table tbody tr.bt-few td {
+  opacity: 0.55;
+}
+
+.bt-table tbody tr.bt-few:hover td,
+.bt-table tbody tr.bt-few.selected td {
+  opacity: 0.85;
+}
+
+.bt-few-tag {
+  margin-left: 8px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.bt-score .input-affix input {
+  width: 4.5em;
+  height: 28px;
+  padding: 0 4px 0 8px;
+  border: 0;
+  background: none;
+  color: var(--text);
+}
+
+/* The selected row's past signals, under the stats table, with a scroll of their own. */
+.bt-occ {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  max-height: 45%;
+  min-height: 140px;
+  border-top: 1px solid var(--border);
+}
+
+.bt-occ-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--muted);
+}
+
+.bt-occ-head h3 {
+  margin: 0;
+  color: var(--text-strong);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.bt-occ-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.bt-outcome.outcome-target { color: var(--bull-text); }
+.bt-outcome.outcome-invalidated { color: var(--bear-text); }
+.bt-outcome.outcome-neither,
+.bt-outcome.outcome-skipped,
+.bt-outcome.outcome-open,
+.bt-outcome.outcome-pending,
+.bt-outcome.outcome-none { color: var(--muted); }
+
+.bt-foot {
+  padding: 8px 14px 10px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+/* Exit rules: the row of exit boxes under the filters, and the strategy table. */
+.filters.bt-exit {
+  border-top: 1px solid var(--border-soft);
+}
+
+.bt-box .input-affix input[type='text'] {
+  width: 3.6em;
+  padding: 0 6px;
+}
+
+/* A percent box sits against the choice of Percent it belongs to, without a rule between them. */
+.bt-box.bt-box-joined {
+  margin-left: -8px;
+  padding-left: 0;
+  border-left: 0;
+}
+
+.bt-running {
+  color: var(--text);
+}
+
+/* Sixteen columns: tighter cells, so the table fits the default window; a narrower one scrolls it sideways in its own box. */
+.bt-strategy th,
+.bt-strategy td {
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+/* While a run computes the table keeps the last numbers, dimmed. */
+.bt-table.bt-stale tbody {
+  opacity: 0.5;
+}
+
+/* The total over every pattern: first, set apart, and not a row to pick. */
+.bt-table tbody tr.bt-total td {
+  background: var(--panel-2);
+  border-bottom-color: var(--border);
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+.bt-leftout {
+  margin: 0;
+  padding: 8px 14px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.bt-outcome.outcome-stop { color: var(--bear-text); }
+.bt-outcome.outcome-trail,
+.bt-outcome.outcome-time { color: var(--muted); }

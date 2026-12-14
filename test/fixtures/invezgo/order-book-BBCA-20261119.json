@@ -1,0 +1,108 @@
+{
+  "code": "BBCA",
+  "date": "2026-11-19T10:00:00.000Z",
+  "bid": [
+    {
+      "bid1price": 5650,
+      "bid1lot": 6427,
+      "bid1freq": 171
+    },
+    {
+      "bid2price": 5625,
+      "bid2lot": 26029,
+      "bid2freq": 386
+    },
+    {
+      "bid3price": 5600,
+      "bid3lot": 8169,
+      "bid3freq": 130
+    },
+    {
+      "bid4price": 5575,
+      "bid4lot": 37503,
+      "bid4freq": 832
+    },
+    {
+      "bid5price": 5550,
+      "bid5lot": 14493,
+      "bid5freq": 15
+    },
+    {
+      "bid6price": 5525,
+      "bid6lot": 4714,
+      "bid6freq": 514
+    },
+    {
+      "bid7price": 5500,
+      "bid7lot": 50560,
+      "bid7freq": 379
+    },
+    {
+      "bid8price": 5475,
+      "bid8lot": 7283,
+      "bid8freq": 187
+    },
+    {
+      "bid9price": 5450,
+      "bid9lot": 5031,
+      "bid9freq": 702
+    },
+    {
+      "bid10price": 5425,
+      "bid10lot": 45087,
+      "bid10freq": 800
+    }
+  ],
+  "offer": [
+    {
+      "offer1price": 5675,
+      "offer1lot": 35816,
+      "offer1freq": 787
+    },
+    {
+      "offer2price": 5700,
+      "offer2lot": 14952,
+      "offer2freq": 490
+    },
+    {
+      "offer3price": 5725,
+      "offer3lot": 14810,
+      "offer3freq": 643
+    },
+    {
+      "offer4price": 5750,
+      "offer4lot": 4571,
+      "offer4freq": 507
+    },
+    {
+      "offer5price": 5775,
+      "offer5lot": 39883,
+      "offer5freq": 739
+    },
+    {
+      "offer6price": 5800,
+      "offer6lot": 48621,
+      "offer6freq": 576
+    },
+    {
+      "offer7price": 5825,
+      "offer7lot": 14433,
+      "offer7freq": 26
+    },
+    {
+      "offer8price": 5850,
+      "offer8lot": 12108,
+      "offer8freq": 343
+    },
+    {
+      "offer9price": 5875,
+      "offer9lot": 16145,
+      "offer9freq": 728
+    },
+    {
+      "offer10price": 5900,
+      "offer10lot": 32229,
+      "offer10freq": 797
+    }
+  ]
+}

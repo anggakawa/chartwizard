@@ -1,0 +1,372 @@
+import type { AddonCapabilityKind, AddonId, AddonSummary, BuildFlavor, CapabilityBindings } from './addon-sdk';
+import type { CatalogV2 } from './addon-registry-v2';
+import type { AccountView, PaymentOrderView } from './entitlements';
+import type { ExtraSource, InvezgoAttempt, InvezgoSettings, InvezgoView } from './invezgo';
+import type { ChartOrderflow, OrderflowAttempt, OrderflowPart, OrderflowSettings, OrderflowSource, OrderflowView } from './orderflow';
+import type { ArtharaAttempt, ArtharaSettings, ArtharaView, BrokerSummaryPayload, BrokerSummaryRequest } from './arthara';
+import type { BacktestFilter, BacktestGroup, BacktestOccurrences, BacktestStats, BacktestSummary } from './backtest';
+import type { BrokerRotationOverview, RotationBrokerPayload, RotationStockPayload } from './broker-rotation';
+import type { Bar, PatternHit, Timeframe } from './types';
+import type { IntradaySource, IntradayTf, ScanIntradayTf } from './intraday';
+import type { EngineConfig } from '../engine/index';
+import type { ChartFlow, FlowView } from './foreign-flow';
+import type { FundamentalsSource, FundamentalsView } from './fundamentals';
+import type { AddonView } from './arthara-addon';
+import type { LicenseLink, LicenseResult, LicenseStatus, LicenseView } from './license';
+import type { LiveInfo } from './live';
+import type { LiveBridgeSnapshot, LiveBridgeUpdate, LiveBridgeView } from './live-feed';
+import type { WatchQuote } from './watch-quote';
+import type { Market } from './markets';
+import type { ProviderId } from './providers';
+import type { Screen, ScreenerPayload } from './screener';
+import type { SectorLevel, SectorMinValue, SectorPayload } from './sectors';
+import type { StrategyRequest, StrategyResult, StrategyTrades } from './strategy';
+import type {
+  ClosePositionRequest, EvaluateBarsRequest, ModifyOrderRequest, PaperFillEvent, PaperState, PlaceOrderRequest,
+  ResetAccountRequest, UpdateBracketsRequest,
+} from './paper';
+import type { InstallResult, UpdateStatus } from './update';
+import type { ScannerTrend } from './trend';
+
+/** The timeframes the Scanner and the pattern cache run on. */
+export type ScanTf = Extract<Timeframe, 'D' | 'W'>;
+export type ChartTf = ScanTf | IntradayTf;
+/** The timeframes the Scanner lists: the daily and weekly bars, and the intraday ones a user-started scan covers. */
+export type ScannerTf = ScanTf | ScanIntradayTf;
+/** How an intraday scan ended and how far it got. */
+export type IntradayScanOutcome = { ended: 'done' | 'stopped' | 'aborted'; scanned: number; failed: number; total: number };
+export const TF_LABEL: Record<ChartTf, string> = { D: '1D', W: '1W', '1m': '1m', '5m': '5m', '15m': '15m', '30m': '30m', '1h': '1h', '4h': '4h' };
+export const isChartTf = (tf: unknown): tf is ChartTf => typeof tf === 'string' && Object.hasOwn(TF_LABEL, tf);
+/** The open chart's ticker and timeframe, and the order book panel's own ticker when it is pinned to another one. */
+export type LiveFocus = { code: string | null; tf: ChartTf; bookCode: string | null };
+export type TickerItem = { code: string; name: string; lastDate: number | null; market: Market };
+export type ChartRequest = { code: string; tf: ChartTf; adjusted: boolean; skipPatterns?: boolean };
+/**
+ * `live`: the date and quote time (Unix seconds) of the live bar ending `bars`, or null when the last bar is final.
+ * `notice`: why a US or crypto chart may be missing data or behind (EODHD not set up, or the refresh failed); null otherwise and always for IDX.
+ */
+export type ChartPayload = {
+  code: string; name: string; tf: ChartTf; adjusted: boolean; rsiPeriod: number; bars: Bar[]; hits: PatternHit[]; detectorErrors: string[];
+  /** `vendor` is set when a real-time live bar came from the Arthara add-on's stream, which the legend credits. */
+  live: { date: number; asOf: number; source?: 'provider' | 'realtime'; vendor?: 'arthara' } | null;
+  /** Set when an intraday chart's bars came from the Arthara add-on, which the legend credits whatever the live bar. */
+  historyVendor?: 'arthara';
+  notice: string | null;
+  /** Foreign flow for the chart's stock: its series, or why there is none. */
+  flow: ChartFlow;
+  /** Order flow for the chart's stock: its bars, levels and large trades, or why there is none. */
+  orderflow: ChartOrderflow;
+};
+/**
+ * A live pattern hit with its stock's liquidity: `avgValue20` is the 20-day average traded value (0 without recent bars),
+ * `volRatio20` the latest day's volume over the 20 days before it (null when the stock did not trade that day or lacks the history).
+ */
+export type ScannerRow = {
+  code: string; name: string; tf: ScannerTf; startDate: number; endDate: number; avgValue20: number; volRatio20: number | null; hit: PatternHit;
+  /** Recent linear-regression trend channel & swing-trendline summary on adjusted daily bars; null with too little history. */
+  trend?: ScannerTrend | null;
+  /** Latest adjusted daily close for live Risk:Reward and target-distance calculations; null without bars. */
+  lastClose?: number | null;
+};
+/**
+ * An intraday timeframe's last scan: how it ended, when (`at`, Unix seconds), the traded-value floor it used, and whether it ran
+ * under the current engine settings (its rows are listed only then).
+ */
+export type IntradayScanInfo = IntradayScanOutcome & { at: number; minAvgValue: number; current: boolean };
+/**
+ * The Scanner's rows; `hidden` is always 0 (the daily and weekly lists are free and complete). `scan`: the last scan of an
+ * intraday timeframe, null for `D` and `W` and for one never scanned.
+ */
+export type ScannerList = { rows: ScannerRow[]; hidden: number; scan: IntradayScanInfo | null };
+/** `hasToken` and `tokenMask` describe `provider`'s token. `acceptedNotices`: the providers whose data notice the user agreed to. */
+export type SettingsView = {
+  provider: ProviderId; hasToken: boolean; tokenMask: string | null; acceptedNotices: ProviderId[]; autoSyncTime: string; engineOverrides: Partial<EngineConfig>;
+  watchlist: string[]; appVersion: string; sectorMinValue: SectorMinValue; sectorLevel: SectorLevel;
+  /** Foreign flow's switch and how much of it is stored. */
+  flow: FlowView;
+  /** Arthara's key, settings and stored data; null when the app runs without the Arthara dependency. */
+  arthara: ArtharaView | null;
+  /** Which source collects broker summary and exact foreign flow. */
+  extraSource: ExtraSource;
+  /** The developer switch of the Arthara add-on: its source stays out of the pickers while it is off. */
+  artharaAddonEnabled: boolean;
+  /** Where chart loads take intraday bars from; the add-on only reads while it is enabled and serves. */
+  intradaySource: IntradaySource;
+  /** Invezgo's key, settings and stored sessions; null when the app runs without the extra-data database. */
+  invezgo: InvezgoView | null;
+  /** Order flow's settings, cost and what is stored; null when the app runs without the order-flow database. */
+  orderflow: OrderflowView | null;
+  /** Where the screener's fundamentals come from, what a refresh from Arthara costs and its last run; null without the Arthara dependency. */
+  fundamentals: FundamentalsView | null;
+};
+export type Banner = { kind: 'offline' | 'auth' | 'no_token' | 'notice' | 'grace' | 'addon'; text: string };
+export type AppStatus = {
+  /** The provider syncs download from. */
+  provider: ProviderId;
+  /** Whether the user agreed to `provider`'s data notice; no sync downloads from it until they do. */
+  noticeAccepted: boolean;
+  latestDate: number | null; callsToday: number;
+  /** Today's live bars while they show, else null. */
+  live: LiveInfo | null;
+  sync: { running: boolean; phase: string | null; done: number; total: number; apiCalls: number };
+  scan: { running: boolean; done: number; total: number };
+  /** The backtest build: the stocks finished of `total` while it runs, else idle (zeros). */
+  backtest: { running: boolean; done: number; total: number };
+  /** The user-started intraday scan: its timeframe and the stocks finished of `total` while it runs, else idle (`tf` null, zeros). */
+  intradayScan: { running: boolean; tf: ScanIntradayTf | null; done: number; total: number };
+  lastRun: { status: string; message: string | null; finished: string | null } | null;
+  banner: Banner | null;
+  /** Whether chart intraday bars come from the add-on now: the pick is the add-on and it serves. Then Pro, Yahoo and its notice are not needed. */
+  addonIntraday: boolean;
+  /** Whether the Arthara add-on serves live data now (`AddonStatus.serves()`): its stream fills the scalp panel without the local feed. */
+  addonServes: boolean;
+  /** `cacheVersion` of the stored engine thresholds: it changes when they are saved, and the chart reloads on it. */
+  engineVersion: string;
+  license: LicenseStatus;
+  /** True when the Pro Research add-on (Full/Intraday Scanner + Backtest & Strategy) is unlocked via v2 account or legacy Pro. */
+  proResearch?: boolean;
+  /** How the Pro Research add-on's install is going, for the tabs that need it; absent reads as idle. */
+  proResearchInstall?: { state: 'idle' | 'installing' | 'failed' | 'offline'; message?: string };
+  /** The app's update state, which the status bar and Settings show. */
+  update: UpdateStatus;
+  /** Foreign flow's switch and how much of it is stored, live: it changes when the switch is flipped or a flow step finishes. */
+  flow: FlowView;
+  /**
+   * The Arthara run: while it runs, the calls it made and the stocks finished of `total`, else idle (zeros). `lastAttempt`: the newest
+   * finished run's outcome, null before the first. `flowVersion`: rises by one whenever exact foreign flow was stored, so an open
+   * chart reloads; 0 at each app start.
+   */
+  arthara: { running: boolean; calls: number; done: number; total: number; lastAttempt: ArtharaAttempt | null; flowVersion: number };
+  /** The source that collects broker summary and exact foreign flow: only its run starts. */
+  extraSource: ExtraSource;
+  /** The Invezgo run: while it runs, the calls it made and the sessions finished of `total`, else idle (zeros). `lastAttempt` as Arthara's. */
+  invezgo: { running: boolean; calls: number; done: number; total: number; lastAttempt: InvezgoAttempt | null };
+  /**
+   * The order-flow run: while it runs, its part, the calls it made and the stock-sessions finished of `total`, else idle.
+   * `version`: rises by one whenever order flow was stored, so an open chart reloads; 0 at each app start.
+   */
+  orderflow: {
+    running: boolean; part: OrderflowPart | null; calls: number; done: number; total: number; lastAttempt: OrderflowAttempt | null; version: number;
+  };
+  /**
+   * Rises whenever today's live order flow from the add-on changed, so the open chart reloads it. Kept apart from
+   * `orderflow.version` because it moves every few seconds: only the chart reads it, no other tab. Absent reads as 0.
+   */
+  orderflowLive?: number;
+  /**
+   * The closing order-flow snapshot's status (`AddonView.snapshot`), so Settings' line follows each pass; null while order flow does
+   * not come from the add-on or the switch is off. Absent, Settings keeps the add-on view's.
+   */
+  addonSnapshot?: AddonView['snapshot'];
+};
+export type SyncOutcomeStatus = 'ok' | 'partial' | 'failed' | 'auth_error' | 'network_error' | 'no_token' | 'no_notice';
+export type SyncOutcome = { status: SyncOutcomeStatus; message: string };
+export type RestoreResult = 'restarting' | 'canceled' | 'invalid';
+/**
+ * Settings → AI agents (MCP): whether agents may read the app's data, when one last called a tool (Unix ms, null since the app
+ * started without one), and the Claude Desktop config and Claude Code command that connect them.
+ */
+export type McpView = { enabled: boolean; lastUsed: number | null; desktopConfig: string; codeCommand: string };
+
+/** Live paper-trading portfolio snapshot plus latest stored closes for open positions. */
+export type PaperSnapshot = { state: PaperState; markPrices: Record<string, number> };
+export type PaperEvalResponse = PaperSnapshot & { events: PaperFillEvent[] };
+
+export interface IdxApi {
+  listTickers(): Promise<TickerItem[]>;
+  loadChart(req: ChartRequest): Promise<ChartPayload>;
+  /** `1h` and `4h` serve the IDX market only. */
+  listScanner(tf: ScannerTf, market?: Market): Promise<ScannerList>;
+  /** The watchlist rows' prices from the stored bars, in the order asked; a code without bars is left out. */
+  getWatchQuotes(codes: string[]): Promise<WatchQuote[]>;
+  /** Pro only. Scans the stocks traded at `minAvgValue` a day and up on `tf`; rejects while a sync or another scan runs. */
+  scanIntraday(tf: ScanIntradayTf, minAvgValue: number): Promise<IntradayScanOutcome>;
+  /** Stops the running intraday scan, on any plan; the requests in flight finish first. */
+  stopIntradayScan(): Promise<void>;
+  exportCsv(csv: string, defaultName: string): Promise<string | null>;
+  listScreener(market?: Market): Promise<ScreenerPayload>;
+  getSavedScreens(): Promise<Screen[]>;
+  setSavedScreens(screens: Screen[]): Promise<Screen[]>;
+  /** `level` left out: the stored level. */
+  listSectors(minValue: number, level?: SectorLevel): Promise<SectorPayload>;
+  setSectorMinValue(minValue: number): Promise<SettingsView>;
+  setSectorLevel(level: SectorLevel): Promise<SettingsView>;
+  /** Pro only. Every pattern's stats under `filter`. */
+  getBacktestStats(filter: BacktestFilter): Promise<BacktestStats>;
+  /** Pro only. The signals of one pattern, status and bias under `filter`, newest first, at most 500. */
+  listBacktestSignals(filter: BacktestFilter, group: BacktestGroup): Promise<BacktestOccurrences>;
+  /** Pro only. The inline record of every pattern, status and bias. */
+  getBacktestSummary(): Promise<BacktestSummary>;
+  /** Pro only. A strategy run: the stored signals as trades under the request's exit rules. Null when a newer run replaced it. */
+  runStrategy(request: StrategyRequest): Promise<StrategyResult | null>;
+  /** Pro only. The newest 500 trades of one group under the request; null when a newer list replaced it. */
+  listStrategyTrades(request: StrategyRequest, group: BacktestGroup): Promise<StrategyTrades | null>;
+  getSettings(): Promise<SettingsView>;
+  setProvider(id: ProviderId): Promise<SettingsView>;
+  /** Records the user's agreement to `id`'s data notice; for the active provider it also starts a sync when one can run. */
+  acceptDataNotice(id: ProviderId): Promise<SettingsView>;
+  saveToken(token: string): Promise<SettingsView>;
+  clearToken(): Promise<SettingsView>;
+  setAutoSyncTime(hhmm: string): Promise<SettingsView>;
+  setEngineOverrides(overrides: Partial<EngineConfig>): Promise<SettingsView>;
+  setWatchlist(codes: string[]): Promise<SettingsView>;
+  rebuildPatternCache(): Promise<void>;
+  syncNow(): Promise<SyncOutcome>;
+  backupDb(): Promise<string | null>;
+  restoreDb(): Promise<RestoreResult>;
+  getNotices(): Promise<string>;
+  getStatus(): Promise<AppStatus>;
+  getLicense(): Promise<LicenseView>;
+  activateLicense(key: string): Promise<LicenseResult>;
+  /** Activates with the email and order ID on the Lynk receipt, for a buyer with no licence key. */
+  claimLicense(email: string, orderId: string): Promise<LicenseResult>;
+  activateDeveloperLicense(email: string): Promise<LicenseResult>;
+  releaseDevice(key: string, releaseDeviceId: string): Promise<LicenseResult>;
+  refreshLicense(): Promise<LicenseResult>;
+  signOutLicense(): Promise<LicenseView>;
+  openLicenseLink(link: LicenseLink): Promise<void>;
+  /** The Arthara live data add-on as Settings shows it, read from the relay first. */
+  getArtharaAddon(): Promise<AddonView>;
+  /** Asks the relay for a checkout link and opens it in the browser; the state follows as the status is polled. */
+  activateArtharaAddon(): Promise<AddonView>;
+  /** Looks for a newer version now; a found one downloads in the background. */
+  checkForUpdates(): Promise<UpdateStatus>;
+  /** Restarts into the downloaded update, unless a sync is running or none is ready. */
+  installUpdate(): Promise<InstallResult>;
+  setAutoUpdate(on: boolean): Promise<UpdateStatus>;
+  getMcp(): Promise<McpView>;
+  /** Turning it on needs Pro; turning it off works on any plan. */
+  setMcpEnabled(on: boolean): Promise<McpView>;
+  /** The user agreed to the foreign-flow notice: records it and turns foreign flow on. */
+  enableForeignFlow(): Promise<SettingsView>;
+  /** Turns foreign flow off; the stored days stay. */
+  disableForeignFlow(): Promise<SettingsView>;
+  /** The user agreed to the Arthara notice: stores the key and the agreement, then reads the account. */
+  saveArtharaKey(key: string): Promise<SettingsView>;
+  clearArtharaKey(): Promise<SettingsView>;
+  setArtharaSettings(patch: Partial<ArtharaSettings>): Promise<SettingsView>;
+  /** Reads `/v1/usage` again (free) for the plan line. A failure leaves `account` as it was and rejects with its message. */
+  refreshArtharaAccount(): Promise<SettingsView>;
+  /** Chooses which source collects broker summary and exact foreign flow. Nothing stored is deleted. */
+  setExtraSource(source: ExtraSource): Promise<SettingsView>;
+  /** Chooses where chart loads take intraday bars from: Yahoo, or the add-on (refused while its developer switch is off). */
+  setIntradaySource(source: IntradaySource): Promise<SettingsView>;
+  /** Chooses where the screener's fundamentals come from. Back to the price provider, the next sync takes its snapshot again. */
+  setFundamentalsSource(source: FundamentalsSource): Promise<SettingsView>;
+  /** The user agreed to the Invezgo notice: stores the key and the agreement, then reads the account. */
+  saveInvezgoKey(key: string): Promise<SettingsView>;
+  clearInvezgoKey(): Promise<SettingsView>;
+  setInvezgoSettings(patch: Partial<InvezgoSettings>): Promise<SettingsView>;
+  /** Reads `/usage/api` again (free) for the plan line. A failure leaves `account` as it was and rejects with its message. */
+  refreshInvezgoAccount(): Promise<SettingsView>;
+  setOrderflowSettings(patch: Partial<OrderflowSettings>): Promise<SettingsView>;
+  /** Who collects order flow; the add-on only while its developer switch is on. Order flow that is off is turned on. */
+  setOrderflowSource(source: OrderflowSource): Promise<SettingsView>;
+  /** Brings in the newest sessions of a stock's order flow when it is not collected; resolves whatever the outcome. */
+  ensureOrderflow(code: string): Promise<void>;
+  /** Brings a stock's exact foreign flow up to date from Arthara when it needs it; resolves whatever the outcome. */
+  ensureForeignFlow(code: string): Promise<void>;
+  /** Brings the stock up to date, then reads its summary. */
+  getBrokerSummary(req: BrokerSummaryRequest): Promise<BrokerSummaryPayload>;
+  /** Pro only. The broker rotation's market list and broker list, over the stored broker rows; it asks Arthara for nothing. */
+  getBrokerRotation(): Promise<BrokerRotationOverview>;
+  /** Pro only. One stock of the rotation: its sellers and buyers, and where each of them moved. */
+  getRotationStock(code: string): Promise<RotationStockPayload>;
+  /** Pro only. One broker's rotation report. */
+  getRotationBroker(broker: string): Promise<RotationBrokerPayload>;
+  /** Free for all users. Live paper-trading portfolio stored in market.sqlite. */
+  paperGetState(): Promise<PaperSnapshot>;
+  paperPlaceOrder(req: PlaceOrderRequest): Promise<PaperSnapshot>;
+  paperUpdateBrackets(req: UpdateBracketsRequest & { currentPrice?: number }): Promise<PaperSnapshot>;
+  paperClosePosition(req: ClosePositionRequest): Promise<PaperSnapshot>;
+  paperModifyOrder(req: ModifyOrderRequest & { currentPrice?: number }): Promise<PaperSnapshot>;
+  paperCancelOrder(id: string): Promise<PaperSnapshot>;
+  paperResetAccount(req: ResetAccountRequest): Promise<PaperSnapshot>;
+  paperEvaluateTicker(req: EvaluateBarsRequest): Promise<PaperEvalResponse>;
+  /** Local 127.0.0.1 HTTP live feed (order books, real-time tape prints, and alerts). */
+  getLiveBridge(): Promise<LiveBridgeSnapshot>;
+  setLiveBridge(patch: { enabled?: boolean; port?: number; regenerateToken?: boolean }): Promise<LiveBridgeView>;
+  /** What the open chart shows, so the Arthara add-on's stream subscribes to it; `code: null` when no chart is open. */
+  setLiveFocus(f: LiveFocus): Promise<void>;
+  /** Unified Add-on Ecosystem API (dynamic registration, consent, schema settings & capability bindings). */
+  getBuildFlavor(): Promise<BuildFlavor>;
+  listAddons(): Promise<AddonSummary[]>;
+  setAddonEnabled(id: AddonId, enabled: boolean): Promise<AddonSummary>;
+  acceptAddonNotice(id: AddonId): Promise<AddonSummary>;
+  setAddonSetting(id: AddonId, key: string, value: string | number | boolean): Promise<AddonSummary>;
+  setAddonSecret(id: AddonId, key: string, secret: string): Promise<AddonSummary>;
+  clearAddonSecret(id: AddonId, key: string): Promise<AddonSummary>;
+  invokeAddonAction(id: AddonId, action: string, args?: unknown): Promise<unknown>;
+  getCapabilityBindings(): Promise<CapabilityBindings>;
+  setCapabilityBinding(capability: AddonCapabilityKind, addonId: AddonId | null): Promise<CapabilityBindings>;
+  fetchAddonCatalog(): Promise<CatalogV2>;
+  installAddon(id: AddonId): Promise<AddonSummary>;
+  uninstallAddon(id: AddonId): Promise<void>;
+  /** Whether the app installs add-on updates by itself; on unless the user turned it off. */
+  getAddonAutoUpdate(): Promise<boolean>;
+  setAddonAutoUpdate(on: boolean): Promise<boolean>;
+  /** v2 Chartwizard Account (Email OTP sign-in, multi-addon entitlements & UU PDP data-subject rights). */
+  getAccount(): Promise<AccountView>;
+  startAccountOtp(email: string): Promise<{ ok: true; challengeId: string; expiresAt: number } | { ok: false; error: string }>;
+  verifyAccountOtp(challengeId: string, code: string): Promise<{ ok: true; account: AccountView } | { ok: false; error: string }>;
+  refreshAccount(): Promise<{ ok: boolean; account: AccountView; error?: string }>;
+  signOutAccount(): Promise<AccountView>;
+  exportAccountData(): Promise<string | null>;
+  deleteAccount(): Promise<AccountView>;
+  /** Sumopod Managed Payment (QRIS) for Pro Research subscription. */
+  createProPayment(plan: 'monthly' | 'yearly'): Promise<PaymentOrderView>;
+  getProPaymentStatus(orderId: string): Promise<PaymentOrderView>;
+  openProPaymentLink(orderId: string): Promise<void>;
+  onStatus(cb: (s: AppStatus) => void): () => void;
+  onLiveBridge(cb: (u: LiveBridgeUpdate) => void): () => void;
+}
+
+/** The request/response half of `IdxApi`; `onStatus` and `onLiveBridge` are push subscriptions and have no invoke channel. */
+export type IdxInvoke = Omit<IdxApi, 'onStatus' | 'onLiveBridge'>;
+
+/** One `ipcMain.handle` channel per `IdxInvoke` method; the `satisfies` clause fails typecheck when a method has none. */
+export const INVOKE_CHANNELS = {
+  listTickers: 'tickers:list', loadChart: 'chart:load', listScanner: 'scanner:list', getWatchQuotes: 'watchlist:quotes', exportCsv: 'scanner:export-csv',
+  scanIntraday: 'scanner:scan-intraday', stopIntradayScan: 'scanner:stop-intraday',
+  listScreener: 'screener:list', getSavedScreens: 'screener:get-saved', setSavedScreens: 'screener:set-saved',
+  listSectors: 'sectors:list', setSectorMinValue: 'settings:set-sector-min-value', setSectorLevel: 'settings:set-sector-level',
+  getBacktestStats: 'backtest:stats', listBacktestSignals: 'backtest:signals', getBacktestSummary: 'backtest:summary',
+  runStrategy: 'backtest:strategy', listStrategyTrades: 'backtest:strategy-trades',
+  getSettings: 'settings:get', setProvider: 'settings:set-provider', acceptDataNotice: 'settings:accept-data-notice', saveToken: 'settings:save-token', clearToken: 'settings:clear-token',
+  setAutoSyncTime: 'settings:set-auto-sync-time', setEngineOverrides: 'settings:set-engine-overrides',
+  setWatchlist: 'settings:set-watchlist', rebuildPatternCache: 'patterns:rebuild', syncNow: 'sync:now',
+  backupDb: 'db:backup', restoreDb: 'db:restore', getNotices: 'about:notices', getStatus: 'status:get',
+  getLicense: 'license:get', activateLicense: 'license:activate', claimLicense: 'license:claim', activateDeveloperLicense: 'license:developer', releaseDevice: 'license:release', refreshLicense: 'license:refresh',
+  signOutLicense: 'license:sign-out', openLicenseLink: 'license:open-link',
+  getArtharaAddon: 'addon:get', activateArtharaAddon: 'addon:activate',
+  checkForUpdates: 'update:check', installUpdate: 'update:install', setAutoUpdate: 'update:set-auto',
+  getMcp: 'mcp:get', setMcpEnabled: 'mcp:set-enabled',
+  enableForeignFlow: 'flow:enable', disableForeignFlow: 'flow:disable',
+  saveArtharaKey: 'arthara:save-key', clearArtharaKey: 'arthara:clear-key', setArtharaSettings: 'arthara:set-settings',
+  refreshArtharaAccount: 'arthara:refresh-account', getBrokerSummary: 'arthara:broker-summary',
+  getBrokerRotation: 'rotation:overview', getRotationStock: 'rotation:stock', getRotationBroker: 'rotation:broker',
+  ensureForeignFlow: 'flow:ensure-exact',
+  setExtraSource: 'extra:set-source', setIntradaySource: 'intraday:set-source', setFundamentalsSource: 'fundamentals:set-source', saveInvezgoKey: 'invezgo:save-key', clearInvezgoKey: 'invezgo:clear-key',
+  setInvezgoSettings: 'invezgo:set-settings', refreshInvezgoAccount: 'invezgo:refresh-account',
+  setOrderflowSettings: 'orderflow:set-settings', setOrderflowSource: 'orderflow:set-source', ensureOrderflow: 'orderflow:ensure',
+  paperGetState: 'paper:get-state', paperPlaceOrder: 'paper:place-order', paperUpdateBrackets: 'paper:update-brackets',
+  paperClosePosition: 'paper:close-position', paperModifyOrder: 'paper:modify-order', paperCancelOrder: 'paper:cancel-order',
+  paperResetAccount: 'paper:reset-account', paperEvaluateTicker: 'paper:evaluate-ticker',
+  getLiveBridge: 'bridge:get', setLiveBridge: 'bridge:set', setLiveFocus: 'live:set-focus',
+  getBuildFlavor: 'addons:flavor', listAddons: 'addons:list', setAddonEnabled: 'addons:set-enabled',
+  acceptAddonNotice: 'addons:accept-notice', setAddonSetting: 'addons:set-setting',
+  setAddonSecret: 'addons:set-secret', clearAddonSecret: 'addons:clear-secret',
+  invokeAddonAction: 'addons:invoke-action', getCapabilityBindings: 'addons:bindings-get',
+  setCapabilityBinding: 'addons:bindings-set',
+  fetchAddonCatalog: 'addons:catalog', installAddon: 'addons:install', uninstallAddon: 'addons:uninstall',
+  getAddonAutoUpdate: 'addons:auto-update-get', setAddonAutoUpdate: 'addons:auto-update-set',
+  getAccount: 'account:get', startAccountOtp: 'account:otp-start', verifyAccountOtp: 'account:otp-verify',
+  refreshAccount: 'account:refresh', signOutAccount: 'account:sign-out',
+  exportAccountData: 'account:export', deleteAccount: 'account:delete',
+  createProPayment: 'payment:pro-create', getProPaymentStatus: 'payment:pro-status', openProPaymentLink: 'payment:pro-open',
+} as const satisfies Record<keyof IdxInvoke, string>;
+
+/** Main-to-renderer push channel carrying an `AppStatus`. */
+export const STATUS_EVENT = 'status:changed';
+/** Main-to-renderer push channel carrying a throttled `LiveBridgeUpdate`. */
+export const LIVE_BRIDGE_EVENT = 'bridge:update';

@@ -1,0 +1,2092 @@
+{
+  "data": [
+    {
+      "ticker": "BBCA",
+      "broker_code": "AF",
+      "date": "2026-11-13",
+      "buy_volume": 9000,
+      "buy_value": 49500000,
+      "sell_volume": 18900,
+      "sell_value": 105840000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AA",
+      "date": "2026-11-13",
+      "buy_volume": 900,
+      "buy_value": 441000,
+      "sell_volume": 200,
+      "sell_value": 98000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AA",
+      "date": "2026-11-13",
+      "buy_volume": 200,
+      "buy_value": 58000,
+      "sell_volume": 300,
+      "sell_value": 87000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AB",
+      "date": "2026-11-13",
+      "buy_volume": 600,
+      "buy_value": 282000,
+      "sell_volume": 400,
+      "sell_value": 188000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AB",
+      "date": "2026-11-13",
+      "buy_volume": 100,
+      "buy_value": 64000,
+      "sell_volume": 100,
+      "sell_value": 64000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AC",
+      "date": "2026-11-13",
+      "buy_volume": 500,
+      "buy_value": 240000,
+      "sell_volume": 600,
+      "sell_value": 288000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AC",
+      "date": "2026-11-13",
+      "buy_volume": 100,
+      "buy_value": 27000,
+      "sell_volume": 300,
+      "sell_value": 81000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AD",
+      "date": "2026-11-13",
+      "buy_volume": 300,
+      "buy_value": 207000,
+      "sell_volume": 900,
+      "sell_value": 621000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AD",
+      "date": "2026-11-13",
+      "buy_volume": 500,
+      "buy_value": 130000,
+      "sell_volume": 400,
+      "sell_value": 104000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AE",
+      "date": "2026-11-13",
+      "buy_volume": 400,
+      "buy_value": 236000,
+      "sell_volume": 900,
+      "sell_value": 531000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AE",
+      "date": "2026-11-13",
+      "buy_volume": 800,
+      "buy_value": 672000,
+      "sell_volume": 400,
+      "sell_value": 336000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AF",
+      "date": "2026-11-13",
+      "buy_volume": 900,
+      "buy_value": 396000,
+      "sell_volume": 400,
+      "sell_value": 176000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AG",
+      "date": "2026-11-13",
+      "buy_volume": 100,
+      "buy_value": 61000,
+      "sell_volume": 600,
+      "sell_value": 366000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AG",
+      "date": "2026-11-13",
+      "buy_volume": 700,
+      "buy_value": 238000,
+      "sell_volume": 800,
+      "sell_value": 272000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AH",
+      "date": "2026-11-13",
+      "buy_volume": 800,
+      "buy_value": 680000,
+      "sell_volume": 700,
+      "sell_value": 595000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AH",
+      "date": "2026-11-13",
+      "buy_volume": 100,
+      "buy_value": 50000,
+      "sell_volume": 900,
+      "sell_value": 450000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AI",
+      "date": "2026-11-13",
+      "buy_volume": 900,
+      "buy_value": 333000,
+      "sell_volume": 600,
+      "sell_value": 222000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AI",
+      "date": "2026-11-13",
+      "buy_volume": 700,
+      "buy_value": 294000,
+      "sell_volume": 400,
+      "sell_value": 168000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AJ",
+      "date": "2026-11-13",
+      "buy_volume": 300,
+      "buy_value": 207000,
+      "sell_volume": 800,
+      "sell_value": 552000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AJ",
+      "date": "2026-11-13",
+      "buy_volume": 700,
+      "buy_value": 203000,
+      "sell_volume": 200,
+      "sell_value": 58000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AK",
+      "date": "2026-11-13",
+      "buy_volume": 300,
+      "buy_value": 195000,
+      "sell_volume": 500,
+      "sell_value": 325000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AK",
+      "date": "2026-11-13",
+      "buy_volume": 100,
+      "buy_value": 10000,
+      "sell_volume": 800,
+      "sell_value": 80000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AL",
+      "date": "2026-11-13",
+      "buy_volume": 300,
+      "buy_value": 207000,
+      "sell_volume": 700,
+      "sell_value": 483000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AL",
+      "date": "2026-11-13",
+      "buy_volume": 700,
+      "buy_value": 567000,
+      "sell_volume": 900,
+      "sell_value": 729000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AM",
+      "date": "2026-11-13",
+      "buy_volume": 600,
+      "buy_value": 126000,
+      "sell_volume": 400,
+      "sell_value": 84000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AM",
+      "date": "2026-11-13",
+      "buy_volume": 100,
+      "buy_value": 75000,
+      "sell_volume": 200,
+      "sell_value": 150000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AN",
+      "date": "2026-11-13",
+      "buy_volume": 700,
+      "buy_value": 406000,
+      "sell_volume": 500,
+      "sell_value": 290000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AN",
+      "date": "2026-11-13",
+      "buy_volume": 700,
+      "buy_value": 140000,
+      "sell_volume": 300,
+      "sell_value": 60000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AO",
+      "date": "2026-11-13",
+      "buy_volume": 200,
+      "buy_value": 104000,
+      "sell_volume": 500,
+      "sell_value": 260000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AO",
+      "date": "2026-11-13",
+      "buy_volume": 400,
+      "buy_value": 204000,
+      "sell_volume": 200,
+      "sell_value": 102000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AP",
+      "date": "2026-11-13",
+      "buy_volume": 300,
+      "buy_value": 48000,
+      "sell_volume": 400,
+      "sell_value": 64000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AP",
+      "date": "2026-11-13",
+      "buy_volume": 800,
+      "buy_value": 600000,
+      "sell_volume": 100,
+      "sell_value": 75000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AQ",
+      "date": "2026-11-13",
+      "buy_volume": 200,
+      "buy_value": 42000,
+      "sell_volume": 600,
+      "sell_value": 126000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AQ",
+      "date": "2026-11-13",
+      "buy_volume": 400,
+      "buy_value": 272000,
+      "sell_volume": 600,
+      "sell_value": 408000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AR",
+      "date": "2026-11-13",
+      "buy_volume": 100,
+      "buy_value": 20000,
+      "sell_volume": 400,
+      "sell_value": 80000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AR",
+      "date": "2026-11-13",
+      "buy_volume": 100,
+      "buy_value": 48000,
+      "sell_volume": 600,
+      "sell_value": 288000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AS",
+      "date": "2026-11-13",
+      "buy_volume": 100,
+      "buy_value": 46000,
+      "sell_volume": 900,
+      "sell_value": 414000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AS",
+      "date": "2026-11-13",
+      "buy_volume": 800,
+      "buy_value": 656000,
+      "sell_volume": 200,
+      "sell_value": 164000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AT",
+      "date": "2026-11-13",
+      "buy_volume": 900,
+      "buy_value": 90000,
+      "sell_volume": 300,
+      "sell_value": 30000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AT",
+      "date": "2026-11-13",
+      "buy_volume": 900,
+      "buy_value": 684000,
+      "sell_volume": 400,
+      "sell_value": 304000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AU",
+      "date": "2026-11-13",
+      "buy_volume": 800,
+      "buy_value": 464000,
+      "sell_volume": 500,
+      "sell_value": 290000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AU",
+      "date": "2026-11-13",
+      "buy_volume": 600,
+      "buy_value": 420000,
+      "sell_volume": 300,
+      "sell_value": 210000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AV",
+      "date": "2026-11-13",
+      "buy_volume": 100,
+      "buy_value": 24000,
+      "sell_volume": 500,
+      "sell_value": 120000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AV",
+      "date": "2026-11-13",
+      "buy_volume": 800,
+      "buy_value": 792000,
+      "sell_volume": 100,
+      "sell_value": 99000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AW",
+      "date": "2026-11-13",
+      "buy_volume": 800,
+      "buy_value": 264000,
+      "sell_volume": 800,
+      "sell_value": 264000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AW",
+      "date": "2026-11-13",
+      "buy_volume": 300,
+      "buy_value": 45000,
+      "sell_volume": 900,
+      "sell_value": 135000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AX",
+      "date": "2026-11-13",
+      "buy_volume": 700,
+      "buy_value": 161000,
+      "sell_volume": 800,
+      "sell_value": 184000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AX",
+      "date": "2026-11-13",
+      "buy_volume": 800,
+      "buy_value": 176000,
+      "sell_volume": 900,
+      "sell_value": 198000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AY",
+      "date": "2026-11-13",
+      "buy_volume": 100,
+      "buy_value": 37000,
+      "sell_volume": 900,
+      "sell_value": 333000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AY",
+      "date": "2026-11-13",
+      "buy_volume": 300,
+      "buy_value": 87000,
+      "sell_volume": 700,
+      "sell_value": 203000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AZ",
+      "date": "2026-11-13",
+      "buy_volume": 900,
+      "buy_value": 522000,
+      "sell_volume": 900,
+      "sell_value": 522000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "AZ",
+      "date": "2026-11-13",
+      "buy_volume": 200,
+      "buy_value": 172000,
+      "sell_volume": 600,
+      "sell_value": 516000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BA",
+      "date": "2026-11-13",
+      "buy_volume": 900,
+      "buy_value": 396000,
+      "sell_volume": 800,
+      "sell_value": 352000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BA",
+      "date": "2026-11-13",
+      "buy_volume": 900,
+      "buy_value": 441000,
+      "sell_volume": 500,
+      "sell_value": 245000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BB",
+      "date": "2026-11-13",
+      "buy_volume": 400,
+      "buy_value": 360000,
+      "sell_volume": 400,
+      "sell_value": 360000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BB",
+      "date": "2026-11-13",
+      "buy_volume": 200,
+      "buy_value": 52000,
+      "sell_volume": 500,
+      "sell_value": 130000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BC",
+      "date": "2026-11-13",
+      "buy_volume": 400,
+      "buy_value": 44000,
+      "sell_volume": 100,
+      "sell_value": 11000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BC",
+      "date": "2026-11-13",
+      "buy_volume": 300,
+      "buy_value": 243000,
+      "sell_volume": 700,
+      "sell_value": 567000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BD",
+      "date": "2026-11-13",
+      "buy_volume": 800,
+      "buy_value": 240000,
+      "sell_volume": 600,
+      "sell_value": 180000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BD",
+      "date": "2026-11-13",
+      "buy_volume": 500,
+      "buy_value": 170000,
+      "sell_volume": 400,
+      "sell_value": 136000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BE",
+      "date": "2026-11-13",
+      "buy_volume": 500,
+      "buy_value": 290000,
+      "sell_volume": 700,
+      "sell_value": 406000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BE",
+      "date": "2026-11-13",
+      "buy_volume": 200,
+      "buy_value": 106000,
+      "sell_volume": 400,
+      "sell_value": 212000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BF",
+      "date": "2026-11-13",
+      "buy_volume": 700,
+      "buy_value": 448000,
+      "sell_volume": 800,
+      "sell_value": 512000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BF",
+      "date": "2026-11-13",
+      "buy_volume": 700,
+      "buy_value": 210000,
+      "sell_volume": 900,
+      "sell_value": 270000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BG",
+      "date": "2026-11-13",
+      "buy_volume": 900,
+      "buy_value": 783000,
+      "sell_volume": 900,
+      "sell_value": 783000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BG",
+      "date": "2026-11-13",
+      "buy_volume": 500,
+      "buy_value": 375000,
+      "sell_volume": 200,
+      "sell_value": 150000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BH",
+      "date": "2026-11-13",
+      "buy_volume": 500,
+      "buy_value": 170000,
+      "sell_volume": 400,
+      "sell_value": 136000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BH",
+      "date": "2026-11-13",
+      "buy_volume": 200,
+      "buy_value": 74000,
+      "sell_volume": 200,
+      "sell_value": 74000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BI",
+      "date": "2026-11-13",
+      "buy_volume": 300,
+      "buy_value": 144000,
+      "sell_volume": 400,
+      "sell_value": 192000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BI",
+      "date": "2026-11-13",
+      "buy_volume": 200,
+      "buy_value": 182000,
+      "sell_volume": 900,
+      "sell_value": 819000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BJ",
+      "date": "2026-11-13",
+      "buy_volume": 700,
+      "buy_value": 231000,
+      "sell_volume": 700,
+      "sell_value": 231000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BJ",
+      "date": "2026-11-13",
+      "buy_volume": 800,
+      "buy_value": 776000,
+      "sell_volume": 500,
+      "sell_value": 485000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BK",
+      "date": "2026-11-13",
+      "buy_volume": 500,
+      "buy_value": 115000,
+      "sell_volume": 800,
+      "sell_value": 184000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BK",
+      "date": "2026-11-13",
+      "buy_volume": 900,
+      "buy_value": 549000,
+      "sell_volume": 300,
+      "sell_value": 183000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BL",
+      "date": "2026-11-13",
+      "buy_volume": 100,
+      "buy_value": 13000,
+      "sell_volume": 900,
+      "sell_value": 117000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BL",
+      "date": "2026-11-13",
+      "buy_volume": 300,
+      "buy_value": 162000,
+      "sell_volume": 600,
+      "sell_value": 324000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BM",
+      "date": "2026-11-13",
+      "buy_volume": 100,
+      "buy_value": 84000,
+      "sell_volume": 100,
+      "sell_value": 84000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BM",
+      "date": "2026-11-13",
+      "buy_volume": 600,
+      "buy_value": 354000,
+      "sell_volume": 700,
+      "sell_value": 413000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BN",
+      "date": "2026-11-13",
+      "buy_volume": 700,
+      "buy_value": 168000,
+      "sell_volume": 300,
+      "sell_value": 72000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BN",
+      "date": "2026-11-13",
+      "buy_volume": 600,
+      "buy_value": 144000,
+      "sell_volume": 900,
+      "sell_value": 216000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BO",
+      "date": "2026-11-13",
+      "buy_volume": 700,
+      "buy_value": 385000,
+      "sell_volume": 800,
+      "sell_value": 440000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BO",
+      "date": "2026-11-13",
+      "buy_volume": 500,
+      "buy_value": 475000,
+      "sell_volume": 100,
+      "sell_value": 95000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BP",
+      "date": "2026-11-13",
+      "buy_volume": 400,
+      "buy_value": 280000,
+      "sell_volume": 700,
+      "sell_value": 490000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BP",
+      "date": "2026-11-13",
+      "buy_volume": 500,
+      "buy_value": 255000,
+      "sell_volume": 400,
+      "sell_value": 204000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BQ",
+      "date": "2026-11-13",
+      "buy_volume": 300,
+      "buy_value": 90000,
+      "sell_volume": 600,
+      "sell_value": 180000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BQ",
+      "date": "2026-11-13",
+      "buy_volume": 800,
+      "buy_value": 720000,
+      "sell_volume": 900,
+      "sell_value": 810000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BR",
+      "date": "2026-11-13",
+      "buy_volume": 100,
+      "buy_value": 85000,
+      "sell_volume": 400,
+      "sell_value": 340000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BR",
+      "date": "2026-11-13",
+      "buy_volume": 200,
+      "buy_value": 42000,
+      "sell_volume": 600,
+      "sell_value": 126000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BS",
+      "date": "2026-11-13",
+      "buy_volume": 400,
+      "buy_value": 288000,
+      "sell_volume": 500,
+      "sell_value": 360000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BS",
+      "date": "2026-11-13",
+      "buy_volume": 900,
+      "buy_value": 369000,
+      "sell_volume": 900,
+      "sell_value": 369000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BT",
+      "date": "2026-11-13",
+      "buy_volume": 800,
+      "buy_value": 792000,
+      "sell_volume": 700,
+      "sell_value": 693000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BT",
+      "date": "2026-11-13",
+      "buy_volume": 200,
+      "buy_value": 50000,
+      "sell_volume": 900,
+      "sell_value": 225000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BU",
+      "date": "2026-11-13",
+      "buy_volume": 300,
+      "buy_value": 204000,
+      "sell_volume": 600,
+      "sell_value": 408000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BU",
+      "date": "2026-11-13",
+      "buy_volume": 500,
+      "buy_value": 360000,
+      "sell_volume": 200,
+      "sell_value": 144000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BV",
+      "date": "2026-11-13",
+      "buy_volume": 900,
+      "buy_value": 423000,
+      "sell_volume": 700,
+      "sell_value": 329000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BV",
+      "date": "2026-11-13",
+      "buy_volume": 700,
+      "buy_value": 497000,
+      "sell_volume": 100,
+      "sell_value": 71000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BW",
+      "date": "2026-11-13",
+      "buy_volume": 800,
+      "buy_value": 656000,
+      "sell_volume": 400,
+      "sell_value": 328000,
+      "residency": "local"
+    },
+    {
+      "ticker": "BBCA",
+      "broker_code": "BW",
+      "date": "2026-11-13",
+      "buy_volume": 900,
+      "buy_value": 675000,
+      "sell_volume": 900,
+      "sell_value": 675000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "BX",
+      "date": "2026-11-13",
+      "buy_volume": 600,
+      "buy_value": 252000,
+      "sell_volume": 800,
+      "sell_value": 336000,
+      "residency": "local"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "BX",
+      "date": "2026-11-13",
+      "buy_volume": 700,
+      "buy_value": 413000,
+      "sell_volume": 400,
+      "sell_value": 236000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "BY",
+      "date": "2026-11-13",
+      "buy_volume": 900,
+      "buy_value": 594000,
+      "sell_volume": 200,
+      "sell_value": 132000,
+      "residency": "local"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "BY",
+      "date": "2026-11-13",
+      "buy_volume": 500,
+      "buy_value": 405000,
+      "sell_volume": 900,
+      "sell_value": 729000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "BZ",
+      "date": "2026-11-13",
+      "buy_volume": 400,
+      "buy_value": 204000,
+      "sell_volume": 400,
+      "sell_value": 204000,
+      "residency": "local"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "BZ",
+      "date": "2026-11-13",
+      "buy_volume": 200,
+      "buy_value": 72000,
+      "sell_volume": 300,
+      "sell_value": 108000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AA",
+      "date": "2026-11-13",
+      "buy_volume": 200,
+      "buy_value": 148000,
+      "sell_volume": 500,
+      "sell_value": 370000,
+      "residency": "local"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AA",
+      "date": "2026-11-13",
+      "buy_volume": 500,
+      "buy_value": 480000,
+      "sell_volume": 900,
+      "sell_value": 864000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AB",
+      "date": "2026-11-13",
+      "buy_volume": 400,
+      "buy_value": 136000,
+      "sell_volume": 500,
+      "sell_value": 170000,
+      "residency": "local"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AB",
+      "date": "2026-11-13",
+      "buy_volume": 900,
+      "buy_value": 270000,
+      "sell_volume": 200,
+      "sell_value": 60000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AC",
+      "date": "2026-11-13",
+      "buy_volume": 600,
+      "buy_value": 258000,
+      "sell_volume": 300,
+      "sell_value": 129000,
+      "residency": "local"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AC",
+      "date": "2026-11-13",
+      "buy_volume": 900,
+      "buy_value": 297000,
+      "sell_volume": 600,
+      "sell_value": 198000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AD",
+      "date": "2026-11-13",
+      "buy_volume": 300,
+      "buy_value": 156000,
+      "sell_volume": 500,
+      "sell_value": 260000,
+      "residency": "local"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AD",
+      "date": "2026-11-13",
+      "buy_volume": 900,
+      "buy_value": 234000,
+      "sell_volume": 400,
+      "sell_value": 104000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AE",
+      "date": "2026-11-13",
+      "buy_volume": 300,
+      "buy_value": 189000,
+      "sell_volume": 700,
+      "sell_value": 441000,
+      "residency": "local"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AE",
+      "date": "2026-11-13",
+      "buy_volume": 100,
+      "buy_value": 27000,
+      "sell_volume": 500,
+      "sell_value": 135000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AF",
+      "date": "2026-11-13",
+      "buy_volume": 200,
+      "buy_value": 50000,
+      "sell_volume": 200,
+      "sell_value": 50000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AG",
+      "date": "2026-11-13",
+      "buy_volume": 200,
+      "buy_value": 188000,
+      "sell_volume": 800,
+      "sell_value": 752000,
+      "residency": "local"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AG",
+      "date": "2026-11-13",
+      "buy_volume": 300,
+      "buy_value": 273000,
+      "sell_volume": 900,
+      "sell_value": 819000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AH",
+      "date": "2026-11-13",
+      "buy_volume": 300,
+      "buy_value": 150000,
+      "sell_volume": 900,
+      "sell_value": 450000,
+      "residency": "local"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AH",
+      "date": "2026-11-13",
+      "buy_volume": 400,
+      "buy_value": 320000,
+      "sell_volume": 300,
+      "sell_value": 240000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AI",
+      "date": "2026-11-13",
+      "buy_volume": 500,
+      "buy_value": 270000,
+      "sell_volume": 900,
+      "sell_value": 486000,
+      "residency": "local"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AI",
+      "date": "2026-11-13",
+      "buy_volume": 100,
+      "buy_value": 40000,
+      "sell_volume": 500,
+      "sell_value": 200000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AJ",
+      "date": "2026-11-13",
+      "buy_volume": 500,
+      "buy_value": 350000,
+      "sell_volume": 100,
+      "sell_value": 70000,
+      "residency": "local"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AJ",
+      "date": "2026-11-13",
+      "buy_volume": 300,
+      "buy_value": 285000,
+      "sell_volume": 800,
+      "sell_value": 760000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AK",
+      "date": "2026-11-13",
+      "buy_volume": 600,
+      "buy_value": 138000,
+      "sell_volume": 700,
+      "sell_value": 161000,
+      "residency": "local"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AK",
+      "date": "2026-11-13",
+      "buy_volume": 600,
+      "buy_value": 156000,
+      "sell_volume": 500,
+      "sell_value": 130000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AL",
+      "date": "2026-11-13",
+      "buy_volume": 900,
+      "buy_value": 864000,
+      "sell_volume": 200,
+      "sell_value": 192000,
+      "residency": "local"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AL",
+      "date": "2026-11-13",
+      "buy_volume": 400,
+      "buy_value": 192000,
+      "sell_volume": 600,
+      "sell_value": 288000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AM",
+      "date": "2026-11-13",
+      "buy_volume": 600,
+      "buy_value": 402000,
+      "sell_volume": 700,
+      "sell_value": 469000,
+      "residency": "local"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AM",
+      "date": "2026-11-13",
+      "buy_volume": 700,
+      "buy_value": 581000,
+      "sell_volume": 500,
+      "sell_value": 415000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AN",
+      "date": "2026-11-13",
+      "buy_volume": 600,
+      "buy_value": 504000,
+      "sell_volume": 100,
+      "sell_value": 84000,
+      "residency": "local"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AN",
+      "date": "2026-11-13",
+      "buy_volume": 400,
+      "buy_value": 220000,
+      "sell_volume": 700,
+      "sell_value": 385000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AO",
+      "date": "2026-11-13",
+      "buy_volume": 400,
+      "buy_value": 104000,
+      "sell_volume": 700,
+      "sell_value": 182000,
+      "residency": "local"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AO",
+      "date": "2026-11-13",
+      "buy_volume": 300,
+      "buy_value": 240000,
+      "sell_volume": 800,
+      "sell_value": 640000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AP",
+      "date": "2026-11-13",
+      "buy_volume": 800,
+      "buy_value": 192000,
+      "sell_volume": 600,
+      "sell_value": 144000,
+      "residency": "local"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AP",
+      "date": "2026-11-13",
+      "buy_volume": 400,
+      "buy_value": 120000,
+      "sell_volume": 900,
+      "sell_value": 270000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AQ",
+      "date": "2026-11-13",
+      "buy_volume": 900,
+      "buy_value": 675000,
+      "sell_volume": 800,
+      "sell_value": 600000,
+      "residency": "local"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AQ",
+      "date": "2026-11-13",
+      "buy_volume": 100,
+      "buy_value": 17000,
+      "sell_volume": 700,
+      "sell_value": 119000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AR",
+      "date": "2026-11-13",
+      "buy_volume": 400,
+      "buy_value": 192000,
+      "sell_volume": 800,
+      "sell_value": 384000,
+      "residency": "local"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AR",
+      "date": "2026-11-13",
+      "buy_volume": 200,
+      "buy_value": 56000,
+      "sell_volume": 200,
+      "sell_value": 56000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AS",
+      "date": "2026-11-13",
+      "buy_volume": 500,
+      "buy_value": 205000,
+      "sell_volume": 200,
+      "sell_value": 82000,
+      "residency": "local"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AS",
+      "date": "2026-11-13",
+      "buy_volume": 400,
+      "buy_value": 152000,
+      "sell_volume": 600,
+      "sell_value": 228000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AT",
+      "date": "2026-11-13",
+      "buy_volume": 400,
+      "buy_value": 396000,
+      "sell_volume": 500,
+      "sell_value": 495000,
+      "residency": "local"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AT",
+      "date": "2026-11-13",
+      "buy_volume": 300,
+      "buy_value": 201000,
+      "sell_volume": 400,
+      "sell_value": 268000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AU",
+      "date": "2026-11-13",
+      "buy_volume": 600,
+      "buy_value": 378000,
+      "sell_volume": 600,
+      "sell_value": 378000,
+      "residency": "local"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AU",
+      "date": "2026-11-13",
+      "buy_volume": 900,
+      "buy_value": 153000,
+      "sell_volume": 800,
+      "sell_value": 136000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AV",
+      "date": "2026-11-13",
+      "buy_volume": 400,
+      "buy_value": 340000,
+      "sell_volume": 400,
+      "sell_value": 340000,
+      "residency": "local"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AV",
+      "date": "2026-11-13",
+      "buy_volume": 500,
+      "buy_value": 490000,
+      "sell_volume": 200,
+      "sell_value": 196000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AW",
+      "date": "2026-11-13",
+      "buy_volume": 500,
+      "buy_value": 430000,
+      "sell_volume": 300,
+      "sell_value": 258000,
+      "residency": "local"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AW",
+      "date": "2026-11-13",
+      "buy_volume": 300,
+      "buy_value": 168000,
+      "sell_volume": 800,
+      "sell_value": 448000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AX",
+      "date": "2026-11-13",
+      "buy_volume": 200,
+      "buy_value": 94000,
+      "sell_volume": 700,
+      "sell_value": 329000,
+      "residency": "local"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AX",
+      "date": "2026-11-13",
+      "buy_volume": 400,
+      "buy_value": 364000,
+      "sell_volume": 900,
+      "sell_value": 819000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AY",
+      "date": "2026-11-13",
+      "buy_volume": 700,
+      "buy_value": 147000,
+      "sell_volume": 800,
+      "sell_value": 168000,
+      "residency": "local"
+    },
+    {
+      "ticker": "MAPI",
+      "broker_code": "AY",
+      "date": "2026-11-13",
+      "buy_volume": 300,
+      "buy_value": 192000,
+      "sell_volume": 600,
+      "sell_value": 384000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "AZ",
+      "date": "2026-11-13",
+      "buy_volume": 700,
+      "buy_value": 147000,
+      "sell_volume": 500,
+      "sell_value": 105000,
+      "residency": "local"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "AZ",
+      "date": "2026-11-13",
+      "buy_volume": 900,
+      "buy_value": 882000,
+      "sell_volume": 500,
+      "sell_value": 490000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BA",
+      "date": "2026-11-13",
+      "buy_volume": 400,
+      "buy_value": 348000,
+      "sell_volume": 700,
+      "sell_value": 609000,
+      "residency": "local"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BA",
+      "date": "2026-11-13",
+      "buy_volume": 700,
+      "buy_value": 161000,
+      "sell_volume": 200,
+      "sell_value": 46000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BB",
+      "date": "2026-11-13",
+      "buy_volume": 600,
+      "buy_value": 198000,
+      "sell_volume": 500,
+      "sell_value": 165000,
+      "residency": "local"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BB",
+      "date": "2026-11-13",
+      "buy_volume": 100,
+      "buy_value": 78000,
+      "sell_volume": 300,
+      "sell_value": 234000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BC",
+      "date": "2026-11-13",
+      "buy_volume": 500,
+      "buy_value": 475000,
+      "sell_volume": 300,
+      "sell_value": 285000,
+      "residency": "local"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BC",
+      "date": "2026-11-13",
+      "buy_volume": 200,
+      "buy_value": 130000,
+      "sell_volume": 800,
+      "sell_value": 520000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BD",
+      "date": "2026-11-13",
+      "buy_volume": 200,
+      "buy_value": 144000,
+      "sell_volume": 100,
+      "sell_value": 72000,
+      "residency": "local"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BD",
+      "date": "2026-11-13",
+      "buy_volume": 600,
+      "buy_value": 138000,
+      "sell_volume": 500,
+      "sell_value": 115000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BE",
+      "date": "2026-11-13",
+      "buy_volume": 100,
+      "buy_value": 69000,
+      "sell_volume": 900,
+      "sell_value": 621000,
+      "residency": "local"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BE",
+      "date": "2026-11-13",
+      "buy_volume": 100,
+      "buy_value": 77000,
+      "sell_volume": 600,
+      "sell_value": 462000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BF",
+      "date": "2026-11-13",
+      "buy_volume": 700,
+      "buy_value": 665000,
+      "sell_volume": 500,
+      "sell_value": 475000,
+      "residency": "local"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BF",
+      "date": "2026-11-13",
+      "buy_volume": 100,
+      "buy_value": 40000,
+      "sell_volume": 700,
+      "sell_value": 280000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BG",
+      "date": "2026-11-13",
+      "buy_volume": 500,
+      "buy_value": 330000,
+      "sell_volume": 200,
+      "sell_value": 132000,
+      "residency": "local"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BG",
+      "date": "2026-11-13",
+      "buy_volume": 400,
+      "buy_value": 132000,
+      "sell_volume": 800,
+      "sell_value": 264000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BH",
+      "date": "2026-11-13",
+      "buy_volume": 700,
+      "buy_value": 441000,
+      "sell_volume": 900,
+      "sell_value": 567000,
+      "residency": "local"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BH",
+      "date": "2026-11-13",
+      "buy_volume": 400,
+      "buy_value": 96000,
+      "sell_volume": 100,
+      "sell_value": 24000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BI",
+      "date": "2026-11-13",
+      "buy_volume": 500,
+      "buy_value": 50000,
+      "sell_volume": 700,
+      "sell_value": 70000,
+      "residency": "local"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BI",
+      "date": "2026-11-13",
+      "buy_volume": 800,
+      "buy_value": 256000,
+      "sell_volume": 100,
+      "sell_value": 32000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BJ",
+      "date": "2026-11-13",
+      "buy_volume": 400,
+      "buy_value": 356000,
+      "sell_volume": 200,
+      "sell_value": 178000,
+      "residency": "local"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BJ",
+      "date": "2026-11-13",
+      "buy_volume": 200,
+      "buy_value": 150000,
+      "sell_volume": 800,
+      "sell_value": 600000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BK",
+      "date": "2026-11-13",
+      "buy_volume": 900,
+      "buy_value": 693000,
+      "sell_volume": 500,
+      "sell_value": 385000,
+      "residency": "local"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BK",
+      "date": "2026-11-13",
+      "buy_volume": 200,
+      "buy_value": 164000,
+      "sell_volume": 900,
+      "sell_value": 738000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BL",
+      "date": "2026-11-13",
+      "buy_volume": 900,
+      "buy_value": 153000,
+      "sell_volume": 800,
+      "sell_value": 136000,
+      "residency": "local"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BL",
+      "date": "2026-11-13",
+      "buy_volume": 500,
+      "buy_value": 490000,
+      "sell_volume": 600,
+      "sell_value": 588000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BM",
+      "date": "2026-11-13",
+      "buy_volume": 100,
+      "buy_value": 33000,
+      "sell_volume": 800,
+      "sell_value": 264000,
+      "residency": "local"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BM",
+      "date": "2026-11-13",
+      "buy_volume": 500,
+      "buy_value": 185000,
+      "sell_volume": 600,
+      "sell_value": 222000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BN",
+      "date": "2026-11-13",
+      "buy_volume": 500,
+      "buy_value": 335000,
+      "sell_volume": 900,
+      "sell_value": 603000,
+      "residency": "local"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BN",
+      "date": "2026-11-13",
+      "buy_volume": 700,
+      "buy_value": 154000,
+      "sell_volume": 100,
+      "sell_value": 22000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BO",
+      "date": "2026-11-13",
+      "buy_volume": 400,
+      "buy_value": 288000,
+      "sell_volume": 600,
+      "sell_value": 432000,
+      "residency": "local"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BO",
+      "date": "2026-11-13",
+      "buy_volume": 500,
+      "buy_value": 405000,
+      "sell_volume": 200,
+      "sell_value": 162000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BP",
+      "date": "2026-11-13",
+      "buy_volume": 600,
+      "buy_value": 210000,
+      "sell_volume": 200,
+      "sell_value": 70000,
+      "residency": "local"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BP",
+      "date": "2026-11-13",
+      "buy_volume": 200,
+      "buy_value": 174000,
+      "sell_volume": 900,
+      "sell_value": 783000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BQ",
+      "date": "2026-11-13",
+      "buy_volume": 700,
+      "buy_value": 679000,
+      "sell_volume": 300,
+      "sell_value": 291000,
+      "residency": "local"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BQ",
+      "date": "2026-11-13",
+      "buy_volume": 100,
+      "buy_value": 40000,
+      "sell_volume": 600,
+      "sell_value": 240000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BR",
+      "date": "2026-11-13",
+      "buy_volume": 500,
+      "buy_value": 65000,
+      "sell_volume": 600,
+      "sell_value": 78000,
+      "residency": "local"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BR",
+      "date": "2026-11-13",
+      "buy_volume": 500,
+      "buy_value": 445000,
+      "sell_volume": 400,
+      "sell_value": 356000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BS",
+      "date": "2026-11-13",
+      "buy_volume": 800,
+      "buy_value": 696000,
+      "sell_volume": 600,
+      "sell_value": 522000,
+      "residency": "local"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BS",
+      "date": "2026-11-13",
+      "buy_volume": 400,
+      "buy_value": 296000,
+      "sell_volume": 300,
+      "sell_value": 222000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BT",
+      "date": "2026-11-13",
+      "buy_volume": 400,
+      "buy_value": 196000,
+      "sell_volume": 700,
+      "sell_value": 343000,
+      "residency": "local"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BT",
+      "date": "2026-11-13",
+      "buy_volume": 900,
+      "buy_value": 450000,
+      "sell_volume": 800,
+      "sell_value": 400000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BU",
+      "date": "2026-11-13",
+      "buy_volume": 600,
+      "buy_value": 498000,
+      "sell_volume": 100,
+      "sell_value": 83000,
+      "residency": "local"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BU",
+      "date": "2026-11-13",
+      "buy_volume": 100,
+      "buy_value": 65000,
+      "sell_volume": 500,
+      "sell_value": 325000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BV",
+      "date": "2026-11-13",
+      "buy_volume": 100,
+      "buy_value": 36000,
+      "sell_volume": 200,
+      "sell_value": 72000,
+      "residency": "local"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BV",
+      "date": "2026-11-13",
+      "buy_volume": 700,
+      "buy_value": 560000,
+      "sell_volume": 800,
+      "sell_value": 640000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BW",
+      "date": "2026-11-13",
+      "buy_volume": 300,
+      "buy_value": 39000,
+      "sell_volume": 500,
+      "sell_value": 65000,
+      "residency": "local"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BW",
+      "date": "2026-11-13",
+      "buy_volume": 800,
+      "buy_value": 280000,
+      "sell_volume": 200,
+      "sell_value": 70000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BX",
+      "date": "2026-11-13",
+      "buy_volume": 700,
+      "buy_value": 91000,
+      "sell_volume": 400,
+      "sell_value": 52000,
+      "residency": "local"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BX",
+      "date": "2026-11-13",
+      "buy_volume": 100,
+      "buy_value": 63000,
+      "sell_volume": 600,
+      "sell_value": 378000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BY",
+      "date": "2026-11-13",
+      "buy_volume": 100,
+      "buy_value": 35000,
+      "sell_volume": 800,
+      "sell_value": 280000,
+      "residency": "local"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BY",
+      "date": "2026-11-13",
+      "buy_volume": 800,
+      "buy_value": 240000,
+      "sell_volume": 300,
+      "sell_value": 90000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BZ",
+      "date": "2026-11-13",
+      "buy_volume": 900,
+      "buy_value": 621000,
+      "sell_volume": 800,
+      "sell_value": 552000,
+      "residency": "local"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "BZ",
+      "date": "2026-11-13",
+      "buy_volume": 900,
+      "buy_value": 882000,
+      "sell_volume": 800,
+      "sell_value": 784000,
+      "residency": "foreign"
+    },
+    {
+      "ticker": "WIFI",
+      "broker_code": "AA",
+      "date": "2026-11-13",
+      "buy_volume": 700,
+      "buy_value": 665000,
+      "sell_volume": 500,
+      "sell_value": 475000,
+      "residency": "local"
+    }
+  ],
+  "meta": {
+    "as_of": "2026-11-13",
+    "cost": 1,
+    "licence": "personal",
+    "next_cursor": null,
+    "from": "2026-11-13",
+    "to": "2026-11-13"
+  }
+}

@@ -1,0 +1,23 @@
+node_modules
+out
+dist
+/dist-addons/
+*.sqlite
+data/
+test-results/
+playwright-report/
+audit/
+out-audit/
+.superpowers/
+/merge-judge/
+/chrome-extension/
+
+# The add-on registry store is deployed with the server, not committed.
+server/addon-store/
+
+# Local dev credentials and runtime state — never commit these.
+# The tracked templates stay visible by not matching the patterns below.
+.smtp.env
+.sumopod.env
+.vnc.env
+.dev-logs/

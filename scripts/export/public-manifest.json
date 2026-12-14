@@ -1,0 +1,65 @@
+{
+  "include": [
+    "src/**",
+    "test/**",
+    "scripts/audit-flavor.mjs",
+    "scripts/audit-open-core-boundary.mjs",
+    "scripts/check-doc-paths.mjs",
+    "scripts/render-icon.mjs",
+    "scripts/fixtures/**",
+    "scripts/export/**",
+    "build/**",
+    ".github/workflows/ci.yml",
+    ".gitleaks.toml",
+    ".gitattributes",
+    ".gitignore",
+    "CONTRIBUTING.md",
+    "LICENSE",
+    "NOTICE",
+    "OPEN_CORE_BOUNDARY.md",
+    "README.md",
+    "THIRD_PARTY_NOTICES.md",
+    "TRADEMARK.md",
+    "docs/addons/**",
+    "electron-builder.yml",
+    "electron.vite.config.ts",
+    "package-lock.json",
+    "package.json",
+    "playwright.config.ts",
+    "tsconfig.json",
+    "vitest.config.ts"
+  ],
+  "exclude": [
+    "scripts/record-*.mjs",
+    "scripts/bt-engine.mjs",
+    "scripts/dev-local.mjs",
+    "scripts/addons/**",
+    "scripts/dev/**",
+    "server/**",
+    "addons-pro/**",
+    "deploy/**",
+    "test-private/**",
+    "tools/**",
+    ".github/workflows/linux.yml",
+    ".github/workflows/macos-unsigned.yml",
+    ".smtp.env.example",
+    ".sumopod.env.example"
+  ],
+  "denied": [
+    "server/",
+    "addons-pro/",
+    "test-private/",
+    "tools/",
+    "deploy/",
+    "scripts/addons/",
+    "scripts/dev/"
+  ],
+  "packageJson": {
+    "name": "chartwizard",
+    "deleteScripts": ["build:addons", "addon:publish", "dev:local"],
+    "setScripts": {
+      "test": "vitest run",
+      "typecheck": "tsc --noEmit"
+    }
+  }
+}

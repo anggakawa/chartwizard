@@ -1,0 +1,121 @@
+{
+  "chart": {
+    "result": [
+      {
+        "meta": {
+          "currency": "IDR",
+          "symbol": "BBCA.JK",
+          "exchangeName": "JKT",
+          "fullExchangeName": "Jakarta",
+          "instrumentType": "EQUITY",
+          "gmtoffset": 25200,
+          "timezone": "WIB",
+          "exchangeTimezoneName": "Asia/Jakarta",
+          "regularMarketPrice": 3984,
+          "regularMarketTime": 1793944800,
+          "regularMarketDayHigh": 4067,
+          "regularMarketDayLow": 3944,
+          "regularMarketVolume": 2362891,
+          "chartPreviousClose": 4027,
+          "previousClose": 3979,
+          "scale": 3,
+          "priceHint": 2,
+          "dataGranularity": "4h",
+          "range": "1mo",
+          "validRanges": [
+            "1d",
+            "5d",
+            "1mo",
+            "3mo",
+            "6mo",
+            "1y",
+            "2y",
+            "5y",
+            "10y",
+            "ytd",
+            "max"
+          ]
+        },
+        "timestamp": [
+          1793584800,
+          1793599200,
+          1793671200,
+          1793685600,
+          1793757600,
+          1793772000,
+          1793844000,
+          1793858400,
+          1793930400,
+          1793944800
+        ],
+        "indicators": {
+          "quote": [
+            {
+              "open": [
+                4027,
+                4058,
+                4044,
+                4034,
+                4018,
+                3997,
+                3992,
+                3971,
+                3950,
+                3979
+              ],
+              "high": [
+                4067,
+                4063,
+                4045,
+                4044,
+                4028,
+                4004,
+                3999,
+                3973,
+                3991,
+                3994
+              ],
+              "low": [
+                4025,
+                4043,
+                4023,
+                4012,
+                3991,
+                3988,
+                3962,
+                3944,
+                3946,
+                3975
+              ],
+              "close": [
+                4058,
+                4044,
+                4034,
+                4018,
+                3997,
+                3992,
+                3971,
+                3950,
+                3979,
+                3984
+              ],
+              "volume": [
+                438550,
+                287993,
+                417288,
+                205225,
+                105123,
+                125912,
+                278140,
+                231389,
+                92175,
+                181096
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "error": null
+  }
+}

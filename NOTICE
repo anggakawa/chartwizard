@@ -1,0 +1,19 @@
+Chartwizard
+Copyright 2025-2026 Chartwizard Contributors (anggakawa)
+
+This product includes software developed for the Chartwizard open-core project.
+
+Licensing Scope Notice:
+- The Chartwizard open-core desktop/headless application (`src/`, `scripts/`, and
+  associated documentation) is licensed under the Apache License, Version 2.0 (see `LICENSE`).
+- Commercial add-on packages (`addons-pro/`) and hosted platform/relay services (`server/`)
+  are governed by separate proprietary license terms (see `addons-pro/LICENSE`, `server/LICENSE`,
+  and `OPEN_CORE_BOUNDARY.md`) and are excluded from the public open-core repository upon split.
+
+Third-Party Attribution:
+- Charts powered by TradingView Lightweight Charts (Apache License 2.0) — https://www.tradingview.com/
+- Complete dependency license texts and attributions are maintained in `THIRD_PARTY_NOTICES.md`.
+
+Analytical Tool Notice:
+- Chartwizard is a neutral technical charting and market-data research tool only.
+  It does not provide investment advice, buy/sell recommendations, or brokerage execution.

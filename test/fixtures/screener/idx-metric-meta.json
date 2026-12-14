@@ -1,0 +1,285 @@
+{
+  "generatedBy": "scripts/fixtures/synth-market.mjs",
+  "groups": [
+    "Price & returns",
+    "Relative to IHSG",
+    "Trend",
+    "Moving averages",
+    "Volume & liquidity",
+    "Fundamentals",
+    "Foreign flow",
+    "Brokers"
+  ],
+  "metrics": {
+    "price": {
+      "label": "Price",
+      "group": "Price & returns",
+      "help": "Last close, as quoted",
+      "unit": ""
+    },
+    "change1d": {
+      "label": "Change 1D",
+      "group": "Price & returns",
+      "help": "Return over the last trading day",
+      "unit": "%"
+    },
+    "change1w": {
+      "label": "Change 1W",
+      "group": "Price & returns",
+      "help": "Return over 5 trading days",
+      "unit": "%"
+    },
+    "change1m": {
+      "label": "Change 1M",
+      "group": "Price & returns",
+      "help": "Return over 21 trading days",
+      "unit": "%"
+    },
+    "change3m": {
+      "label": "Change 3M",
+      "group": "Price & returns",
+      "help": "Return over 63 trading days",
+      "unit": "%"
+    },
+    "change6m": {
+      "label": "Change 6M",
+      "group": "Price & returns",
+      "help": "Return over 126 trading days",
+      "unit": "%"
+    },
+    "change1y": {
+      "label": "Change 1Y",
+      "group": "Price & returns",
+      "help": "Return over 252 trading days",
+      "unit": "%"
+    },
+    "changeYtd": {
+      "label": "Change YTD",
+      "group": "Price & returns",
+      "help": "Return since the last close of last year",
+      "unit": "%"
+    },
+    "rs1m": {
+      "label": "vs IHSG 1M",
+      "group": "Relative to IHSG",
+      "help": "1-month return minus the IHSG’s, in percentage points",
+      "unit": "%"
+    },
+    "rs3m": {
+      "label": "vs IHSG 3M",
+      "group": "Relative to IHSG",
+      "help": "3-month return minus the IHSG’s, in percentage points",
+      "unit": "%"
+    },
+    "rs6m": {
+      "label": "vs IHSG 6M",
+      "group": "Relative to IHSG",
+      "help": "6-month return minus the IHSG’s, in percentage points",
+      "unit": "%"
+    },
+    "rs1y": {
+      "label": "vs IHSG 1Y",
+      "group": "Relative to IHSG",
+      "help": "1-year return minus the IHSG’s, in percentage points",
+      "unit": "%"
+    },
+    "vsMa20": {
+      "label": "vs MA20",
+      "group": "Trend",
+      "help": "Close above (+) or below (−) its 20-day average",
+      "unit": "%"
+    },
+    "vsMa50": {
+      "label": "vs MA50",
+      "group": "Trend",
+      "help": "Close above (+) or below (−) its 50-day average",
+      "unit": "%"
+    },
+    "vsMa200": {
+      "label": "vs MA200",
+      "group": "Trend",
+      "help": "Close above (+) or below (−) its 200-day average",
+      "unit": "%"
+    },
+    "rsi14": {
+      "label": "RSI 14",
+      "group": "Trend",
+      "help": "Wilder RSI over 14 days",
+      "unit": ""
+    },
+    "fromHigh52w": {
+      "label": "From 52W high",
+      "group": "Trend",
+      "help": "How far below its 52-week high (0 is at the high)",
+      "unit": "%"
+    },
+    "fromLow52w": {
+      "label": "From 52W low",
+      "group": "Trend",
+      "help": "How far above its 52-week low",
+      "unit": "%"
+    },
+    "trendPct60": {
+      "label": "Trend channel 60D",
+      "group": "Trend",
+      "help": "Linear-regression trend channel move over the last 60 trading days (positive: uptrend, negative: downtrend)",
+      "unit": "%"
+    },
+    "trendR2": {
+      "label": "Trend channel R²",
+      "group": "Trend",
+      "help": "How cleanly closes follow the 60-day linear-regression channel (0 = choppy, 1 = straight trend)",
+      "unit": ""
+    },
+    "sma5": {
+      "label": "SMA 5",
+      "group": "Moving averages",
+      "help": "Simple average of the last 5 closes, as a price",
+      "unit": ""
+    },
+    "sma10": {
+      "label": "SMA 10",
+      "group": "Moving averages",
+      "help": "Simple average of the last 10 closes, as a price",
+      "unit": ""
+    },
+    "sma20": {
+      "label": "SMA 20",
+      "group": "Moving averages",
+      "help": "Simple average of the last 20 closes, as a price",
+      "unit": ""
+    },
+    "sma50": {
+      "label": "SMA 50",
+      "group": "Moving averages",
+      "help": "Simple average of the last 50 closes, as a price",
+      "unit": ""
+    },
+    "sma100": {
+      "label": "SMA 100",
+      "group": "Moving averages",
+      "help": "Simple average of the last 100 closes, as a price",
+      "unit": ""
+    },
+    "sma200": {
+      "label": "SMA 200",
+      "group": "Moving averages",
+      "help": "Simple average of the last 200 closes, as a price",
+      "unit": ""
+    },
+    "volume": {
+      "label": "Volume",
+      "group": "Volume & liquidity",
+      "help": "Shares traded on the latest day",
+      "unit": "shares"
+    },
+    "volMa5": {
+      "label": "Volume MA5",
+      "group": "Volume & liquidity",
+      "help": "Average shares traded over 5 days",
+      "unit": "shares"
+    },
+    "volMa20": {
+      "label": "Volume MA20",
+      "group": "Volume & liquidity",
+      "help": "Average shares traded over 20 days",
+      "unit": "shares"
+    },
+    "volMa50": {
+      "label": "Volume MA50",
+      "group": "Volume & liquidity",
+      "help": "Average shares traded over 50 days",
+      "unit": "shares"
+    },
+    "avgValue20": {
+      "label": "Avg value 20D",
+      "group": "Volume & liquidity",
+      "help": "Average daily traded value over 20 days",
+      "unit": "Rp bn"
+    },
+    "volRatio20": {
+      "label": "Vol vs 20D",
+      "group": "Volume & liquidity",
+      "help": "Latest volume over the 20 days before it",
+      "unit": "×"
+    },
+    "marketCap": {
+      "label": "Market cap",
+      "group": "Fundamentals",
+      "help": "Market capitalisation, from the data provider",
+      "unit": "Rp bn"
+    },
+    "eps": {
+      "label": "EPS (TTM)",
+      "group": "Fundamentals",
+      "help": "Earnings per share, trailing 12 months, from the data provider",
+      "unit": ""
+    },
+    "pe": {
+      "label": "P/E",
+      "group": "Fundamentals",
+      "help": "Price over trailing EPS; empty for a loss",
+      "unit": ""
+    },
+    "earningsYield": {
+      "label": "Earnings yield",
+      "group": "Fundamentals",
+      "help": "Trailing EPS over price",
+      "unit": "%"
+    },
+    "dividendYield": {
+      "label": "Dividend yield",
+      "group": "Fundamentals",
+      "help": "Dividend yield, from the data provider",
+      "unit": "%"
+    },
+    "foreignNet1d": {
+      "label": "Net foreign 1D",
+      "group": "Foreign flow",
+      "help": "Estimated rupiah foreign investors net bought (+) or sold (−) on the latest trading day",
+      "unit": "Rp bn"
+    },
+    "foreignNet5d": {
+      "label": "Net foreign 5D",
+      "group": "Foreign flow",
+      "help": "Estimated net foreign rupiah over 5 trading days",
+      "unit": "Rp bn"
+    },
+    "foreignNet20d": {
+      "label": "Net foreign 20D",
+      "group": "Foreign flow",
+      "help": "Estimated net foreign rupiah over 20 trading days",
+      "unit": "Rp bn"
+    },
+    "foreignStreak": {
+      "label": "Foreign streak",
+      "group": "Foreign flow",
+      "help": "Days in a row of net foreign buying (+) or selling (−)",
+      "unit": ""
+    },
+    "brokerAccum5d": {
+      "label": "Broker accumulation 5D",
+      "group": "Brokers",
+      "help": "The three biggest net buyers minus the three biggest net sellers, as a share of the value traded over 5 trading days. Above zero: buying is more concentrated than selling",
+      "unit": "%"
+    },
+    "brokerAccum20d": {
+      "label": "Broker accumulation 20D",
+      "group": "Brokers",
+      "help": "The same over 20 trading days",
+      "unit": "%"
+    },
+    "foreignDeskNet5d": {
+      "label": "Foreign desks net 5D",
+      "group": "Brokers",
+      "help": "Rupiah the brokers' foreign client desks net bought (+) or sold (−) over 5 trading days",
+      "unit": "Rp bn"
+    },
+    "foreignDeskNet20d": {
+      "label": "Foreign desks net 20D",
+      "group": "Brokers",
+      "help": "The same over 20 trading days",
+      "unit": "Rp bn"
+    }
+  }
+}
