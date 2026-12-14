@@ -3,6 +3,7 @@
   "version": "0.8.0",
   "description": "Chartwizard: IDX charting and pattern scanner",
   "author": "anggakawa",
+  "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "main": "./out/main/index.js",
