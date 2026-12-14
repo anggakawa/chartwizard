@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { createLicenseClient } from '../../../src/main/license/client';
 
-const req = { key: 'IDXC-7KQ2-M9XA-4TRB-H3WD', deviceId: 'dev-1', deviceName: 'PC' };
+const req = { key: 'IDXC-7KQ2-M9XA-4TRB-H3WD', deviceId: 'dev-1', deviceName: 'PC' }; // gitleaks:allow (example key)
 const json = (status: number, body: unknown): Response => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const clientWith = (fetchImpl: (url: string, init?: RequestInit) => Promise<Response>) =>
   createLicenseClient({ baseUrl: 'https://lic.test', fetch: fetchImpl as typeof fetch, timeoutMs: 1000 });

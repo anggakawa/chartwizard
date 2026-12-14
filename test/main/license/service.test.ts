@@ -16,7 +16,7 @@ const other = generateSigningKey();
 const trustedKeys = { [key.kid]: key.publicKeyPem };
 const T0 = 1_900_000_000;
 /** A licence key as the server writes it. */
-const KEY = 'IDXC-7KQ2-M9XA-4TRB-H3WD';
+const KEY = 'IDXC-7KQ2-M9XA-4TRB-H3WD'; // gitleaks:allow (example key)
 
 let db: Db;
 beforeEach(() => {

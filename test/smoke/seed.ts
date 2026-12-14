@@ -20,7 +20,7 @@ import { barsFromCloses, randomWalk, synth } from '../helpers/synth';
 import { TEST_PUBLIC_PEM, TEST_SIGNER } from './license-key';
 
 /** The licence key the Pro seed stores as the one this PC activated with. */
-export const SMOKE_LICENSE_KEY = 'IDXC-7KQ2-M9XA-4TRB-H3WD';
+export const SMOKE_LICENSE_KEY = 'IDXC-7KQ2-M9XA-4TRB-H3WD'; // gitleaks:allow (example key)
 
 /** Whether this checkout carries the private add-on, whose dev installer and bundle the Pro smoke seed needs. */
 export const hasAddonsPro = existsSync(resolve('addons-pro/pro-research'));

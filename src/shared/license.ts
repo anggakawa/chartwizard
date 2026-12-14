@@ -90,7 +90,7 @@ export function normalizeOrderId(s: string): string {
 }
 
 /** The characters of a licence key: Crockford's base32, without I, L, O and U, which are easy to misread. */
-export const KEY_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+export const KEY_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'; // gitleaks:allow (an alphabet, not a key)
 const KEY_PREFIX = 'IDXC';
 
 /**

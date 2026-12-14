@@ -68,7 +68,7 @@ const NOTICES = fileURLToPath(new URL('../../../THIRD_PARTY_NOTICES.md', import.
 const spellings = (file: string): string[] => [file, file.toUpperCase(), `${dirname(file)}${sep}sub${sep}..${sep}${basename(file).toUpperCase()}`];
 const dialogs = (o: Partial<Dialogs> = {}): Dialogs => ({ saveFile: async () => null, openFile: async () => null, confirm: async () => false, openExternal: async () => {}, ...o });
 
-const VIEW: LicenseView = { state: 'active', email: 'a@b.c', plan: 'monthly', paidUntil: null, validUntil: null, deviceId: 'dev-1', key: 'IDXC-7KQ2-M9XA-4TRB-H3WD' };
+const VIEW: LicenseView = { state: 'active', email: 'a@b.c', plan: 'monthly', paidUntil: null, validUntil: null, deviceId: 'dev-1', key: 'IDXC-7KQ2-M9XA-4TRB-H3WD' }; // gitleaks:allow (example key)
 const OK: LicenseResult = { ok: true, license: VIEW };
 /** A licence fake whose Pro-ness is fixed. Every test here runs as Pro unless it passes `FREE`. */
 const licenseFake = (isPro: boolean): HandlerDeps['license'] => ({
