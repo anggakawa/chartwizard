@@ -317,6 +317,8 @@ export interface IdxApi {
   createProPayment(plan: 'monthly' | 'yearly'): Promise<PaymentOrderView>;
   getProPaymentStatus(orderId: string): Promise<PaymentOrderView>;
   openProPaymentLink(orderId: string): Promise<void>;
+  /** Whether the licence server takes QRIS now; false when it cannot be asked. */
+  getPaymentMethods(): Promise<{ qris: boolean }>;
   onStatus(cb: (s: AppStatus) => void): () => void;
   onLiveBridge(cb: (u: LiveBridgeUpdate) => void): () => void;
 }
@@ -364,6 +366,7 @@ export const INVOKE_CHANNELS = {
   refreshAccount: 'account:refresh', signOutAccount: 'account:sign-out',
   exportAccountData: 'account:export', deleteAccount: 'account:delete',
   createProPayment: 'payment:pro-create', getProPaymentStatus: 'payment:pro-status', openProPaymentLink: 'payment:pro-open',
+  getPaymentMethods: 'payment:methods',
 } as const satisfies Record<keyof IdxInvoke, string>;
 
 /** Main-to-renderer push channel carrying an `AppStatus`. */

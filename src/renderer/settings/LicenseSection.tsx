@@ -29,6 +29,7 @@ export function LicenseSection({ status, accountTick = 0, onAccountChange, onJum
   const [payingPlan, setPayingPlan] = useState<'monthly' | 'yearly' | null>(null);
   const [pendingOrder, setPendingOrder] = useState<PaymentOrderView | null>(null);
   const [paymentMessage, setPaymentMessage] = useState<string | null>(null);
+  const [qrisOn, setQrisOn] = useState(false);                          // whether the licence server takes QRIS now
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -54,6 +55,17 @@ export function LicenseSection({ status, accountTick = 0, onAccountChange, onJum
     );
     return () => { live = false; };
   }, [accountTick, status?.proResearch]);
+
+  // QRIS shows only once the licence server says it takes it, so a server without payments set up never offers it.
+  useEffect(() => {
+    if (typeof api.getPaymentMethods !== 'function') return;
+    let live = true;
+    api.getPaymentMethods().then(
+      m => { if (live) setQrisOn(m.qris); },
+      () => { if (live) setQrisOn(false); },
+    );
+    return () => { live = false; };
+  }, [accountTick]);
 
   useEffect(() => {
     if (!copied) return;
@@ -114,7 +126,13 @@ export function LicenseSection({ status, accountTick = 0, onAccountChange, onJum
       setPendingOrder(order);
       setPaymentMessage(`QRIS checkout opened in your browser (Order ${order.orderId}). Waiting for confirmation…`);
     } catch (err) {
-      setError(errorText(err));
+      const text = errorText(err);
+      if (text.includes('payments_not_configured')) {
+        setQrisOn(false);
+        setError('QRIS is not available yet. Buy via Lynk.id instead.');
+      } else {
+        setError(text);
+      }
     } finally {
       setPayingPlan(null);
     }
@@ -177,7 +195,8 @@ export function LicenseSection({ status, accountTick = 0, onAccountChange, onJum
   const storedKey = signedOut ? null : view.key;
   // Release with the key being typed, or else the one this PC activated with.
   const releaseKey = key.trim() !== '' ? key : view.key ?? '';
-  const hasQrisApi = typeof api.createProPayment === 'function';
+  // A pending order keeps the card, so its status stays visible even if the server stops taking QRIS meanwhile.
+  const hasQrisApi = typeof api.createProPayment === 'function' && (qrisOn || pendingOrder !== null);
   const signedInAccount = account?.signedIn ?? false;
 
   return (
@@ -194,7 +213,7 @@ export function LicenseSection({ status, accountTick = 0, onAccountChange, onJum
           : stateLine(view)}
       </p>
       <p className="settings-note">
-        Unlocks unlimited Daily/Weekly Scanner results, Intraday Scanner (1h/4h), full Pattern Backtest stats, Signal Drilldown, and Exit-Rule Strategy replay. Pay via instant QRIS or Lynk.id — both unlock the same Pro Research features.
+        Unlocks unlimited Daily/Weekly Scanner results, Intraday Scanner (1h/4h), full Pattern Backtest stats, Signal Drilldown, and Exit-Rule Strategy replay. {hasQrisApi ? 'Pay via instant QRIS or Lynk.id — both unlock the same Pro Research features.' : 'Buy via Lynk.id.'}
       </p>
 
       <div className="payment-methods-grid">

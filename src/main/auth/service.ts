@@ -14,7 +14,7 @@ import {
 import { verifyEntitlementToken } from '../addons/signature';
 import type { TrustedKeys } from '../license/token';
 import type { Log } from '../log';
-import type { AccountClient, OtpStartReply } from './client';
+import type { AccountClient, OtpStartReply, PaymentMethods } from './client';
 import type { AccountStore } from './store';
 
 const ACCESS_REFRESH_MARGIN_SEC = 60;
@@ -40,6 +40,8 @@ export interface AccountService {
   deleteAccount(): Promise<AccountView>;
   createPayment(req: { entitlementId: string; plan: 'monthly' | 'yearly'; paymentMethod?: string }): Promise<PaymentOrderView>;
   getPaymentStatus(orderId: string): Promise<PaymentOrderView>;
+  /** Which payment methods the server takes; needs no sign-in. */
+  paymentMethods(): Promise<PaymentMethods>;
 }
 
 export type AccountServiceDeps = {
@@ -261,6 +263,10 @@ export function createAccountService(d: AccountServiceDeps): AccountService {
       const token = await getAccessToken();
       if (!token) throw new Error('Sign in to your Chartwizard account to check payment status.');
       return d.client.getPaymentStatus(token, orderId);
+    },
+
+    paymentMethods() {
+      return d.client.paymentMethods();
     },
   };
 }

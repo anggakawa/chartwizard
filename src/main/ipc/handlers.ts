@@ -1331,6 +1331,11 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
       return view;
     },
 
+    async getPaymentMethods() {
+      if (!d.account) return { qris: false };
+      return d.account.paymentMethods();
+    },
+
     async createProPayment(plan) {
       if (!d.account) throw new Error('Account service is not initialized.');
       if (plan !== 'monthly' && plan !== 'yearly') throw new Error('Plan must be monthly or yearly.');

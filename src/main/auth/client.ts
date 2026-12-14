@@ -25,7 +25,11 @@ export interface AccountClient {
   deleteAccount(accessToken: string): Promise<boolean>;
   createPayment(accessToken: string, req: { entitlementId: string; plan: 'monthly' | 'yearly'; paymentMethod?: string }): Promise<PaymentOrderView>;
   getPaymentStatus(accessToken: string, orderId: string): Promise<PaymentOrderView>;
+  /** Which payment methods the server takes. Needs no sign-in; anything but a plain "on" reads as off. */
+  paymentMethods(): Promise<PaymentMethods>;
 }
+
+export type PaymentMethods = { qris: boolean };
 
 export function createAccountClient(d: { baseUrl: string; fetch: FetchFn; timeoutMs?: number }): AccountClient {
   const base = d.baseUrl.replace(/\/+$/, '');
@@ -164,6 +168,16 @@ export function createAccountClient(d: { baseUrl: string; fetch: FetchFn; timeou
         throw new Error(`Could not create payment (${b?.error ?? r.status}).`);
       }
       return r.json as PaymentOrderView;
+    },
+
+    async paymentMethods() {
+      try {
+        const r = await request('GET', '/v1/payments/methods');
+        const b = r.json as { qris?: unknown } | null;
+        return { qris: r.status === 200 && b?.qris === true };
+      } catch {
+        return { qris: false };
+      }
     },
 
     async getPaymentStatus(accessToken, orderId) {
