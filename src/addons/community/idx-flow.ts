@@ -1,5 +1,5 @@
 // Community open-source add-on: idx.co.id daily stock summary foreign flow scraper.
-// Strictly client-side (zero server proxying, never monetized), excluded at compile time in commercial/Arthara builds.
+// Strictly client-side (zero server proxying, never monetized), excluded at compile time in the Arthara partner build.
 import { ADDON_IDS, type AddonManifest } from '../../shared/addon-sdk';
 import { FLOW_NOTICE_TITLE, FLOW_NOTICE_VERSION, flowNoticeParagraphs } from '../../shared/data-notice';
 import type { ChartwizardAddon } from '../../main/addons/context';

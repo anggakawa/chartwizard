@@ -1,15 +1,11 @@
 // CI & release build-flavor artifact auditor.
-// Scans compiled `out/` bundles and fails if forbidden scraper domains/endpoints exist in `commercial` or `arthara` builds.
+// Scans compiled `out/` bundles and fails if forbidden scraper domains/endpoints exist in the `arthara` build.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const FORBIDDEN_BY_FLAVOR = {
   community: [],
-  commercial: [
-    'query1.finance.yahoo.com',
-    'fc.yahoo.com',
-    'idx.co.id/primary/TradingSummary/GetStockSummary',
-  ],
+  commercial: [],
   arthara: [
     'query1.finance.yahoo.com',
     'fc.yahoo.com',

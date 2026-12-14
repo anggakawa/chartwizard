@@ -56,8 +56,8 @@ selected. The public repository is that export, with a fresh history.
 | `test-private/` | `chartwizard-platform` (private) | Private tests and recorded vendor fixtures. |
 | `docs/` except `docs/addons/` | `chartwizard-platform` (private) | Private documentation. |
 
-The community scrapers in `src/addons/community/` are part of the public tree and ship only in the community flavor;
-commercial and arthara builds strip them at compile time. In `chartwizard-platform`, the public tree is checked out as
+The community scrapers in `src/addons/community/` are part of the public tree and ship in the community and commercial
+flavors; the arthara build strips them at compile time. In `chartwizard-platform`, the public tree is checked out as
 the core submodule, a folder named core at the platform repository root, so the public paths above appear under it and
 the private folders stay beside it.
 
@@ -88,8 +88,7 @@ full history for secrets.
    ```
 
 4. A recorded vendor OpenAPI document named openapi.json sits under `test/fixtures/`.
-5. `src/main/addons/flavors/commercial.ts` or `src/main/addons/flavors/arthara.ts` imports from
-   `src/addons/community/`.
+5. `src/main/addons/flavors/arthara.ts` imports from `src/addons/community/`.
 6. A required governance file is missing: `LICENSE`, `NOTICE`, `TRADEMARK.md`, `CONTRIBUTING.md`,
    `THIRD_PARTY_NOTICES.md`, `OPEN_CORE_BOUNDARY.md`.
 7. A file is marked private. A line that is exactly `// @private` or `/* @private */`, with only whitespace around
@@ -106,8 +105,8 @@ compiled bundles in `out/main` for strings that must never appear in that flavor
 | `BUILD_FLAVOR` | Forbidden strings |
 |---|---|
 | `community` | None. |
-| `commercial` | `query1.finance.yahoo.com`, `fc.yahoo.com`, `idx.co.id/primary/TradingSummary/GetStockSummary` |
-| `arthara` | The three commercial strings plus `api.invezgo.com` |
+| `commercial` | None. |
+| `arthara` | `query1.finance.yahoo.com`, `fc.yahoo.com`, `idx.co.id/primary/TradingSummary/GetStockSummary`, `api.invezgo.com` |
 
 CI runs `npm run build` and then `npm run audit:flavor` once per flavor, with `BUILD_FLAVOR` set to that flavor.
 
@@ -128,7 +127,7 @@ community flavor for TypeScript and tests. The bundled add-ons for each flavor c
 | `BUILD_FLAVOR` | Bundled add-ons | Unsigned community add-ons | Intended distribution |
 |---|---|---|---|
 | `community` (default) | `eodhd`, `yahoo`, `idx-flow`, `arthara-byok`, `invezgo-byok`, `arthara-live`, `live-bridge` | Allowed for community-tier add-ons | Public open-core / GitHub builds |
-| `commercial` | `eodhd`, `arthara-byok`, `invezgo-byok`, `arthara-live`, `live-bridge` | Blocked (signature required) | Official signed Chartwizard installers |
+| `commercial` | `eodhd`, `yahoo`, `idx-flow`, `arthara-byok`, `invezgo-byok`, `arthara-live`, `live-bridge` | Blocked (signature required) | Official signed Chartwizard installers |
 | `arthara` | `arthara-live`, `arthara-byok` | Blocked (signature required) | Co-branded Chartwizard × Arthara partner edition |
 
 In every flavor, paid and official-free packages must carry a valid Ed25519 signature. The community flavor

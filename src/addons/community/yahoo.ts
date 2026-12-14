@@ -1,5 +1,5 @@
 // Community open-source add-on: Yahoo Finance (unofficial client-side adapter).
-// Lives under src/addons/community/ so commercial and co-branded Arthara builds exclude it at compile time.
+// Lives under src/addons/community/ so the co-branded Arthara build excludes it at compile time.
 import { ADDON_IDS, type AddonManifest } from '../../shared/addon-sdk';
 import { DATA_NOTICE_TITLE, DATA_NOTICE_VERSION, dataNoticeParagraphs } from '../../shared/data-notice';
 import type { ChartwizardAddon } from '../../main/addons/context';

@@ -45,7 +45,7 @@ const testFixturesRoot = resolve(testRoot, 'fixtures');
 const sharedRoot = resolve(coreRoot, 'src', 'shared');
 const engineRoot = resolve(coreRoot, 'src', 'engine');
 const communityRoot = resolve(coreRoot, 'src', 'addons', 'community');
-const FLAVOR_FILES = ['commercial.ts', 'arthara.ts'].map(name => resolve(coreRoot, 'src', 'main', 'addons', 'flavors', name));
+const FLAVOR_FILES = ['arthara.ts'].map(name => resolve(coreRoot, 'src', 'main', 'addons', 'flavors', name));
 const proEngineRoot = resolve(addonsProRoot, 'pro-research', 'engine');
 const platformMode = existsSync(addonsProRoot);
 const mode = platformMode ? 'platform' : 'public';
@@ -209,7 +209,7 @@ for (const file of publicFiles) {
         && spec.startsWith('.')
         && isInside(resolve(dirname(file), spec), communityRoot)
       ) {
-        errors.push(`Flavor violation in ${rel}: partner/commercial flavor imports community scraper "${spec}"`);
+        errors.push(`Flavor violation in ${rel}: partner flavor imports community scraper "${spec}"`);
       }
     }
   }

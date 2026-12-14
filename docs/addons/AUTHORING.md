@@ -31,8 +31,8 @@ The manifest's `tier` says who publishes the add-on and what it costs:
 | `official-free` | First-party free adapter (for example a bring-your-own-key provider) | Always required |
 | `paid` | The user needs an entitlement (`entitlementId`) | Always required |
 
-A build flavor controls what is bundled: `community` includes the unofficial Yahoo and idx.co.id add-ons,
-`commercial` strips those scrapers, and `arthara` contains only the Arthara add-ons. The flavor is also what decides
+A build flavor controls what is bundled: `community` and `commercial` include the unofficial Yahoo and idx.co.id
+add-ons, and `arthara` contains only the Arthara add-ons. The flavor is also what decides
 whether an unsigned community package may load (see [Unsigned community add-ons](#unsigned-community-add-ons)).
 
 ## The manifest

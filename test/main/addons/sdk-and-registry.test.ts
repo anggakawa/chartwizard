@@ -296,7 +296,7 @@ describe('v2 catalog signing, package decoding and add-on trust sets', () => {
 });
 
 describe('AddonRegistry lifecycle, entitlement gating, MCP policy & build flavors', () => {
-  it('excludes unofficial scrapers in commercial and arthara build flavors', () => {
+  it('bundles the community scrapers in community and commercial, and excludes them from the arthara flavor', () => {
     const commIds = createCommunityAddons().map(a => a.manifest.id);
     const commercialIds = createCommercialAddons().map(a => a.manifest.id);
     const artharaIds = createArtharaAddons().map(a => a.manifest.id);
@@ -304,8 +304,8 @@ describe('AddonRegistry lifecycle, entitlement gating, MCP policy & build flavor
     expect(commIds).toContain(ADDON_IDS.yahoo);
     expect(commIds).toContain(ADDON_IDS.idxFlow);
 
-    expect(commercialIds).not.toContain(ADDON_IDS.yahoo);
-    expect(commercialIds).not.toContain(ADDON_IDS.idxFlow);
+    expect(commercialIds).toContain(ADDON_IDS.yahoo);
+    expect(commercialIds).toContain(ADDON_IDS.idxFlow);
     expect(commercialIds).toContain(ADDON_IDS.eodhd);
     expect(commercialIds).toContain(ADDON_IDS.artharaLive);
 

@@ -17,7 +17,7 @@ By signing off, you certify that you have the right to submit the contribution u
 Please respect these architectural guardrails when contributing:
 
 - **Core depends on nothing private:** core contributions must not depend on private code — no import from a path outside the public tree, no `@private`-marked file, no `@private/` specifier, and no code that only works with `addons-pro/` present. `npm run audit:boundary` checks this (see `OPEN_CORE_BOUNDARY.md`).
-- **Flavor isolation:** Unofficial client-side scrapers (`src/addons/community/yahoo.ts`, `src/addons/community/idx-flow.ts`) must only be referenced by `src/main/addons/flavors/community.ts` and tests. They must never be proxied server-side or compiled into `commercial` / `arthara` builds.
+- **Flavor isolation:** Unofficial client-side scrapers (`src/addons/community/yahoo.ts`, `src/addons/community/idx-flow.ts`) may be referenced by `src/main/addons/flavors/community.ts`, `src/main/addons/flavors/commercial.ts` and tests. They run client-side only: never proxy them server-side, and never compile them into the `arthara` build.
 - **Permissive dependencies only:** All runtime and build dependencies must use permissive licenses (MIT, Apache-2.0, BSD, ISC, BlueOak-1.0.0) and be documented in `THIRD_PARTY_NOTICES.md`.
 - **Neutral research framing (OJK compliance):** All UI copy, scanner/backtest text, and MCP tool descriptions must remain neutral technical research tools — never buy/sell recommendations or investment advice.
 
