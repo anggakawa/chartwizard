@@ -12,6 +12,14 @@ const PRICE = 'Rp 250,000 a month, paid to Arthara; payment-method fee extra';
 /** What the add-on gives (spec §1 and §6.7), shown while it is not active. */
 const GIVES = 'Live chart, order book, tape and quotes, broker summary, exact foreign flow and order flow, with no API key.';
 
+/** The unreachable headline for each reason; `default` when the view carries none. */
+const UNREACHABLE = {
+  network: 'Could not reach the data service. Check your internet connection and try again.',
+  refused: 'The data service did not accept this app\'s sign-in. Sign in again, or contact support if it keeps happening.',
+  unavailable: 'The data service is not available right now. Try again later.',
+  default: 'Could not reach the data service. Try again later.',
+} as const;
+
 /** The headline and detail for the add-on's view, the button it offers (none when the user is not signed in), and the snapshot line. */
 export function addonText(v: AddonView): AddonText {
   const s = v.snapshot;
@@ -51,7 +59,7 @@ function stateText(v: AddonView): Omit<AddonText, 'snapshot'> {
     case 'licence_required':
       return done('Sign in to use Arthara Live data', '', null);
     case 'unreachable':
-      return done('Could not reach the data service. Try again later.', '', null);
+      return done(UNREACHABLE[v.failure ?? 'default'], '', null);
     case 'none':
     case 'linked-unpaid':
       return done(PRICE, GIVES, 'Activate Arthara data');

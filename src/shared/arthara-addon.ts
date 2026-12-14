@@ -8,11 +8,16 @@ export const ADDON_ATTRIBUTION = 'Data: Arthara';
 
 export type AddonState = 'none' | 'linked-unpaid' | 'active' | 'grace' | 'expired' | 'licence_required' | 'suspended' | 'terms' | 'unreachable';
 
+/** Why the state is `unreachable`: no answer came, the relay refused this app's sign-in, or the service failed. */
+export type AddonFailure = 'network' | 'refused' | 'unavailable';
+
 /** What the renderer shows of the add-on. */
 export type AddonView = {
   /** The developer switch. */
   enabled: boolean;
   state: AddonState;
+  /** Why the state is `unreachable`; present only then. */
+  failure?: AddonFailure;
   currentPeriodEnd: number | null;
   autoRenew: boolean | null;
   /** Whether the user is signed in (an account, or a stored licence token): then the add-on can be linked and renewed. */

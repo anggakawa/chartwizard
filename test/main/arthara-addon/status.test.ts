@@ -95,6 +95,40 @@ it('maps every relay error to a state', async () => {
   }
 });
 
+it('an unreachable view says why: no connection, refused, or the service is down', async () => {
+  const cases: [unknown, string][] = [
+    [new RelayError('network_error', 0), 'network'],
+    [new RelayError('unauthorized', 401), 'refused'],
+    [new RelayError('http_401', 401), 'refused'],
+    [new RelayError('device_limit', 409), 'unavailable'],
+    [new RelayError('relay_unavailable', 503), 'unavailable'],
+    [new RelayError('http_500', 500), 'unavailable'],
+    [new RelayError('something_new', 418), 'unavailable'],
+    [new Error('boom'), 'unavailable'],
+  ];
+  for (const [err, failure] of cases) {
+    relay.status.mockRejectedValueOnce(err);
+    expect((await make().refresh()).failure, String(err)).toBe(failure);
+  }
+});
+
+it('a decisive answer drops the reason', async () => {
+  const s = make();
+  relay.status.mockRejectedValueOnce(new RelayError('unauthorized', 401));
+  expect((await s.refresh()).failure).toBe('refused');
+  relay.status.mockRejectedValueOnce(new RelayError('partner_plan_required', 402));
+  const v = await s.refresh();
+  expect(v.state).toBe('expired');
+  expect(v.failure).toBeUndefined();
+});
+
+it('a failed link that is refused says so', async () => {
+  relay.link.mockRejectedValueOnce(new RelayError('unauthorized', 401));
+  const v = await make().activate();
+  expect(v.state).toBe('unreachable');
+  expect(v.failure).toBe('refused');
+});
+
 it('an unknown status string is unreachable', async () => {
   relay.status.mockResolvedValueOnce({ linked: true, status: 'weird', currentPeriodEnd: null, autoRenew: null });
   expect((await make().refresh()).state).toBe('unreachable');

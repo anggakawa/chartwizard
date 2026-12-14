@@ -56,6 +56,16 @@ it('errors in plain words', () => {
   expect(addonText(view({ state: 'unreachable' })).headline).toMatch(/reach/i);
 });
 
+it('an unreachable card says why, and never "could not reach" when the service refused', () => {
+  expect(addonText(view({ state: 'unreachable', failure: 'network' })).headline)
+    .toBe('Could not reach the data service. Check your internet connection and try again.');
+  const refused = addonText(view({ state: 'unreachable', failure: 'refused' })).headline;
+  expect(refused).toBe('The data service did not accept this app\'s sign-in. Sign in again, or contact support if it keeps happening.');
+  expect(refused).not.toMatch(/reach/i);
+  expect(addonText(view({ state: 'unreachable', failure: 'unavailable' })).headline)
+    .toBe('The data service is not available right now. Try again later.');
+});
+
 it('the order-flow snapshot line, only while order flow comes from the add-on', () => {
   // 2026-12-04 00:00 WIB.
   const last = Date.UTC(2026, 11, 3, 17) / 1000;

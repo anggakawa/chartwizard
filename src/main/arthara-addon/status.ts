@@ -1,7 +1,7 @@
 // The add-on's state, as the app knows it: read from the relay at start, every 6 hours and whenever Settings looks, and
 // every 10 seconds for up to 30 minutes after Activate or Renew opened the browser. Every relay answer maps to a state, so
 // a failure never throws at a caller. With the developer switch off nothing here calls the relay.
-import { addonServes, addonStateOf, type AddonState, type AddonView } from '../../shared/arthara-addon';
+import { addonServes, addonStateOf, type AddonFailure, type AddonState, type AddonView } from '../../shared/arthara-addon';
 import { RelayError, type RelayClient } from './relay-client';
 
 const REFRESH_MS = 6 * 3600_000;
@@ -61,6 +61,16 @@ function stateOfError(e: unknown): AddonState {
   }
 }
 
+/** The relay codes that mean it was reached and refused this app's sign-in. */
+const REFUSED = new Set(['unauthorized', 'auth', 'http_401', 'http_403']);
+
+/** Why a failure that maps to `unreachable` happened. */
+function failureOf(e: unknown): AddonFailure {
+  if (!(e instanceof RelayError)) return 'unavailable';
+  if (e.code === 'network_error') return 'network';
+  return REFUSED.has(e.code) ? 'refused' : 'unavailable';
+}
+
 const isPlanStatus = (s: unknown): s is 'active' | 'grace' | 'expired' | 'none' => s === 'active' || s === 'grace' || s === 'expired' || s === 'none';
 
 /** An ISO time as Unix seconds; null when it is not one. */
@@ -80,6 +90,8 @@ export function createAddonStatus(d: AddonStatusDeps): AddonStatus {
   } catch {
     // Nothing stored that can be read: `none`.
   }
+  /** Why the state is `unreachable`; null in any other state. */
+  let failure: AddonFailure | null = null;
   let currentPeriodEnd: number | null = null;
   let autoRenew: boolean | null = null;
   let announced = '';
@@ -105,6 +117,7 @@ export function createAddonStatus(d: AddonStatusDeps): AddonStatus {
     return {
       enabled,
       state: enabled ? state : 'none',
+      ...(enabled && state === 'unreachable' && failure !== null ? { failure } : {}),
       currentPeriodEnd: enabled ? currentPeriodEnd : null,
       autoRenew: enabled ? autoRenew : null,
       signedIn: d.canLink(),
@@ -124,6 +137,7 @@ export function createAddonStatus(d: AddonStatusDeps): AddonStatus {
 
   function fail(e: unknown): void {
     state = stateOfError(e);
+    failure = state === 'unreachable' ? failureOf(e) : null;
     if (state !== 'unreachable') setDecisive(state);
     currentPeriodEnd = null;
     autoRenew = null;
@@ -144,6 +158,7 @@ export function createAddonStatus(d: AddonStatusDeps): AddonStatus {
         fail(null);
       } else {
         state = addonStateOf({ linked: s.linked === true, status: s.status });
+        failure = null;
         setDecisive(state);
         currentPeriodEnd = isoToUnix(s.currentPeriodEnd);
         autoRenew = typeof s.autoRenew === 'boolean' ? s.autoRenew : null;
@@ -180,6 +195,7 @@ export function createAddonStatus(d: AddonStatusDeps): AddonStatus {
     } catch (e) {
       // Shown, never decisive: only the status says whether the add-on serves.
       state = stateOfError(e);
+      failure = state === 'unreachable' ? failureOf(e) : null;
       return changed();
     }
     const gen = ++pollGen;
