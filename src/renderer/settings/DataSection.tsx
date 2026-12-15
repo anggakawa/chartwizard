@@ -242,10 +242,24 @@ function FlowRow({ settings, status, onSettings }: Props) {
 
 type Saver = ReturnType<typeof useSaver>;
 
-/** Arthara's settings of broker summary and exact foreign flow, as they were in its own section. */
-function ArtharaOptions({ view, saver }: { view: ArtharaView; saver: Saver }) {
+/** What is stored of broker summary and foreign flow. With no broker coverage but some flow coverage only the flow text shows, not "Nothing collected yet.". */
+function artharaCoverageText(arthara: ArtharaView): string {
+  return arthara.brokers.stocks === 0 && arthara.flow.stocks > 0
+    ? flowCoverageText(arthara.flow)
+    : [coverageText(arthara.brokers), flowCoverageText(arthara.flow)].filter(t => t !== '').join(' ');
+}
+
+/** What a mode costs through the add-on: nothing on top of its plan. */
+const ADDON_INCLUDED = 'Included with the add-on';
+
+/**
+ * Arthara's settings of broker summary and exact foreign flow, as they were in its own section. `addon`: the add-on collects them,
+ * so no key is needed and no mode costs Market requests.
+ */
+function ArtharaOptions({ view, saver, addon = false }: { view: ArtharaView; saver: Saver; addon?: boolean }) {
   const { settings, hasKey } = view;
-  const off = saver.busy || !hasKey;
+  const off = saver.busy || (!hasKey && !addon);
+  const cost = (n: number): string => (addon ? ADDON_INCLUDED : estimateText(n));
   const save = (patch: Partial<ArtharaSettings>) => () => api.setArtharaSettings(patch);
   return (
     <>
@@ -255,7 +269,7 @@ function ArtharaOptions({ view, saver }: { view: ArtharaView; saver: Saver }) {
           onChange={e => { const m = e.target.value; if (isArtharaMode(m)) saver.guarded({ kind: 'artharaMode', field: 'brokersMode', to: m }, save({ brokersMode: m })); }}>
           {ARTHARA_MODES.map(m => <option key={m} value={m}>{MODE_LABEL[m]}</option>)}
         </select>
-        <span className="settings-note" data-testid="arthara-estimate">{estimateText(view.estimates[settings.brokersMode])}</span>
+        <span className="settings-note" data-testid="arthara-estimate">{cost(view.estimates[settings.brokersMode])}</span>
       </label>
       <label className="settings-row">
         <span>Foreign flow</span>
@@ -263,7 +277,7 @@ function ArtharaOptions({ view, saver }: { view: ArtharaView; saver: Saver }) {
           onChange={e => { const m = e.target.value; if (isArtharaMode(m)) saver.guarded({ kind: 'artharaMode', field: 'flowMode', to: m }, save({ flowMode: m })); }}>
           {ARTHARA_MODES.map(m => <option key={m} value={m}>{MODE_LABEL[m]}</option>)}
         </select>
-        <span className="settings-note" data-testid="arthara-flow-estimate">{estimateText(view.estimates[settings.flowMode])}</span>
+        <span className="settings-note" data-testid="arthara-flow-estimate">{cost(view.estimates[settings.flowMode])}</span>
       </label>
       <p className="settings-note">{FLOW_MODE_NOTE}</p>
       <label className="settings-row">
@@ -344,10 +358,7 @@ function BrokersRow({ settings, status, onSettings }: Props) {
     hasKey = arthara.hasKey;
     if (hasKey) cost = estimateText(arthara.estimates[arthara.settings.brokersMode] + arthara.estimates[arthara.settings.flowMode]);
     empty = arthara.brokers.stocks === 0 && arthara.flow.stocks === 0;
-    // With no broker coverage but some flow coverage only the flow text shows, not "Nothing collected yet.".
-    const coverage = arthara.brokers.stocks === 0 && arthara.flow.stocks > 0
-      ? flowCoverageText(arthara.flow)
-      : [coverageText(arthara.brokers), flowCoverageText(arthara.flow)].filter(t => t !== '').join(' ');
+    const coverage = artharaCoverageText(arthara);
     lines = (
       <>
         <p className="settings-note" data-testid="arthara-coverage">{coverage}</p>
@@ -369,6 +380,19 @@ function BrokersRow({ settings, status, onSettings }: Props) {
     options = <InvezgoOptions view={invezgo} saver={saver} />;
   } else if (source === 'artharaAddon') {
     cost = 'included with the add-on';
+    if (arthara !== null) {
+      // The add-on fills the same tables as the own key, with the same collection settings and no key of the user's.
+      hasKey = true;
+      empty = arthara.brokers.stocks === 0 && arthara.flow.stocks === 0;
+      const coverage = artharaCoverageText(arthara);
+      lines = (
+        <>
+          <p className="settings-note" data-testid="arthara-coverage">{coverage}</p>
+          <p className="settings-note" data-testid="arthara-last-run">{lastRunText(status?.arthara.lastAttempt ?? arthara.lastAttempt)}</p>
+        </>
+      );
+      options = <ArtharaOptions view={arthara} saver={saver} addon />;
+    }
   }
 
   return (

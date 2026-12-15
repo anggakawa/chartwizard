@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyAddonSwitch, createAddonSwitcher, readAddonEnabled } from '../../../src/main/arthara-addon/switch';
 import { openDb, type Db } from '../../../src/main/db/open';
 import { deleteSetting, getSetting, setSetting } from '../../../src/main/db/settings';
+import { readArtharaSettings } from '../../../src/main/arthara/settings';
 import { saveInvezgoKey } from '../../../src/main/invezgo/settings';
 import { readOrderflowSettings, readOrderflowSource, writeOrderflowSettings } from '../../../src/main/orderflow/settings';
 import { KEYS } from '../../../src/main/settings-keys';
@@ -21,7 +22,9 @@ describe('applyAddonSwitch', () => {
     const r = applyAddonSwitch(db, fakeSafe, 'none', 'active');
     expect(r).toEqual({ switched: ['brokers', 'orderflow', 'prices'], restored: [] });
     expect(picks()).toEqual({ brokers: 'artharaAddon', orderflow: 'artharaAddon', intraday: 'artharaAddon' });
-    expect(JSON.parse(getSetting(db, KEYS.artharaAddonPrevious) ?? 'null')).toEqual({ brokers: 'invezgo', orderflow: null, intraday: 'yahoo', orderflowMode: null });
+    expect(JSON.parse(getSetting(db, KEYS.artharaAddonPrevious) ?? 'null')).toEqual({
+      brokers: 'invezgo', orderflow: null, intraday: 'yahoo', orderflowMode: null, sweepModes: { brokersMode: null, flowMode: null },
+    });
   });
 
   it('keeps Invezgo order flow when an Invezgo key is saved', () => {
@@ -103,6 +106,68 @@ describe('applyAddonSwitch', () => {
     applyAddonSwitch(db, fakeSafe, 'none', 'active');
     expect(readOrderflowSettings(db).mode).toBe('off');
     expect(JSON.parse(getSetting(db, KEYS.artharaAddonPrevious) ?? 'null')).not.toHaveProperty('orderflowMode');
+  });
+
+  const modes = () => { const s = readArtharaSettings(db); return { brokers: s.brokersMode, flow: s.flowMode }; };
+
+  it('sweeps the whole market daily: broker summary and foreign flow go to Daily, and come back on expiry', () => {
+    expect(modes()).toEqual({ brokers: 'open', flow: 'open' });
+    applyAddonSwitch(db, fakeSafe, 'none', 'active');
+    expect(modes()).toEqual({ brokers: 'daily', flow: 'daily' });
+    applyAddonSwitch(db, fakeSafe, 'active', 'expired');
+    expect(modes()).toEqual({ brokers: 'open', flow: 'open' });
+    expect(getSetting(db, KEYS.artharaBrokersMode)).toBeNull();
+    expect(getSetting(db, KEYS.artharaFlowMode)).toBeNull();
+  });
+
+  it('a stored open or off mode goes to Daily and is put back as it was', () => {
+    setSetting(db, KEYS.artharaBrokersMode, 'off');
+    setSetting(db, KEYS.artharaFlowMode, 'open');
+    applyAddonSwitch(db, fakeSafe, 'none', 'active');
+    expect(modes()).toEqual({ brokers: 'daily', flow: 'daily' });
+    applyAddonSwitch(db, fakeSafe, 'active', 'expired');
+    expect(getSetting(db, KEYS.artharaBrokersMode)).toBe('off');
+    expect(getSetting(db, KEYS.artharaFlowMode)).toBe('open');
+  });
+
+  it('a sweep the user already chose is kept, and left alone on expiry', () => {
+    setSetting(db, KEYS.artharaBrokersMode, 'weekly');
+    setSetting(db, KEYS.artharaFlowMode, 'liquidDaily');
+    applyAddonSwitch(db, fakeSafe, 'none', 'active');
+    expect(modes()).toEqual({ brokers: 'weekly', flow: 'liquidDaily' });
+    applyAddonSwitch(db, fakeSafe, 'active', 'expired');
+    expect(modes()).toEqual({ brokers: 'weekly', flow: 'liquidDaily' });
+  });
+
+  it('a mode the user changed while serving is kept on expiry', () => {
+    applyAddonSwitch(db, fakeSafe, 'none', 'active');
+    setSetting(db, KEYS.artharaBrokersMode, 'weekly');
+    applyAddonSwitch(db, fakeSafe, 'active', 'expired');
+    expect(modes()).toEqual({ brokers: 'weekly', flow: 'open' });
+  });
+
+  it('a subscriber switched before this change gets Daily once, on the next serving state', () => {
+    setSetting(db, KEYS.extraSource, 'artharaAddon');
+    setSetting(db, KEYS.artharaAddonPrevious, JSON.stringify({ brokers: 'invezgo', orderflow: null, intraday: null }));
+    expect(applyAddonSwitch(db, fakeSafe, 'active', 'active')).toEqual({ switched: [], restored: [] });
+    expect(modes()).toEqual({ brokers: 'daily', flow: 'daily' });
+    expect(JSON.parse(getSetting(db, KEYS.artharaAddonPrevious) ?? 'null')).toEqual({
+      brokers: 'invezgo', orderflow: null, intraday: null, sweepModes: { brokersMode: null, flowMode: null },
+    });
+    // Once applied, a later change by hand is never overridden.
+    setSetting(db, KEYS.artharaBrokersMode, 'open');
+    applyAddonSwitch(db, fakeSafe, 'active', 'active');
+    expect(modes()).toEqual({ brokers: 'open', flow: 'daily' });
+    applyAddonSwitch(db, fakeSafe, 'active', 'expired');
+    expect(getSetting(db, KEYS.extraSource)).toBe('invezgo');
+    expect(modes()).toEqual({ brokers: 'open', flow: 'open' });
+  });
+
+  it('an old record whose broker pick the user moved off the add-on gets no Daily', () => {
+    setSetting(db, KEYS.extraSource, 'arthara');
+    setSetting(db, KEYS.artharaAddonPrevious, JSON.stringify({ brokers: null, orderflow: null, intraday: null }));
+    applyAddonSwitch(db, fakeSafe, 'active', 'active');
+    expect(modes()).toEqual({ brokers: 'open', flow: 'open' });
   });
 
   it('does nothing when it leaves nothing to restore', () => {

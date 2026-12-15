@@ -218,3 +218,16 @@ it('offers the add-on as a brokers source only while the developer switch is on'
   const on = section({ artharaAddonEnabled: true, extraSource: 'artharaAddon' });
   expect(select(on, 'extra-source')).toMatchObject({ options: [['arthara', 'Arthara'], ['invezgo', 'Invezgo'], ['artharaAddon', 'Arthara live (add-on)']], value: 'artharaAddon' });
 });
+
+it('with the add-on as the brokers source, shows Arthara’s options enabled without a key, costed as included', () => {
+  const html = section({ artharaAddonEnabled: true, extraSource: 'artharaAddon', artharaHasKey: false });
+  for (const id of ['arthara-brokers-mode', 'arthara-flow-mode', 'arthara-liquid', 'arthara-history']) {
+    expect(select(html, id).tag, id).not.toContain('disabled');
+  }
+  expect(html).toContain('data-testid="arthara-coverage"');
+  expect(html).toContain('data-testid="arthara-last-run"');
+  expect(html).not.toContain('data-testid="arthara-classification"');
+  expect(html).not.toContain('Add the Arthara key under Providers.');
+  expect(html).not.toMatch(/data-testid="arthara-estimate">[^<]*request/i);
+  expect(html).toMatch(/data-testid="arthara-estimate">Included with the add-on/);
+});
