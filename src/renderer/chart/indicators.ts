@@ -5,6 +5,8 @@ import type { Bar } from '../../engine/index';
 import type { Time } from 'lightweight-charts';
 import type { ChartFlow } from '../../shared/foreign-flow';
 import type { ChartOrderflow } from '../../shared/orderflow';
+import type { ChartBook } from '../../shared/book-pressure';
+import { pressureValues, shownWalls } from './book-indicators';
 import {
   DELTA_STYLES, deltaInfo, deltaSeries, flowProfile, orderflowNote, ORDERFLOW_NOTES, profileInfo, tradeMarks, tradesInfo, type FlowProfile,
   type TradeMark, withCredit,
@@ -87,7 +89,7 @@ export type IndicatorOutput = {
 };
 
 /** Data an indicator needs beyond the bars. `weekly`: the chart is on weekly bars; `adjusted`: on the adjusted basis. */
-export type IndicatorData = { flow: ChartFlow; orderflow?: ChartOrderflow; weekly?: boolean; adjusted?: boolean };
+export type IndicatorData = { flow: ChartFlow; orderflow?: ChartOrderflow; book?: ChartBook; weekly?: boolean; adjusted?: boolean };
 
 /** Why Net Foreign has nothing to draw. */
 export const FLOW_NOTES = {
@@ -95,6 +97,9 @@ export const FLOW_NOTES = {
   notDaily: 'Foreign flow is daily IDX stock data.',
   none: 'No foreign flow downloaded for these dates yet.',
 } as const;
+
+/** How many bars back a Book Walls line reaches. */
+const WALL_BARS = 30;
 
 export type IndicatorDef = {
   id: string; name: string; short: string; category: IndicatorCategory; description: string;
@@ -910,6 +915,34 @@ export const INDICATORS: readonly IndicatorDef[] = [
       const size = P(p, 'size');
       const marks = bars.length > 0 && isMinuteKey(bars[0].t) ? tradeMarks(bars, of.trades, size) : [];
       return { lines: [], marks, info: withCredit(tradesInfo(bars, of, size, marks.length), of) };
+    },
+  },
+  {
+    id: 'bookPressure', name: 'Book Pressure', short: 'Book pressure', category: 'Volume', placement: 'pane', format: 'number',
+    description: 'Which side of the order book has more lots waiting near the price, averaged per bar: 100 only buyers, −100 only sellers. '
+      + 'Drawn for the minutes the app was open and following the stock, as order books have no history. Intraday IDX charts.',
+    params: [],
+    compute: (bars, _p, data) => {
+      const { values, note, info } = pressureValues(bars, data?.book);
+      return {
+        lines: [{ label: 'Pressure', values, color: C.green, kind: 'histogram', colors: values.map(v => (v >= 0 ? C.green : C.red)) }], levels: [50, 0, -50],
+        ...(info === undefined ? {} : { info }), ...(note === undefined ? {} : { note }),
+      };
+    },
+  },
+  {
+    id: 'bookWalls', name: 'Book Walls', short: 'Book walls', category: 'Volume', placement: 'price', format: 'price',
+    description: 'Lines at the prices where unusually many lots wait in the live order book now, three a side at most. Walls can be pulled at any moment.',
+    params: [num('times', 'Times the usual lots', 4, 1.5, 50, 0.5)],
+    compute: (bars, p, data) => {
+      const { walls, note, info } = shownWalls(data?.book, P(p, 'times'));
+      // The line starts a little before the last bar: a wall says nothing about earlier ones.
+      const start = Math.max(0, bars.length - WALL_BARS);
+      const lines = walls.map((w): IndicatorLine => ({
+        label: w.lot === null ? w.name : `${w.name} ${w.lot.toLocaleString('en-US')} lots`, kind: 'level', width: 2, color: w.side === 'bid' ? C.green : C.red,
+        values: bars.map((_, i) => (w.price !== null && i >= start ? w.price : NaN)),
+      }));
+      return { lines, ...(info === undefined ? {} : { info }), ...(note === undefined ? {} : { note }) };
     },
   },
   {

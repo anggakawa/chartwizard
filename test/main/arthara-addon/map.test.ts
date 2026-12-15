@@ -169,6 +169,23 @@ describe('the feed into the live store', () => {
     expect(ingests).toEqual([]);
   });
 
+  it('drops a book no longer streamed while the ticker\'s price still is, so the last one never stands as live', () => {
+    const { feed, ingests } = setup();
+    feed.keep(['BBCA'], ['BBCA']);
+    feed.frame(QUOTE);
+    feed.frame(BOOK);
+    ingests.length = 0;
+    expect(feed.keep(['BBCA'], [])).toEqual([]);
+    expect(ingests).toEqual([{ removedBooks: ['BBCA'] }]);
+    feed.frame(BOOK);   // still in flight when the unsubscribe went out
+    feed.frame(QUOTE);
+    expect(ingests).toHaveLength(2);
+    expect(ingests[1].orderbooks).toBeUndefined();
+    feed.keep(['BBCA'], ['BBCA']);
+    feed.frame(BOOK);
+    expect(ingests.at(-1)?.orderbooks).toHaveLength(1);
+  });
+
   it('keep limits the feed to the wanted tickers and names the ones dropped', () => {
     const { feed, ingests } = setup();
     expect(feed.keep(['BBCA', 'BBRI'])).toEqual([]);

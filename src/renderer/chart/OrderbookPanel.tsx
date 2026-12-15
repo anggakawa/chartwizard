@@ -2,6 +2,7 @@
 // Displays real-time IDX order books, tape prints, and alerts enriched with Chartwizard technical confluence and executable trade plans.
 import { useEffect, useMemo, useState } from 'react';
 import { ADDON_ATTRIBUTION } from '../../shared/arthara-addon';
+import { top3BidShare } from '../../shared/book-pressure';
 import { INDEX_CODE } from '../../shared/data-types';
 import { LIVE_BRIDGE_NOTICE_TITLE, liveBridgeNoticeParagraphs } from '../../shared/data-notice';
 import { isIntradayTf } from '../../shared/intraday';
@@ -451,7 +452,7 @@ function OrderbookLadder({
       ? Math.round((book.totals.bidLot / (book.totals.bidLot + book.totals.offerLot)) * 100)
       : 50
   );
-  const top3Pct = Math.round(book.summary ? book.summary.top3BidShare * 100 : bidSharePct);
+  const top3Pct = Math.round((book.summary?.top3BidShare ?? top3BidShare(book) ?? bidSharePct / 100) * 100);
   const sum = book.summary;
   const netForeign = book.stats.fBuy !== null && book.stats.fSell !== null ? book.stats.fBuy - book.stats.fSell : null;
 

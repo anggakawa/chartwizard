@@ -11,6 +11,8 @@ export const SPARK_BARS = 20;
  */
 export type WatchQuote = {
   code: string; date: number; last: number; change: number | null; changePct: number | null; live: boolean; spark: number[];
+  /** Set when the price is the live stream's, not a stored or delayed one. */
+  realtime?: true;
 };
 
 /** The quote from a code's newest bars, ascending; null without bars. */

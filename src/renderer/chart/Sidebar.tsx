@@ -1,16 +1,20 @@
 // The chart tab's sidebar: Apple-style segmented [ Watchlist | Patterns ] switcher (plus optional split view), crisp cards,
 // and progressive-disclosure pattern cards that isolate the hovered pattern on the chart.
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { TickerItem } from '../../shared/ipc';
 import type { WatchQuote } from '../../shared/watch-quote';
 import { bareCode, MARKET_LABEL, marketOf } from '../../shared/markets';
 import { api } from '../api';
+import { pressureOf, useAnyBookPressure, useBookReadings } from '../book-feed';
 import { errorText, humanName } from '../format';
-import { ChevronDownIcon, CloseIcon, Layout2Icon, PlusIcon, SearchIcon } from '../icons';
+import { ChevronDownIcon, CloseIcon, Layout2Icon, OrderbookIcon, PlusIcon, SearchIcon } from '../icons';
+import { useLiveQuotesForCodes } from '../live-feed';
+import { readStorage, writeStorage } from '../storage';
 import { splitFailed, type PatternListItem, type PatternMode, type PatternSort } from './overlays';
 import { biasColor } from './theme';
-import { quoteCells, sparkPath } from './watch-row';
+import { nextPressureSort, pressureCells, quoteCells, sortByPressure, sparkPath, withLiveQuote, type PressureSort } from './watch-row';
 import { useThemeId } from './useTheme';
+import './watch-pressure.css';
 
 export type SidebarTab = 'watchlist' | 'patterns' | 'split';
 
@@ -35,13 +39,27 @@ type Props = {
 const NO_QUOTES: ReadonlyMap<string, WatchQuote> = new Map();
 const SPARK_W = 46;
 const SPARK_H = 18;
+const PRESSURE_SORT_KEY = 'idx-chart.watch-pressure-sort';
+/** How often a list sorted by pressure is ordered again: the readings move every second, the rows should not. */
+const RESORT_MS = 5000;
+const SORT_TITLES: Record<PressureSort, string> = {
+  off: 'Sort by order book pressure', buyers: 'Sorted by pressure, strongest buyers first', sellers: 'Sorted by pressure, strongest sellers first',
+};
 
-/** One watchlist row: the code and name, a smooth inline sparkline, and right-aligned price + % change. */
-function WatchOpen({ code, name, quote, onOpen }: { code: string; name: string; quote: WatchQuote | undefined; onOpen(code: string): void }) {
+/** One watchlist row: the code and name, a smooth inline sparkline, right-aligned price + % change, and the order book's pressure. */
+function WatchOpen({ code, name, quote: stored, showBook, onOpen }: {
+  code: string; name: string; quote: WatchQuote | undefined; /** Some row has a pressure, so every row leaves room for it. */ showBook: boolean; onOpen(code: string): void;
+}) {
+  const live = useLiveQuotesForCodes([code]);
+  const readings = useBookReadings([code]);
+  // Neither holds anything but this row's code.
+  const pressure = Object.values(readings)[0]?.pressure ?? null;
+  const quote = stored && withLiveQuote(stored, Object.values(live)[0], Date.now());
+  const book = pressure === null ? null : pressureCells(pressure);
   const cells = quote === undefined ? null : quoteCells(quote);
   const path = quote === undefined ? '' : sparkPath(quote.spark, SPARK_W, SPARK_H);
   return (
-    <button type="button" className="watch-open" title={cells?.title} onClick={() => onOpen(code)}>
+    <button type="button" className={showBook ? 'watch-open has-book' : 'watch-open'} title={cells?.title} onClick={() => onOpen(code)}>
       <span className="watch-id">
         <span className="watch-code">
           {bareCode(code)}
@@ -54,10 +72,16 @@ function WatchOpen({ code, name, quote, onOpen }: { code: string; name: string; 
           <path d={path} />
         </svg>
       )}
-      {cells !== null && (
+      {cells === null ? showBook && <span /> : (
         <span className="watch-quote" data-testid="watch-quote">
           <span className="watch-last">{cells.last}</span>
           <span className={`watch-chg tone-${cells.tone}`}>{cells.pct}</span>
+        </span>
+      )}
+      {book !== null && (
+        <span className={`watch-book tone-${book.tone}`} title={book.title} data-testid="watch-book">
+          <span className="watch-book-num">{book.text}</span>
+          <span className="watch-book-track"><span style={{ left: `${book.left}%`, width: `${book.width}%` }} /></span>
         </span>
       )}
     </button>
@@ -93,16 +117,34 @@ export const Sidebar = memo(function Sidebar({
     return () => { live = false; };
   }, [onError]);
 
+  const showBook = useAnyBookPressure();
+  const [pressureSort, setPressureSort] = useState<PressureSort>(() => {
+    const saved = readStorage(PRESSURE_SORT_KEY);
+    return saved === 'buyers' || saved === 'sellers' ? saved : 'off';
+  });
+  /** The mouse is over the list: rows stay put, so none moves from under a click. */
+  const overList = useRef(false);
+  const [resort, setResort] = useState(0);
   useEffect(() => {
-    if (watch !== null) onWatchlistChange?.(watch);
-  }, [watch, onWatchlistChange]);
+    if (pressureSort === 'off') return;
+    const id = setInterval(() => { if (!overList.current) setResort(n => n + 1); }, RESORT_MS);
+    return () => clearInterval(id);
+  }, [pressureSort]);
+  const ordered = useMemo(
+    () => (watch === null ? null : sortByPressure(watch, pressureSort, pressureOf)),
+    [watch, pressureSort, resort, showBook],
+  );
+
+  useEffect(() => {
+    if (ordered !== null) onWatchlistChange?.(ordered);
+  }, [ordered, onWatchlistChange]);
 
   const visibleWatch = useMemo(() => {
-    const list = watch ?? [];
+    const list = ordered ?? [];
     const q = watchQuery.trim().toLowerCase();
     if (!watchFilterOpen || q === '') return list;
     return list.filter(c => bareCode(c).toLowerCase().includes(q) || (names.get(c) ?? '').toLowerCase().includes(q));
-  }, [watch, watchFilterOpen, watchQuery, names]);
+  }, [ordered, watchFilterOpen, watchQuery, names]);
 
   function save(prev: string[], next: string[]) {
     setWatch(next);
@@ -203,6 +245,12 @@ export const Sidebar = memo(function Sidebar({
         <section className={`watchlist${tab === 'watchlist' ? ' is-full' : ''}`} data-testid="watchlist">
           <div className="panel-head">
             <span className="panel-title">Watchlist</span>
+            {watch !== null && watch.length > 1 && (
+              <button type="button" className={`icon-btn watch-sort sort-${pressureSort}`} aria-pressed={pressureSort !== 'off'} data-testid="watch-sort"
+                title={SORT_TITLES[pressureSort]} aria-label={SORT_TITLES[pressureSort]}
+                onClick={() => { const next = nextPressureSort(pressureSort); setPressureSort(next); writeStorage(PRESSURE_SORT_KEY, next); }}
+              ><OrderbookIcon size={14} /></button>
+            )}
             {watch !== null && watch.length > 0 && (
               <button type="button" className="icon-btn" aria-pressed={watchFilterOpen}
                 title="Filter watchlist (Alt+[ / Alt+] to step symbols)" aria-label="Filter watchlist"
@@ -222,10 +270,10 @@ export const Sidebar = memo(function Sidebar({
           )}
           {watch !== null && watch.length === 0 && <p className="panel-empty">Add the open chart with +.</p>}
           {watch !== null && watch.length > 0 && visibleWatch.length === 0 && <p className="panel-empty">No matching symbols.</p>}
-          <ul>
+          <ul onMouseEnter={() => { overList.current = true; }} onMouseLeave={() => { overList.current = false; }}>
             {visibleWatch.map(c => (
               <li key={c} className={c === code ? 'active' : undefined}>
-                <WatchOpen code={c} name={names.get(c) ?? ''} quote={quotes.get(c)} onOpen={onOpen} />
+                <WatchOpen code={c} name={names.get(c) ?? ''} quote={quotes.get(c)} showBook={showBook} onOpen={onOpen} />
                 <button type="button" className="watch-remove" aria-label={`Remove ${c}`} title={`Remove ${c}`}
                   onClick={() => watch && save(watch, watch.filter(w => w !== c))}><CloseIcon size={13} /></button>
               </li>

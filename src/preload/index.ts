@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { INVOKE_CHANNELS, LIVE_BRIDGE_EVENT, PAPER_EVENT, STATUS_EVENT, type AppStatus, type IdxApi, type IdxInvoke, type PaperEvalResponse } from '../shared/ipc';
+import { BOOK_EVENT, INVOKE_CHANNELS, LIVE_BRIDGE_EVENT, PAPER_EVENT, STATUS_EVENT, type AppStatus, type IdxApi, type IdxInvoke, type PaperEvalResponse } from '../shared/ipc';
+import type { BookReading } from '../shared/book-pressure';
 import type { LiveBridgeUpdate } from '../shared/live-feed';
 
 // One invoke per channel; the renderer reaches nothing else of Electron.
@@ -23,6 +24,11 @@ const api: IdxApi = {
     const l = (_e: unknown, r: PaperEvalResponse): void => cb(r);
     ipcRenderer.on(PAPER_EVENT, l);
     return () => { ipcRenderer.removeListener(PAPER_EVENT, l); };
+  },
+  onBook(cb) {
+    const l = (_e: unknown, r: BookReading[]): void => cb(r);
+    ipcRenderer.on(BOOK_EVENT, l);
+    return () => { ipcRenderer.removeListener(BOOK_EVENT, l); };
   },
 };
 

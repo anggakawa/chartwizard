@@ -1,10 +1,11 @@
 // The add-on stream's life in the main process: one stream while the add-on serves data, subscribed to what the open chart needs
-// (`focusSubs`), to the tickers of open paper positions and orders (`watchSubs`) and to the closing snapshot's extra subscriptions, which merge after it. Its frames go to the feed (the live store
+// (`focusSubs`), to the tickers of open paper positions and orders (`watchSubs`), to the watchlist's order books (`bookSubs`) and to
+// the closing snapshot's extra subscriptions, which merge after it. Its frames go to the feed (the live store
 // and the live order flow) and to every listener `onFrames` added. After the relay ends it (plan ended, device limit) it stays off
 // until serving stops and starts again, as after a renewal.
 import type { LiveFocus } from '../../shared/ipc';
 import type { ArtharaFeed, ArtharaFrame } from './map';
-import { focusSubs, watchSubs, type AddonEnd, type AddonStream, type Sub } from './stream';
+import { bookSubs, focusSubs, watchSubs, type AddonEnd, type AddonStream, type Sub } from './stream';
 
 export type AddonStreamController = {
   /** Starts the stream when the add-on serves, and stops it when it no longer does. */
@@ -20,6 +21,8 @@ export type AddonStreamController = {
   setFocus(f: LiveFocus): void;
   /** The tickers of open paper positions and orders, whose price streams whether or not a chart shows them. */
   setWatch(codes: readonly string[]): void;
+  /** The watchlist, whose prices and order books stream whether or not a chart shows them. */
+  setBooks(codes: readonly string[]): void;
   /** The closing snapshot's subscriptions. They never take the place of the focus's, which come first. */
   setExtra(subs: Sub[]): void;
   /** Adds a listener for every frame; returns its removal. */
@@ -49,15 +52,16 @@ export function createAddonStreamController(d: {
   let ended = false;
   let focus: LiveFocus = { code: null, tf: 'D', bookCode: null };
   let watch: readonly string[] = [];
+  let books: readonly string[] = [];
   let extra: Sub[] = [];
   const listeners = new Set<(f: ArtharaFrame) => void>();
 
-  /** Subscribes to what is wanted now, and drops the add-on's data for tickers neither focused nor watched so it never shadows the bridge's. */
+  /** Subscribes to what is wanted now, and drops the add-on's data for tickers none of them names so it never shadows the bridge's. */
   function apply(): void {
-    const subs = [...focusSubs(focus), ...watchSubs(watch, focus)];
+    const subs = [...focusSubs(focus), ...watchSubs(watch, focus), ...bookSubs(books)];
     // The focus first: the stream keeps the first 200 tickers of a channel.
     stream?.want([...subs, ...extra]);
-    const dropped = d.feed.keep(subs.map(x => x.ticker));
+    const dropped = d.feed.keep(subs.map(x => x.ticker), subs.filter(x => x.channel === 'book').map(x => x.ticker));
     // With the stream off the store holds no add-on data (stop cleared it).
     if (dropped.length > 0 && stream !== null) d.clearStore(dropped);
   }
@@ -118,6 +122,10 @@ export function createAddonStreamController(d: {
     },
     setWatch(codes) {
       watch = [...codes];
+      apply();
+    },
+    setBooks(codes) {
+      books = [...codes];
       apply();
     },
     setExtra(subs) {

@@ -266,37 +266,38 @@ export function useLatestLiveAlert(code: string): LiveRadarAlert | null {
   );
 }
 
-const EMPTY_QUOTES: Readonly<Record<string, LiveTickerQuote>> = Object.freeze({});
+const EMPTY: Readonly<Record<string, never>> = Object.freeze({});
 
 /**
- * Subscribes ONLY to real-time quote updates for the given list of chart pane ticker codes,
- * returning a referentially stable map that changes only when one of those codes receives a tick.
+ * Subscribes ONLY to what `held` has for the given ticker codes, returning a referentially stable map that changes only when
+ * one of those codes does. `listeners`: who to tell when a code's entry changes.
  */
-export function useLiveQuotesForCodes(codes: readonly string[]): Readonly<Record<string, LiveTickerQuote>> {
-  ensureStarted();
+export function useHeldForCodes<T>(
+  held: ReadonlyMap<string, T>, listeners: Map<string, Set<Listener>>, codes: readonly string[],
+): Readonly<Record<string, T>> {
   const key = codes.map(c => bareCode(c).toUpperCase()).join(',');
-  const cacheRef = useRef<{ key: string; map: Readonly<Record<string, LiveTickerQuote>> }>({ key: '', map: EMPTY_QUOTES });
+  const cacheRef = useRef<{ key: string; map: Readonly<Record<string, T>> }>({ key: '', map: EMPTY });
 
-  const getSnapshot = (): Readonly<Record<string, LiveTickerQuote>> => {
+  const getSnapshot = (): Readonly<Record<string, T>> => {
     const list = key === '' ? [] : key.split(',');
     const prev = cacheRef.current;
     let same = prev.key === key;
     if (same) {
       let count = 0;
       for (const c of list) {
-        const cur = quotes.get(c);
+        const cur = held.get(c);
         if (prev.map[c] !== cur) { same = false; break; }
         if (cur !== undefined) count++;
       }
       if (same && count === Object.keys(prev.map).length) return prev.map;
     }
-    const next: Record<string, LiveTickerQuote> = {};
+    const next: Record<string, T> = {};
     let any = false;
     for (const c of list) {
-      const q = quotes.get(c);
-      if (q !== undefined) { next[c] = q; any = true; }
+      const v = held.get(c);
+      if (v !== undefined) { next[c] = v; any = true; }
     }
-    const frozen = any ? next : EMPTY_QUOTES;
+    const frozen = any ? next : EMPTY;
     cacheRef.current = { key, map: frozen };
     return frozen;
   };
@@ -309,19 +310,31 @@ export function useLiveQuotesForCodes(codes: readonly string[]): Readonly<Record
     cb => {
       const list = key === '' ? [] : [...new Set(key.split(','))];
       for (const c of list) {
-        let set = quoteListeners.get(c);
-        if (!set) { set = new Set(); quoteListeners.set(c, set); }
+        let set = listeners.get(c);
+        if (!set) { set = new Set(); listeners.set(c, set); }
         set.add(cb);
       }
       return () => {
         for (const c of list) {
-          const set = quoteListeners.get(c);
+          const set = listeners.get(c);
           if (!set) continue;
           set.delete(cb);
-          if (set.size === 0) quoteListeners.delete(c);
+          if (set.size === 0) listeners.delete(c);
         }
       };
     },
     getSnapshot,
   );
+}
+
+/** The real-time quotes of these codes, by code. */
+export function useLiveQuotesForCodes(codes: readonly string[]): Readonly<Record<string, LiveTickerQuote>> {
+  ensureStarted();
+  return useHeldForCodes(quotes, quoteListeners, codes);
+}
+
+/** The order books of these codes, by code. */
+export function useLiveBooksForCodes(codes: readonly string[]): Readonly<Record<string, LiveOrderbook>> {
+  ensureStarted();
+  return useHeldForCodes(orderbooks, bookListeners, codes);
 }

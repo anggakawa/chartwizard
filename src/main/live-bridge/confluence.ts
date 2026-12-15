@@ -1,6 +1,7 @@
 // Fast local SQLite + live-context confluence lookup for incoming real-time Radar alerts:
 // checks Chartwizard's watchlist, daily bars (trend, S/R levels, RSI/Stoch/ADX/MA/ATR/Vol), active patterns,
 // 5-day net foreign flow, and live orderbook/VWAP with zero external API calls.
+import { top3BidShare } from '../../shared/book-pressure';
 import {
   type AlertConfluence,
   type LiveOrderbook,
@@ -105,7 +106,7 @@ function toOrderbookInput(book: LiveOrderbook | null | undefined): SignalOrderbo
     vwap: book.vwap,
     ara: book.ara,
     arb: book.arb,
-    top3BidShare: book.summary?.top3BidShare,
+    top3BidShare: book.summary?.top3BidShare ?? top3BidShare(book) ?? undefined,
     netVal60s: book.summary?.netVal60s,
     buyVal60s: book.summary?.buyVal60s,
     sellVal60s: book.summary?.sellVal60s,

@@ -7,6 +7,7 @@ type Opened = { wants: Sub[][]; closed: boolean; onFrame: (f: ArtharaFrame) => v
 let opened: Opened[];
 let serves: boolean;
 let kept: string[][];
+let keptBooks: (readonly string[] | undefined)[];
 let cleared: (string[] | undefined)[];
 let calls: string[];
 let feed: ArtharaFeed;
@@ -16,12 +17,13 @@ beforeEach(() => {
   opened = [];
   serves = true;
   kept = [];
+  keptBooks = [];
   cleared = [];
   calls = [];
   up = true;
   feed = {
     frame: vi.fn(),
-    keep: (list) => { const before = kept.at(-1) ?? []; kept.push([...list]); return before.filter(t => !list.includes(t)); },
+    keep: (list, books) => { keptBooks.push(books); const before = kept.at(-1) ?? []; kept.push([...list]); return before.filter(t => !list.includes(t)); },
     reset: () => { calls.push('reset'); },
   };
 });
@@ -75,6 +77,35 @@ it('streams the quote and 1m bars of the watched tickers after the focus, and ke
   expect(cleared).toEqual([]);
   c.setWatch(['BUAT']);
   expect(new Set(cleared.flat())).toEqual(new Set(['BBCA']));
+});
+
+it('streams the quote and the order book of the watchlist last, keeping them in the feed until they leave it', () => {
+  const c = make();
+  c.setBooks(['TLKM', 'JKSE.INDX']);
+  c.setWatch(['BUAT']);
+  c.sync();
+  expect(opened[0].wants.at(-1)).toEqual([
+    { channel: 'quote', ticker: 'BUAT' }, { channel: 'bars', ticker: 'BUAT', timeframe: '1m' },
+    { channel: 'quote', ticker: 'TLKM' }, { channel: 'book', ticker: 'TLKM' },
+  ]);
+  // Leaving its chart keeps a watchlist stock's data.
+  c.setFocus({ code: 'TLKM', tf: 'D', bookCode: null });
+  cleared = [];
+  c.setFocus({ code: 'BBCA', tf: 'D', bookCode: null });
+  expect(cleared.flat()).not.toContain('TLKM');
+  c.setBooks([]);
+  expect(cleared.flat()).toContain('TLKM');
+});
+
+it('tells the feed whose books stream: not those of a paper position once neither a chart nor the watchlist shows it', () => {
+  const c = make();
+  c.setWatch(['BUAT']);
+  c.sync();
+  c.setFocus({ code: 'BUAT', tf: 'D', bookCode: null });
+  expect(keptBooks.at(-1)).toEqual(['BUAT']);
+  c.setFocus({ code: 'BBCA', tf: 'D', bookCode: null });
+  expect(kept.at(-1)).toContain('BUAT');
+  expect(keptBooks.at(-1)).toEqual(['BBCA']);
 });
 
 it('gives every frame to the feed and to each listener until it unsubscribes', () => {

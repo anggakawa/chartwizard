@@ -90,6 +90,12 @@ export function watchSubs(codes: readonly string[], f: LiveFocus): Sub[] {
     .flatMap((ticker): Sub[] => [{ channel: 'quote', ticker }, { channel: 'bars', ticker, timeframe: '1m' }]);
 }
 
+/** What following the watchlist needs of each stock, whether or not a chart shows it: the price and the order book. */
+export function bookSubs(codes: readonly string[]): Sub[] {
+  return codes.map(streamTicker).filter((c): c is string => c !== null)
+    .flatMap((ticker): Sub[] => [{ channel: 'quote', ticker }, { channel: 'book', ticker }]);
+}
+
 const keyOf = (s: Sub) => `${s.channel}\u0000${s.ticker}\u0000${s.timeframe ?? ''}`;
 
 /** Drops what the relay would refuse (`*`, unknown channels, bars without a stream timeframe) and keeps 200 tickers per channel. */

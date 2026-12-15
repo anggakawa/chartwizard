@@ -2,6 +2,7 @@ import type { AddonCapabilityKind, AddonId, AddonSummary, BuildFlavor, Capabilit
 import type { CatalogV2 } from './addon-registry-v2';
 import type { AccountView, PaymentOrderView } from './entitlements';
 import type { ExtraSource, InvezgoAttempt, InvezgoSettings, InvezgoView } from './invezgo';
+import type { BookReading, ChartBook } from './book-pressure';
 import type { ChartOrderflow, OrderflowAttempt, OrderflowPart, OrderflowSettings, OrderflowSource, OrderflowView } from './orderflow';
 import type { ArtharaAttempt, ArtharaSettings, ArtharaView, BrokerSummaryPayload, BrokerSummaryRequest } from './arthara';
 import type { BacktestFilter, BacktestGroup, BacktestOccurrences, BacktestStats, BacktestSummary } from './backtest';
@@ -56,6 +57,8 @@ export type ChartPayload = {
   flow: ChartFlow;
   /** Order flow for the chart's stock: its bars, levels and large trades, or why there is none. */
   orderflow: ChartOrderflow;
+  /** The stock's order book pressure; absent when it was not loaded. */
+  book?: ChartBook;
 };
 /**
  * A live pattern hit with its stock's liquidity: `avgValue20` is the 20-day average traded value (0 without recent bars),
@@ -288,6 +291,8 @@ export interface IdxApi {
   setLiveBridge(patch: { enabled?: boolean; port?: number; regenerateToken?: boolean }): Promise<LiveBridgeView>;
   /** What the open chart shows, so the Arthara add-on's stream subscribes to it; `code: null` when no chart is open. */
   setLiveFocus(f: LiveFocus): Promise<void>;
+  /** The order book pressure of every stock whose book streams now. */
+  getBookReadings(): Promise<BookReading[]>;
   /** Unified Add-on Ecosystem API (dynamic registration, consent, schema settings & capability bindings). */
   getBuildFlavor(): Promise<BuildFlavor>;
   listAddons(): Promise<AddonSummary[]>;
@@ -323,10 +328,12 @@ export interface IdxApi {
   onLiveBridge(cb: (u: LiveBridgeUpdate) => void): () => void;
   /** Paper fills the main process made from live quotes, with the portfolio after them. */
   onPaper(cb: (r: PaperEvalResponse) => void): () => void;
+  /** The order book pressure of the stocks whose reading changed, at most once a second. */
+  onBook(cb: (r: BookReading[]) => void): () => void;
 }
 
-/** The request/response half of `IdxApi`; `onStatus`, `onLiveBridge` and `onPaper` are push subscriptions and have no invoke channel. */
-export type IdxInvoke = Omit<IdxApi, 'onStatus' | 'onLiveBridge' | 'onPaper'>;
+/** The request/response half of `IdxApi`; `onStatus`, `onLiveBridge`, `onPaper` and `onBook` are push subscriptions and have no invoke channel. */
+export type IdxInvoke = Omit<IdxApi, 'onStatus' | 'onLiveBridge' | 'onPaper' | 'onBook'>;
 
 /** One `ipcMain.handle` channel per `IdxInvoke` method; the `satisfies` clause fails typecheck when a method has none. */
 export const INVOKE_CHANNELS = {
@@ -356,7 +363,7 @@ export const INVOKE_CHANNELS = {
   paperGetState: 'paper:get-state', paperPlaceOrder: 'paper:place-order', paperUpdateBrackets: 'paper:update-brackets',
   paperClosePosition: 'paper:close-position', paperModifyOrder: 'paper:modify-order', paperCancelOrder: 'paper:cancel-order',
   paperResetAccount: 'paper:reset-account', paperEvaluateTicker: 'paper:evaluate-ticker',
-  getLiveBridge: 'bridge:get', setLiveBridge: 'bridge:set', setLiveFocus: 'live:set-focus',
+  getLiveBridge: 'bridge:get', setLiveBridge: 'bridge:set', setLiveFocus: 'live:set-focus', getBookReadings: 'book:readings',
   getBuildFlavor: 'addons:flavor', listAddons: 'addons:list', setAddonEnabled: 'addons:set-enabled',
   acceptAddonNotice: 'addons:accept-notice', setAddonSetting: 'addons:set-setting',
   setAddonSecret: 'addons:set-secret', clearAddonSecret: 'addons:clear-secret',
@@ -377,3 +384,5 @@ export const STATUS_EVENT = 'status:changed';
 export const LIVE_BRIDGE_EVENT = 'bridge:update';
 /** Main-to-renderer push channel carrying a `PaperEvalResponse` with fills. */
 export const PAPER_EVENT = 'paper:fills';
+/** Main-to-renderer push channel carrying `BookReading[]`. */
+export const BOOK_EVENT = 'book:pressure';

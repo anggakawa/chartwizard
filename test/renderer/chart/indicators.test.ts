@@ -18,7 +18,7 @@ const close = (a: number, b: number) => Math.abs(a - b) < 1e-9;
 
 it('every indicator gives one value per bar for each line, finite once warmed up', () => {
   const long = randomWalk(7, 400);                          // past the 200-bar warm-up of the longest default
-  for (const def of INDICATORS.filter(d => !['netForeign', 'delta', 'flowLevels', 'bigTrades'].includes(d.id))) {   // These draw only the data the app collected: their own tests cover them
+  for (const def of INDICATORS.filter(d => !['netForeign', 'delta', 'flowLevels', 'bigTrades', 'bookPressure', 'bookWalls'].includes(d.id))) {   // These draw only the data the app collected: their own tests cover them
     const out = def.compute(long, defaultParams(def));
     expect(out.lines.length, def.id).toBeGreaterThan(0);
     // Some line has a value on the last bar (Supertrend only its current side), and every line has one somewhere.
@@ -34,7 +34,7 @@ it('every indicator gives one value per bar for each line, finite once warmed up
 it('every indicator picks up again after a long flat stretch (a suspension: high = low = close, no volume)', () => {
   const walk = randomWalk(7, 400);
   const long = walk.map((b, i) => (i >= 150 && i < 250 ? { ...b, o: walk[149].c, h: walk[149].c, l: walk[149].c, c: walk[149].c, v: 0 } : b));
-  for (const def of INDICATORS.filter(d => !['netForeign', 'delta', 'flowLevels', 'bigTrades'].includes(d.id))) {   // These draw only the data the app collected: their own tests cover them
+  for (const def of INDICATORS.filter(d => !['netForeign', 'delta', 'flowLevels', 'bigTrades', 'bookPressure', 'bookWalls'].includes(d.id))) {   // These draw only the data the app collected: their own tests cover them
     const out = def.compute(long, defaultParams(def));
     expect(out.lines.some(l => Number.isFinite(l.values[long.length - 1])), `${def.id} last value`).toBe(true);
   }
@@ -214,7 +214,7 @@ it('labels, search and setting parsing', () => {
   expect(instanceLabel(indicatorDef('obv')!, {})).toBe('OBV');
   expect(searchIndicators('moving', null).map(d => d.id)).toEqual(['sma', 'ema', 'mma', 'vwma', 'hma', 'bb', 'volma']);
   expect(searchIndicators('', 'Momentum').map(d => d.id)).toEqual(['macd', 'rsi', 'stoch', 'stochRsi', 'cci', 'willr', 'roc']);
-  expect(searchIndicators('', 'Volume').map(d => d.id)).toEqual(['volma', 'obv', 'ad', 'cmf', 'mfi', 'netForeign', 'delta', 'flowLevels', 'bigTrades', 'avwap', 'vwapBands']);
+  expect(searchIndicators('', 'Volume').map(d => d.id)).toEqual(['volma', 'obv', 'ad', 'cmf', 'mfi', 'netForeign', 'delta', 'flowLevels', 'bigTrades', 'bookPressure', 'bookWalls', 'avwap', 'vwapBands']);
   expect([instanceLabel(indicatorDef('ad')!, {}), instanceLabel(indicatorDef('avwap')!, { back: 60 })]).toEqual(['A/D', 'AVWAP 60']);
   expect(searchIndicators('macd', 'Trend')).toEqual([]);
   const len = indicatorDef('sma')!.params[0] as NumberParam;

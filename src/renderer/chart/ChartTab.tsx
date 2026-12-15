@@ -15,14 +15,16 @@ import { providerInfo } from '../../shared/providers';
 import { analyzeSignalSetup, type TradeMode, type TradePlan } from '../../shared/signal-check';
 import { BACKTEST_HIT_GONE, HIT_CHANGED, INTRADAY_LOCKED_TITLE, INTRADAY_PROVIDER_TITLE } from '../copy';
 import { recordFor, recordLine, recordTitle } from '../backtest/record';
+import { top3BidShare } from '../../shared/book-pressure';
 import { api } from '../api';
+import { useBookReadings } from '../book-feed';
 import { readStorage, writeStorage } from '../storage';
 import {
   BoltIcon, BuildingIcon, ChevronDownIcon, CloseIcon, CompareIcon, FxIcon, LayersIcon, Layout1Icon, Layout2Icon, Layout4Icon, LinkIcon,
   ListIcon, LockIcon, OrderbookIcon, ReplayIcon, SearchIcon, TradeIcon,
 } from '../icons';
 import {
-  useLatestLiveAlert, useLiveOrderbook, useLiveOrderbookList, useLiveQuotesForCodes, useLiveTicks,
+  useLatestLiveAlert, useLiveBooksForCodes, useLiveOrderbook, useLiveOrderbookList, useLiveQuotesForCodes, useLiveTicks,
 } from '../live-feed';
 import { OrderPanel } from '../paper/OrderPanel';
 import { QuickOrderCard } from '../paper/QuickOrderCard';
@@ -32,6 +34,7 @@ import { ReplaySummaryModal } from '../paper/ReplaySummaryModal';
 import { useBarReplay } from '../paper/useBarReplay';
 import { usePaperTrading } from '../paper/usePaperTrading';
 import '../paper/paper.css';
+import { withLiveBook } from './book-indicators';
 import { BrokersPanel } from './BrokersPanel';
 import type { FlowTarget } from '../rotation/view';
 import { ChartPane } from './ChartPane';
@@ -243,6 +246,8 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
   // Subscribe only to local live-feed quotes for the visible panes so ticks on other tickers never re-render ChartTab.
   const visibleCodes = useMemo(() => state.panes.slice(0, state.layout).map(p => p.code), [state.panes, state.layout]);
   const liveQuotes = useLiveQuotesForCodes(visibleCodes);
+  const liveBooks = useLiveBooksForCodes(visibleCodes);
+  const bookReadings = useBookReadings(visibleCodes);
   const liveBookCodes = useLiveOrderbookList();
   const activeLiveBook = useLiveOrderbook(code);
   const activeLiveTicks = useLiveTicks(code);
@@ -257,10 +262,11 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
       if (replay.phase === 'ready' && replay.pane === i) {
         return slicePayloadForReplay(raw, replay.cutIdx, replay.hidePatterns);
       }
-      const q = liveQuotes[bareCode(raw.code).toUpperCase()];
-      return q ? applyLiveQuoteToPayload(raw, q, Date.now()) : raw;
+      const key = bareCode(raw.code).toUpperCase();
+      const q = liveQuotes[key];
+      return withLiveBook(q ? applyLiveQuoteToPayload(raw, q, Date.now()) : raw, bookReadings[key], liveBooks[key]);
     }),
-    [loads, state.panes, replay.phase, replay.pane, replay.cutIdx, replay.hidePatterns, liveQuotes, tick],
+    [loads, state.panes, replay.phase, replay.pane, replay.cutIdx, replay.hidePatterns, liveQuotes, bookReadings, liveBooks, tick],
   );
   const payload = panePayloads[state.active];
 
@@ -748,7 +754,7 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
             vwap: activeLiveBook.vwap,
             ara: activeLiveBook.ara,
             arb: activeLiveBook.arb,
-            top3BidShare: activeLiveBook.summary?.top3BidShare,
+            top3BidShare: activeLiveBook.summary?.top3BidShare ?? top3BidShare(activeLiveBook) ?? undefined,
             netVal60s: activeLiveBook.summary?.netVal60s,
             buyVal60s: activeLiveBook.summary?.buyVal60s,
             sellVal60s: activeLiveBook.summary?.sellVal60s,

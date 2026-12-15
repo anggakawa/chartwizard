@@ -4,6 +4,7 @@
 import Database from 'better-sqlite3';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import type { BookMinute } from '../../shared/book-pressure';
 import type { LargeTrade, OfPrice, OfState, OfTime } from '../../shared/orderflow';
 import type { Db } from './open';
 
@@ -67,6 +68,16 @@ ALTER TABLE of_days ADD COLUMN source TEXT NOT NULL DEFAULT 'invezgo';
   // not ask for it again. The day keeps its state and rows; a later Invezgo `ok` still replaces it.
   `
 ALTER TABLE of_days ADD COLUMN invezgo_tried INTEGER NOT NULL DEFAULT 0;
+`,
+  // The order book's pressure, a minute at a time (src/main/book/book-watch.ts). Books have no history anywhere else.
+  `
+CREATE TABLE book_minutes (
+  code TEXT, minute INTEGER,           -- yyyymmddHHMM, WIB
+  pressure REAL NOT NULL,              -- the minute's average, -100 sellers to 100 buyers
+  seconds REAL NOT NULL,               -- how much of the minute a book was seen
+  arthara INTEGER NOT NULL,            -- 1 when some of it came from the Arthara add-on's stream
+  PRIMARY KEY (code, minute)
+) WITHOUT ROWID;
 `,
 ];
 
@@ -294,6 +305,23 @@ export function storedCount(of: Db): { stockSessions: number; stocks: number; fi
 /** A value that changes whenever a stock-session is stored: what an open chart reloads on. */
 export function storedStamp(of: Db): number {
   return of.prepare('SELECT count(*) FROM of_days').pluck().get() as number;
+}
+
+/** Stores minutes of order book pressure; a minute stored in two parts (the app restarted in it) becomes their average. */
+export function storeBookMinutes(of: Db, rows: readonly (BookMinute & { code: string; addon: boolean })[]): void {
+  const put = of.prepare(
+    `INSERT INTO book_minutes (code, minute, pressure, seconds, arthara) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (code, minute) DO UPDATE SET
+       pressure = (pressure * seconds + excluded.pressure * excluded.seconds) / (seconds + excluded.seconds),
+       seconds = seconds + excluded.seconds, arthara = max(arthara, excluded.arthara)`,
+  );
+  of.transaction(() => { for (const r of rows) put.run(r.code, r.t, r.p, r.s, r.addon ? 1 : 0); }).immediate();
+}
+
+/** The stock's stored minutes of order book pressure from `from` to `to` (minute keys), oldest first. */
+export function bookMinutes(of: Db, code: string, from: number, to: number): (BookMinute & { addon: boolean })[] {
+  return (of.prepare('SELECT minute AS t, pressure AS p, seconds AS s, arthara FROM book_minutes WHERE code = ? AND minute >= ? AND minute <= ? ORDER BY minute')
+    .all(code, from, to) as (BookMinute & { arthara: number })[]).map(({ arthara, ...m }) => ({ ...m, addon: arthara === 1 }));
 }
 
 export function getOfStamp<T>(of: Db, key: string): T | null {

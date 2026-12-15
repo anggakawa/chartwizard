@@ -698,7 +698,7 @@ export const ChartView = memo(function ChartView(props: Props) {
           out = prev.out;
         } else {
           out = applyStyles(
-            def.compute(payload.bars, inst.params, { flow: payload.flow, orderflow: payload.orderflow, weekly: payload.tf === 'W', adjusted: payload.adjusted }),
+            def.compute(payload.bars, inst.params, { flow: payload.flow, orderflow: payload.orderflow, book: payload.book, weekly: payload.tf === 'W', adjusted: payload.adjusted }),
             inst.styles,
           );
           cache.set(inst.uid, { payload, id: inst.id, params: inst.params, styles: inst.styles, themeId, out });

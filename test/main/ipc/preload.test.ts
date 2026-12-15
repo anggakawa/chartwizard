@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { INVOKE_CHANNELS, LIVE_BRIDGE_EVENT, PAPER_EVENT, STATUS_EVENT, type AppStatus, type IdxApi, type PaperEvalResponse } from '../../../src/shared/ipc';
+import { BOOK_EVENT, INVOKE_CHANNELS, LIVE_BRIDGE_EVENT, PAPER_EVENT, STATUS_EVENT, type AppStatus, type IdxApi, type PaperEvalResponse } from '../../../src/shared/ipc';
 import type { LiveBridgeUpdate } from '../../../src/shared/live-feed';
 
 const electron = vi.hoisted(() => ({
@@ -18,7 +18,7 @@ const [[name, api]] = electron.exposeInMainWorld.mock.calls as [[string, IdxApi]
 
 it('the bridge is exposed as window.idx with every IdxApi method and nothing else', () => {
   expect(name).toBe('idx');
-  expect(Object.keys(api).sort()).toEqual([...Object.keys(INVOKE_CHANNELS), 'onLiveBridge', 'onPaper', 'onStatus'].sort());
+  expect(Object.keys(api).sort()).toEqual([...Object.keys(INVOKE_CHANNELS), 'onBook', 'onLiveBridge', 'onPaper', 'onStatus'].sort());
 });
 it('each method invokes its own channel with the caller\'s arguments and returns the answer', async () => {
   for (const [method, channel] of Object.entries(INVOKE_CHANNELS)) {
@@ -51,6 +51,18 @@ it('onPaper hands the callback the fills without the event, and unsubscribes the
   expect(cb.mock.calls).toEqual([[fills]]);
   off();
   expect(electron.removeListener.mock.calls).toEqual([[PAPER_EVENT, listener]]);
+});
+it('onBook hands the callback the readings without the event, and unsubscribes the listener it added', () => {
+  electron.removeListener.mockClear();
+  const cb = vi.fn();
+  const off = api.onBook(cb);
+  const [channel, listener] = electron.on.mock.calls.at(-1) as [string, (e: unknown, r: unknown) => void];
+  expect(channel).toBe(BOOK_EVENT);
+  const readings = [{ code: 'BUAT', pressure: -42, minutes: [] }];
+  listener({ sender: 'ignored' }, readings);
+  expect(cb.mock.calls).toEqual([[readings]]);
+  off();
+  expect(electron.removeListener.mock.calls).toEqual([[BOOK_EVENT, listener]]);
 });
 it('onLiveBridge hands the callback the update without the event, and unsubscribes the listener it added', () => {
   electron.removeListener.mockClear();

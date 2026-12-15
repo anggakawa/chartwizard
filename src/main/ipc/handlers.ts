@@ -28,6 +28,8 @@ import type { InvezgoAccount } from '../../shared/invezgo';
 import { activeBrokersOn, activeReadyKey, extraFlowKey } from '../invezgo/active';
 import { clearInvezgoKey, readExtraSource, saveInvezgoKey, writeExtraSource, writeInvezgoSettings } from '../invezgo/settings';
 import { invezgoView } from '../invezgo/view';
+import { chartBook } from '../book/chart';
+import type { BookWatch } from '../book/book-watch';
 import { chartOrderflow } from '../orderflow/chart';
 import type { LiveOrderflowDay } from '../arthara-addon/orderflow-live';
 import { writeOrderflowSettings, writeOrderflowSource } from '../orderflow/settings';
@@ -131,6 +133,8 @@ export type HandlerDeps = {
   liveBridge?: LiveBridgeServer;
   /** Checks open paper positions and orders against live quotes; absent where nothing streams. */
   paperWatch?: Pick<PaperWatch, 'changed' | 'seenAt'>;
+  /** Follows the watchlist's order books; absent where nothing streams. */
+  bookWatch?: Pick<BookWatch, 'changed' | 'readings'>;
   /** Takes the open chart's focus for the Arthara add-on's stream; absent where there is no stream. */
   setLiveFocus?: (f: LiveFocus) => void;
   /** Unified Add-on Registry; absent in minimal test harnesses that do not exercise add-ons. */
@@ -157,7 +161,7 @@ function checkSectorLevel(v: unknown): asserts v is SectorLevel {
  * The watchlist as stored. A row that is not JSON, or not a list of codes (hand-edited), reads as empty rather than failing the
  * settings; any other error (a real database failure) is not hidden.
  */
-function readWatchlist(db: Db): string[] {
+export function readWatchlist(db: Db): string[] {
   let stored: unknown;
   try {
     stored = getJson<unknown>(db, KEYS.watchlist);
@@ -535,9 +539,10 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
     }
     const flow = withArthara(ax => chartFlow(db, ax, code, tf, bars));
     const orderflow = orderflowFor(code, tf, bars, adjusted);
-    if (bars.length === 0) return { ...payload, bars, hits: [], detectorErrors: [], flow, orderflow };
+    const book = withOrderflow(o => chartBook(o, code, tf, bars), chartBook(null, code, tf, bars));
+    if (bars.length === 0) return { ...payload, bars, hits: [], detectorErrors: [], flow, orderflow, book };
     const { hits, detectorErrors } = await d.worker.chart(bars, overrides, `${code} ${tf}`);
-    return { ...payload, bars, hits, detectorErrors, flow, orderflow };
+    return { ...payload, bars, hits, detectorErrors, flow, orderflow, book };
   }
 
   return {
@@ -577,9 +582,10 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
       }
       const flow = withArthara(ax => chartFlow(db, ax, code, tf, bars));
       const orderflow = orderflowFor(code, tf, bars, !!adjusted);
-      if (bars.length === 0) return { ...payload, bars, hits: [], detectorErrors: [], flow, orderflow };
+      const book = chartBook(null, code, tf, bars);
+      if (bars.length === 0) return { ...payload, bars, hits: [], detectorErrors: [], flow, orderflow, book };
       const { hits, detectorErrors } = await d.worker.chart(bars, overrides, `${code} ${tf}`);
-      return { ...payload, bars, hits, detectorErrors, flow, orderflow };
+      return { ...payload, bars, hits, detectorErrors, flow, orderflow, book };
     },
 
     async listScanner(tf, market = 'IDX'): Promise<ScannerList> {
@@ -776,6 +782,7 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
       const normalised = Array.isArray(codes) ? codes.map(c => (typeof c === 'string' ? c.trim().toUpperCase() : c)) : null;
       if (normalised === null || !normalised.every(isCode)) throw new Error('Watchlist must be a list of ticker codes');
       setJson(db, KEYS.watchlist, [...new Set(normalised)]);
+      d.bookWatch?.changed();
       return settings();
     },
 
@@ -1185,6 +1192,10 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
         alerts: [],
         recentTicks: {},
       };
+    },
+
+    async getBookReadings() {
+      return d.bookWatch?.readings() ?? [];
     },
 
     async setLiveFocus(raw) {

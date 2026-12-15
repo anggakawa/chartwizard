@@ -11,7 +11,7 @@ import { app, dialog, ipcMain, safeStorage, shell, type BrowserWindow } from 'el
 import { ACTIVE_BUILD_FLAVOR, createFlavorAddons } from '@flavor-addons';
 import { ADDON_IDS } from '../shared/addon-sdk';
 import { ENTITLEMENT_IDS } from '../shared/entitlements';
-import { LIVE_BRIDGE_EVENT, PAPER_EVENT, STATUS_EVENT, type LiveFocus } from '../shared/ipc';
+import { BOOK_EVENT, LIVE_BRIDGE_EVENT, PAPER_EVENT, STATUS_EVENT, type LiveFocus } from '../shared/ipc';
 import { createAddonInstaller } from './addons/installer';
 import { scanExternalAddons } from './addons/loader';
 import { createAddonRegistry } from './addons/registry';
@@ -22,6 +22,8 @@ import { createAccountStore } from './auth/store';
 import { createConfluenceLookup } from './live-bridge/confluence';
 import { createLiveBridgeServer } from './live-bridge/server';
 import { readLiveBridgeConfig } from './live-bridge/settings';
+import { createBookWatch } from './book/book-watch';
+import { storeBookMinutes } from './db/orderflow';
 import { createPaperWatch } from './paper/live-watch';
 import { evaluatePaperTicker, getPaperSnapshot } from './paper/service';
 import { createArtharaClient } from './arthara/client';
@@ -36,7 +38,7 @@ import { electronDialogs } from './electron/dialogs';
 import { createUpdater } from './electron/updater';
 import { createMainWindow } from './electron/window';
 import { spawnWorkerPort } from './electron/worker-process';
-import { createHandlers } from './ipc/handlers';
+import { createHandlers, readWatchlist } from './ipc/handlers';
 import { registerIpc } from './ipc/register';
 import { createLicenseClient } from './license/client';
 import { addonTrust, LICENSE_SERVER_URL, PRODUCTION_KEYS } from './license/config';
@@ -585,12 +587,25 @@ async function main(paths: AppPaths): Promise<void> {
     now: Date.now,
     warn: m => logger.warn(m),
   });
+  // The watchlist's order books: the add-on's stream carries them (`setBooks`), each minute's pressure is stored for the charts and
+  // the window is told what changed. Without orderflow.sqlite nothing is stored and the rows still show the pressure.
+  const bookWatch = createBookWatch({
+    watchlist: () => readWatchlist(db),
+    want: codes => addonStream.setBooks(codes),
+    save: rows => { if (of !== null && of.open) storeBookMinutes(of, rows); },
+    push: r => { if (win && !win.isDestroyed()) win.webContents.send(BOOK_EVENT, r); },
+    connected: () => addonStream.connected(),
+    now: Date.now,
+    warn: m => logger.warn(m),
+  });
   const liveBridge = createLiveBridgeServer({
     appVersion: app.getVersion(),
     log: logger,
     lookupConfluence: createConfluenceLookup(db),
     onUpdate: u => {
       if (u.quotes !== undefined && db.open) paperWatch.quotes(u.quotes);
+      if (u.removedBooks !== undefined) bookWatch.removed(u.removedBooks);
+      if (u.orderbooks !== undefined) bookWatch.books(u.orderbooks);
       if (win && !win.isDestroyed()) win.webContents.send(LIVE_BRIDGE_EVENT, u);
     },
   });
@@ -661,6 +676,7 @@ async function main(paths: AppPaths): Promise<void> {
     log: line => logger.warn(line),
   });
   paperWatch.changed();
+  bookWatch.changed();
   // The closing order-flow snapshot (src/main/arthara-addon/snapshot.ts): 15:45 and 16:20 WIB, while order flow comes from the
   // add-on and its stream runs. Its `done` subscriptions merge after the open chart's.
   const snapshots = liveOf === null ? null : createSnapshotScheduler({
@@ -731,6 +747,7 @@ async function main(paths: AppPaths): Promise<void> {
       clearTimeout(orderflowLivePush);
       addon.stop();
       snapshots?.stop();
+      bookWatch.stop();
       addonStream.stop();
       addonUpdater.stop();
       update.stop();
@@ -760,6 +777,7 @@ async function main(paths: AppPaths): Promise<void> {
     addonInstaller,
     account,
     paperWatch,
+    bookWatch,
     setLiveFocus: f => {
       liveFocus = f;
       addonStream.setFocus(f);
@@ -894,6 +912,7 @@ async function main(paths: AppPaths): Promise<void> {
     addon.stop();
     void addonRegistry.deactivateAll();
     snapshots?.stop();
+    bookWatch.stop();
     addonStream.stop();
     addonUpdater.stop();
     update.stop();

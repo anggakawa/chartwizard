@@ -173,7 +173,7 @@ it('loadChart returns adjusted daily bars or weekly aggregates with the worker\'
 });
 it('a code without bars opens as an empty chart', async () => {
   expect(await setup().loadChart({ code: 'NEWC', tf: 'D', adjusted: true }))
-    .toEqual({ code: 'NEWC', name: 'NEWC', tf: 'D', adjusted: true, rsiPeriod: 14, bars: [], hits: [], detectorErrors: [], live: null, notice: null, flow: { state: 'off' }, orderflow: { state: 'off', fetching: false } });
+    .toEqual({ code: 'NEWC', name: 'NEWC', tf: 'D', adjusted: true, rsiPeriod: 14, bars: [], hits: [], detectorErrors: [], live: null, notice: null, flow: { state: 'off' }, orderflow: { state: 'off', fetching: false }, book: { state: 'ok', barSec: null, minutes: [], arthara: false } });
 });
 /** Three minute bars of 2026-11-10 (09:00, 09:15, 09:30 WIB). */
 const MINUTES = [202611100900, 202611100915, 202611100930];
@@ -1621,4 +1621,13 @@ it('add-on auto-update defaults to on and round-trips the setting', async () => 
   setSetting(env.db, KEYS.addonAutoUpdate, 'yes');
   expect(await h.getAddonAutoUpdate()).toBe(true);
   await expect(h.setAddonAutoUpdate('off' as never)).rejects.toThrow('Auto-update must be on or off');
+});
+it('a saved watchlist reaches the order book watch, whose readings the window can ask for', async () => {
+  const seen: string[][] = [];
+  const reading = { code: 'BUAT', pressure: -42, minutes: [] };
+  const h: ReturnType<typeof setup> = setup({ bookWatch: { changed: () => { void h.getSettings().then(s => { seen.push(s.watchlist); }); }, readings: () => [reading] } });
+  await h.setWatchlist(['buat', 'TLKM']);
+  await h.getSettings();
+  expect(seen).toEqual([['BUAT', 'TLKM']]);
+  expect(await h.getBookReadings()).toEqual([reading]);
 });

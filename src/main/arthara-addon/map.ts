@@ -168,8 +168,10 @@ export type ArtharaFeed = {
   /**
    * Takes frames only for these tickers from now on (all until first called), so one still in flight after an unsubscribe
    * brings no stale add-on data back. Returns the tickers no longer kept; the caller clears them from the store.
+   * `books`: the tickers whose order book streams too (all of them by default). The others' books leave the store here: their price
+   * goes on, and the last book would stand as if it were live.
    */
-  keep(tickers: readonly string[]): string[];
+  keep(tickers: readonly string[], books?: readonly string[]): string[];
   /** Forgets every ticker; the caller clears the store's add-on data. */
   reset(): void;
 };
@@ -182,6 +184,7 @@ export function createArtharaFeed(d: {
 }): ArtharaFeed {
   const tickers = new Map<string, TickerState>();
   let kept: Set<string> | null = null;
+  let keptBooks: Set<string> | null = null;
 
   function stateOf(c: string): TickerState {
     let st = tickers.get(c);
@@ -323,7 +326,7 @@ export function createArtharaFeed(d: {
       switch (f.type) {
         case 'quote': return onQuote(f, c);
         case 'bar': return onBar(f, c);
-        case 'book': return onBook(f, c);
+        case 'book': return keptBooks === null || keptBooks.has(c) ? onBook(f, c) : undefined;
         case 'trades':
           d.onTrades?.(f);
           return onTrades(f, c);
@@ -331,11 +334,19 @@ export function createArtharaFeed(d: {
         default: return;
       }
     },
-    keep(list) {
+    keep(list, books = list) {
       const next = new Set(list.map(t => t.toUpperCase()));
       const dropped = kept === null ? [] : [...kept].filter(t => !next.has(t));
       for (const t of dropped) tickers.delete(t);
       kept = next;
+      keptBooks = new Set(books.map(t => t.toUpperCase()));
+      const removedBooks: string[] = [];
+      for (const [t, st] of tickers) {
+        if (st.book === null || keptBooks.has(t)) continue;
+        st.book = null;
+        removedBooks.push(t);
+      }
+      if (removedBooks.length > 0) d.ingest({ removedBooks });
       return dropped;
     },
     reset() {
