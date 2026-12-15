@@ -43,7 +43,8 @@ import { createLicenseService } from './license/service';
 import { createLicenseStore } from './license/store';
 import { createArtharaAddonClient } from './arthara-addon/arthara-client';
 import { createRelayClient } from './arthara-addon/relay-client';
-import { createArtharaFeed } from './arthara-addon/map';
+import { createArtharaFeed, type ArtharaFrame } from './arthara-addon/map';
+import { wibDayKey } from '../shared/live-feed';
 import { createLargeSize, createLiveOrderflow } from './arthara-addon/orderflow-live';
 import { idxSessionOpen } from '../shared/idx-session';
 import { createAddonStatus } from './arthara-addon/status';
@@ -606,11 +607,20 @@ async function main(paths: AppPaths): Promise<void> {
     if (sessionWasOpen && !open) liveOrderflow?.flush();
     sessionWasOpen = open;
   }, 60_000);
+  // The first `done` and `trades` frame of each ticker each day is logged, so the log shows whether live order flow arrives.
+  const orderflowSeen = new Set<string>();
+  const logFirstOrderflow = (f: ArtharaFrame): void => {
+    const key = `${wibDayKey(Date.now())}|${String(f.type)}|${String(f.ticker)}`;
+    if (orderflowSeen.has(key)) return;
+    orderflowSeen.add(key);
+    const n = Array.isArray(f.rows) ? f.rows.length : 0;
+    logger.info(`add-on order flow: first ${String(f.type)} frame of ${String(f.ticker)} today (${n} rows${f.full === true ? ', full' : ''})`);
+  };
   const addonFeed = createArtharaFeed({
     ingest: i => { liveBridge.store.ingest('arthara', i); },
     now: Date.now,
-    onDone: f => liveOrderflow?.onDone(f),
-    onTrades: f => liveOrderflow?.onTrades(f),
+    onDone: f => { logFirstOrderflow(f); liveOrderflow?.onDone(f); },
+    onTrades: f => { logFirstOrderflow(f); liveOrderflow?.onTrades(f); },
   });
   const addonStream = createAddonStreamController({
     serves: () => addon.serves(),

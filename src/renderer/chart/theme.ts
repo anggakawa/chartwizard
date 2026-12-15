@@ -13,8 +13,6 @@ export type ChartColors = {
   /** Detected patterns: a touch brighter than the candles, so their lines and labels stand out from the bars under them. */
   patternBull: string; patternBear: string; neutral: string;
   muted: string; bg: string; text: string; grid: string; border: string; crosshair: string; crosshairLabel: string; rsi: string;
-  /** The ticker drawn faint behind the candles. */
-  watermark: string;
   /** The volume bars' hex alpha, and the live bar's. */
   volumeAlpha: string; liveVolumeAlpha: string;
   /** Clear lines' moving-average colours, fast to slow. */
@@ -66,7 +64,7 @@ const MIDNIGHT: Theme = {
   chart: withRoles({
     bull: '#22ab94', bear: '#f23645', patternBull: '#3dd9b4', patternBear: '#ff6470', neutral: '#5b8cff',
     muted: '#8a8f9c', bg: '#131722', text: '#c3c6ce', grid: 'rgba(255, 255, 255, 0.04)', border: 'rgba(255, 255, 255, 0.08)', crosshair: '#8a94a6', crosshairLabel: '#3a3f4c',
-    rsi: '#a77bf3', watermark: 'rgba(195, 198, 206, 0.05)', volumeAlpha: '38', liveVolumeAlpha: '22',
+    rsi: '#a77bf3', volumeAlpha: '38', liveVolumeAlpha: '22',
     maRamp: DARK_RAMP,
   }),
   ui: {
@@ -88,7 +86,7 @@ export const THEMES: readonly Theme[] = [
     chart: withRoles({
       bull: '#1ed49a', bear: '#ff4060', patternBull: '#6ff5d0', patternBear: '#ff8a9a', neutral: '#6d9bff',
       muted: '#a0a6b3', bg: '#07090d', text: '#e6e9ef', grid: '#171b24', border: '#2c313c', crosshair: '#b4bdcc', crosshairLabel: '#3f4554',
-      rsi: '#c39bff', watermark: 'rgba(230, 233, 239, 0.06)', volumeAlpha: '3d', liveVolumeAlpha: '24',
+      rsi: '#c39bff', volumeAlpha: '3d', liveVolumeAlpha: '24',
       maRamp: DARK_RAMP,
     }),
     ui: {
@@ -107,7 +105,7 @@ export const THEMES: readonly Theme[] = [
     chart: withRoles({
       bull: '#00a86b', bear: '#e53935', patternBull: '#008f5b', patternBear: '#c62828', neutral: '#0071e3',
       muted: '#64748b', bg: '#ffffff', text: '#334155', grid: 'rgba(15, 23, 42, 0.05)', border: 'rgba(15, 23, 42, 0.08)', crosshair: '#94a3b8', crosshairLabel: '#0f172a',
-      rsi: '#7c5cdb', watermark: 'rgba(15, 23, 42, 0.035)', volumeAlpha: '38', liveVolumeAlpha: '24',
+      rsi: '#7c5cdb', volumeAlpha: '38', liveVolumeAlpha: '24',
       maRamp: LIGHT_RAMP,
     }),
     ui: {
@@ -128,7 +126,7 @@ export const THEMES: readonly Theme[] = [
     chart: withRoles({
       bull: '#5ba582', bear: '#e0675f', patternBull: '#3f8a6a', patternBear: '#c24f48', neutral: '#4c6cb3',
       muted: '#86827a', bg: '#fbf9f4', text: '#4a4741', grid: '#f1ede4', border: '#e3ddd1', crosshair: '#a9a399', crosshairLabel: '#5d5850',
-      rsi: '#8b7bb8', watermark: 'rgba(74, 71, 65, 0.05)', volumeAlpha: '3d', liveVolumeAlpha: '24',
+      rsi: '#8b7bb8', volumeAlpha: '3d', liveVolumeAlpha: '24',
       maRamp: LIGHT_RAMP,
     }),
     ui: {
@@ -149,7 +147,7 @@ export const THEMES: readonly Theme[] = [
     chart: withRoles({
       bull: '#6cc5a0', bear: '#f28b9b', patternBull: '#3e9c78', patternBear: '#d65f78', neutral: '#8e7cd0',
       muted: '#988c94', bg: '#fdf8fa', text: '#5a4d56', grid: '#f6ecf0', border: '#efdfe6', crosshair: '#c3aeb9', crosshairLabel: '#7a6a74',
-      rsi: '#a48ee0', watermark: 'rgba(122, 90, 110, 0.05)', volumeAlpha: '3d', liveVolumeAlpha: '24',
+      rsi: '#a48ee0', volumeAlpha: '3d', liveVolumeAlpha: '24',
       maRamp: LIGHT_RAMP,
     }),
     ui: {

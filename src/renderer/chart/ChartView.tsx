@@ -3,15 +3,13 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AreaSeries, BaselineSeries, CandlestickSeries, HistogramSeries, LineSeries, LineStyle, PriceScaleMode, createChart, createSeriesMarkers,
-  createTextWatermark,
 } from 'lightweight-charts';
-import type { IChartApi, IPriceLine, ISeriesApi, ISeriesMarkersPluginApi, ITextWatermarkPluginApi, Time } from 'lightweight-charts';
+import type { IChartApi, IPriceLine, ISeriesApi, ISeriesMarkersPluginApi, Time } from 'lightweight-charts';
 import type { Bar, PatternHit } from '../../engine/index';
 import { unrealizedPnl } from '../../shared/paper-engine';
 import { chartTime } from '../../shared/bar-time';
 import { isIntradayTf } from '../../shared/intraday';
 import type { ChartPayload, ChartTf } from '../../shared/ipc';
-import { bareCode } from '../../shared/markets';
 import type { OrderSide, PaperOrder, PaperPosition, PendingOrderType, SizeUnit } from '../../shared/paper';
 import { fmtAxisPrice, fmtRp, fmtVolume, priceMinMove } from '../format';
 import { ResetIcon } from '../icons';
@@ -47,7 +45,7 @@ import {
 import { useDrawingTools } from './useDrawingTools';
 import { signalMarkers, unusualVolume, type VolumeSignal } from './volume-signals';
 import { chartKey, consumesResetSeq, defaultRange, isResetShortcut, resetsRange, type ShownBars } from './state';
-import { CHART_FONT, COLORS, candleColors, chartColorOptions, chartOptions } from './theme';
+import { COLORS, candleColors, chartColorOptions, chartOptions } from './theme';
 import { OutlinePrimitive } from './OutlinePrimitive';
 import { useCandleOutline, useClearLines, useThemeId } from './useTheme';
 
@@ -104,7 +102,7 @@ type SeriesEntry = {
 type Handles = {
   chart: IChartApi; candles: ISeriesApi<'Candlestick'>; volume: ISeriesApi<'Histogram'>;
   markers: ISeriesMarkersPluginApi<Time>; volumeMarkers: ISeriesMarkersPluginApi<Time>; priceOverlay: OverlayPrimitive; rsiOverlay: OverlayPrimitive;
-  watermark: ITextWatermarkPluginApi<Time>; drawings: DrawingsPrimitive; levels: LevelsPrimitive; flow: FlowPrimitive; outline: OutlinePrimitive;
+  drawings: DrawingsPrimitive; levels: LevelsPrimitive; flow: FlowPrimitive; outline: OutlinePrimitive;
   highlight: HighlightPrimitive; maTags: MaTagsPrimitive; paper: PaperTradePrimitive;
 };
 /** A Clear-lines moving average's series as styled before the spotlight: what the spotlight fades or thickens. */
@@ -328,11 +326,6 @@ export const ChartView = memo(function ChartView(props: Props) {
     const paper = new PaperTradePrimitive();
     candles.attachPrimitive(paper);
     paperPrimRef.current = paper;
-    // The symbol, faint behind the candles, as TradingView shows it.
-    const watermark = createTextWatermark(chart.panes()[0], {
-      horzAlign: 'center', vertAlign: 'center',
-      lines: [{ text: '', color: COLORS.watermark, fontSize: props.compact ? 48 : 84, fontStyle: 'bold', fontFamily: CHART_FONT }],
-    });
     let hoverRaf = 0;
     let pendingHover: number | null = null;
     let lastMark: ReturnType<typeof flow.markAt> = null;
@@ -438,7 +431,7 @@ export const ChartView = memo(function ChartView(props: Props) {
     };
     el.addEventListener('wheel', onWheel, { capture: true, passive: false });
     handles.current = {
-      chart, candles, volume, markers, volumeMarkers, priceOverlay, rsiOverlay, watermark, drawings, levels, flow, outline, highlight, maTags: maTagsPrimitive, paper,
+      chart, candles, volume, markers, volumeMarkers, priceOverlay, rsiOverlay, drawings, levels, flow, outline, highlight, maTags: maTagsPrimitive, paper,
     };
     return () => {
       if (hoverRaf !== 0) cancelAnimationFrame(hoverRaf);
@@ -678,14 +671,6 @@ export const ChartView = memo(function ChartView(props: Props) {
     h.highlight.clear();
     applyViewport(defaultRange(n), true);
   }, [props.resetSeq, props.expectedKey, payload]);
-
-  // Its own effect, so a layout change only resizes the symbol and does not set every series' data again.
-  const code = payload?.code ?? '';
-  useEffect(() => {
-    handles.current?.watermark.applyOptions({
-      lines: [{ text: bareCode(code), color: COLORS.watermark, fontSize: props.compact ? 48 : 84, fontStyle: 'bold', fontFamily: CHART_FONT }],
-    });
-  }, [code, props.compact, themeId]);
 
   const signals = useMemo(() => (payload && props.volumeSignals ? unusualVolume(payload.bars) : NO_SIGNALS), [payload, props.volumeSignals]);
   useEffect(() => {
