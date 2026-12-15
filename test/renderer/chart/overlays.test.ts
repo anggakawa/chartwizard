@@ -389,6 +389,16 @@ it('focus mode draws the selected and the hovered hits in full; the hovered one 
   expect(sel.markers).toEqual(buildOverlays([BEAR_CANDLE], hitKey(BEAR_CANDLE), { mode: 'all', hoverKey: null }).markers);
 });
 
+it('focus mode: hovering any hit, a candle pattern too, leaves every marker where it was, so the stack under a bar never shifts', () => {
+  const bull = candle('bullish_marubozu', 'bullish', [30]);
+  const dragonfly = candle('dragonfly_doji', 'bullish', [29, 30]);
+  const hits = [DB, SUP, BEAR_CANDLE, bull, dragonfly];
+  const still = buildOverlays(hits, null, FOCUS).markers;
+  for (const h of hits) {
+    expect(buildOverlays(hits, null, { mode: 'focus', hoverKey: hitKey(h) }).markers, hitKey(h)).toEqual(still);
+  }
+});
+
 it('a failed hit\'s dot is muted', () => {
   const failed = { ...DB, status: 'failed' as const };
   expect(buildOverlays([failed], null, FOCUS).markers[0].color).toBe(COLORS.muted);

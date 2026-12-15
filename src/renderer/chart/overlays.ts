@@ -177,7 +177,8 @@ function calloutKeys(hits: readonly PatternHit[], selectedKey: string | null, op
  * while selected (the pattern list's tooltip shows them for every hit).
  *
  * With `opts.mode` 'focus', every hit but the selected one is a small arrow (a dot when neutral) at its last bar, above it
- * when bearish and below otherwise, and only the selected and the hovered hit are drawn in full. With 'off' those two are
+ * when bearish and below otherwise, and only the selected and the hovered hit are drawn in full; the hovered one's markers stay as
+ * they were, its dot alone, so hovering never moves a marker. With 'off' those two are
  * drawn the same way and the rest not at all, not even as dots: the chart shows the candles. Without `opts` it draws
  * every hit in full, as the pattern audit's crops need.
  */
@@ -226,7 +227,9 @@ export function buildOverlays(hits: readonly PatternHit[], selectedKey: string |
       if (h.invalidation !== undefined) stub(h.invalidation, COLORS.muted, `Invalidation ${fmtPrice(h.invalidation)}`);
     }
 
-    if (h.kind === 'candle') {
+    // A hit only hovered in focus mode keeps its dot as its one marker: a second one would join the dots stacked on its bar,
+    // push them along, move the hovered dot from under the mouse and pass the hover to a neighbour, round and round.
+    if (h.kind === 'candle' && !(focus && !selected)) {
       const marker = markerOf(key, h, color, opts === undefined);
       if (marker) markers.push(marker);
     }
