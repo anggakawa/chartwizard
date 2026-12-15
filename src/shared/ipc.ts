@@ -321,10 +321,12 @@ export interface IdxApi {
   getPaymentMethods(): Promise<{ qris: boolean }>;
   onStatus(cb: (s: AppStatus) => void): () => void;
   onLiveBridge(cb: (u: LiveBridgeUpdate) => void): () => void;
+  /** Paper fills the main process made from live quotes, with the portfolio after them. */
+  onPaper(cb: (r: PaperEvalResponse) => void): () => void;
 }
 
-/** The request/response half of `IdxApi`; `onStatus` and `onLiveBridge` are push subscriptions and have no invoke channel. */
-export type IdxInvoke = Omit<IdxApi, 'onStatus' | 'onLiveBridge'>;
+/** The request/response half of `IdxApi`; `onStatus`, `onLiveBridge` and `onPaper` are push subscriptions and have no invoke channel. */
+export type IdxInvoke = Omit<IdxApi, 'onStatus' | 'onLiveBridge' | 'onPaper'>;
 
 /** One `ipcMain.handle` channel per `IdxInvoke` method; the `satisfies` clause fails typecheck when a method has none. */
 export const INVOKE_CHANNELS = {
@@ -373,3 +375,5 @@ export const INVOKE_CHANNELS = {
 export const STATUS_EVENT = 'status:changed';
 /** Main-to-renderer push channel carrying a throttled `LiveBridgeUpdate`. */
 export const LIVE_BRIDGE_EVENT = 'bridge:update';
+/** Main-to-renderer push channel carrying a `PaperEvalResponse` with fills. */
+export const PAPER_EVENT = 'paper:fills';

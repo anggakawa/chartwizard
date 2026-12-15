@@ -1,4 +1,5 @@
 // Pure paper-trading state transitions: market fills, position netting, SL/TP brackets, pending Limit/Stop orders.
+import { laterKey } from './bar-time';
 import {
   currencyForCode,
   DEFAULT_FEE_BPS,
@@ -121,6 +122,8 @@ export function executeFill(
     sl?: number | null;
     tp?: number | null;
     closeReason?: ExitReason;
+    /** When the fill happened if that is known better than `barTime`, its bar's open: nothing up to it triggers SL/TP. */
+    seenAt?: number;
   },
   opts?: { idGen?: IdGen; nowMs?: number },
 ): PaperState {
@@ -130,6 +133,7 @@ export function executeFill(
   const currency = currencyForCode(code);
   const account = state.accounts[currency];
   const { qty, fillPrice, barTime } = params;
+  const filledAt = params.seenAt === undefined ? barTime : laterKey(barTime, params.seenAt);
   if (!Number.isFinite(qty) || qty <= 0) throw new Error('Quantity must be positive');
   if (!Number.isFinite(fillPrice) || fillPrice <= 0) throw new Error('Fill price must be positive');
 
@@ -159,7 +163,7 @@ export function executeFill(
         sl,
         tp,
         openedAt: barTime,
-        lastEvalBarTime: barTime,
+        lastEvalBarTime: filledAt,
       },
     ];
   } else if (existing.side === incomingSide) {
@@ -181,7 +185,7 @@ export function executeFill(
         avgEntry,
         sl: validSl,
         tp: validTp,
-        lastEvalBarTime: Math.max(existing.lastEvalBarTime, barTime),
+        lastEvalBarTime: laterKey(existing.lastEvalBarTime, filledAt),
       },
     ];
   } else {
@@ -226,7 +230,7 @@ export function executeFill(
         {
           ...existing,
           qty: remainingOld,
-          lastEvalBarTime: Math.max(existing.lastEvalBarTime, barTime),
+          lastEvalBarTime: laterKey(existing.lastEvalBarTime, filledAt),
         },
       ];
     } else if (overflowNew > EPS) {
@@ -247,7 +251,7 @@ export function executeFill(
           sl,
           tp,
           openedAt: barTime,
-          lastEvalBarTime: barTime,
+          lastEvalBarTime: filledAt,
         },
       ];
     }
@@ -281,6 +285,7 @@ export function placeOrder(
         barTime: req.barTime,
         sl: req.sl,
         tp: req.tp,
+        seenAt: req.seenAt,
       },
       opts,
     );
@@ -304,10 +309,13 @@ export function placeOrder(
     sl: req.sl ?? null,
     tp: req.tp ?? null,
     createdAt: req.barTime,
-    lastEvalBarTime: req.barTime,
+    lastEvalBarTime: req.seenAt === undefined ? req.barTime : laterKey(req.barTime, req.seenAt),
   };
   return { ...state, orders: [order, ...state.orders] };
 }
+
+/** `last` moved up to `seenAt`, so a level just set is not triggered by what the price did before it was set. */
+const evaluatedTo = (last: number, seenAt: number | undefined): number => (seenAt === undefined ? last : laterKey(last, seenAt));
 
 /** Updates SL and/or TP on an open position (validating against `currentPrice` when provided, else `avgEntry`). */
 export function updateBrackets(state: PaperState, req: UpdateBracketsRequest, currentPrice?: number): PaperState {
@@ -319,7 +327,9 @@ export function updateBrackets(state: PaperState, req: UpdateBracketsRequest, cu
   validateBrackets(pos.side, ref, req.sl, req.tp);
   return {
     ...state,
-    positions: state.positions.map(p => (p.id === pos.id ? { ...p, sl: req.sl, tp: req.tp } : p)),
+    positions: state.positions.map(p => (p.id === pos.id
+      ? { ...p, sl: req.sl, tp: req.tp, lastEvalBarTime: evaluatedTo(p.lastEvalBarTime, req.seenAt) }
+      : p)),
   };
 }
 
@@ -363,7 +373,9 @@ export function modifyPendingOrder(state: PaperState, req: ModifyOrderRequest, c
   validateBrackets(orderToPositionSide(order.side), price, sl, tp);
   return {
     ...state,
-    orders: state.orders.map(o => (o.id === req.id ? { ...o, price, qty, sl, tp } : o)),
+    orders: state.orders.map(o => (o.id === req.id
+      ? { ...o, price, qty, sl, tp, lastEvalBarTime: evaluatedTo(o.lastEvalBarTime, req.seenAt) }
+      : o)),
   };
 }
 

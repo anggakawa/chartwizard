@@ -91,6 +91,8 @@ export type ControllerDeps = {
     /** The add-on's client, used for the brokers and flow runs while the extra source is the add-on and it serves. It takes no key. */
     addonClient?: ArtharaClient;
   };
+  /** Called after a sync checked the open paper positions and orders, which it may have filled. */
+  paperSwept?: () => void;
   /** Whether the add-on serves data now (`AddonStatus.serves`, true through a relay blip). Absent, it never does. */
   addonServes?: () => boolean;
   /** The closing order-flow snapshot's status for Settings (`AddonView.snapshot`). Absent, the status carries none. */
@@ -1033,6 +1035,7 @@ export function createController(d: ControllerDeps): Controller {
       // Evaluate any open live paper positions / pending orders against newly synced bars before the daily backup.
       try {
         const fills = evaluateOpenPaperTickers(db, d.now().getTime());
+        d.paperSwept?.();
         if (fills.length > 0) log.info(`paper trading: ${fills.length} triggered fill(s) after sync`);
       } catch (e) {
         log.warn('paper trading evaluation failed', e);

@@ -7,9 +7,10 @@ import {
   resetAccount,
   updateBrackets,
 } from '../../shared/paper-engine';
-import { evaluateBars, type OhlcBar } from '../../shared/paper-eval';
+import { evaluateBars } from '../../shared/paper-eval';
 import type {
   ClosePositionRequest,
+  EvaluateBarsRequest,
   ModifyOrderRequest,
   PaperFillEvent,
   PaperState,
@@ -19,7 +20,7 @@ import type {
 } from '../../shared/paper';
 import { getBars } from '../db/bars';
 import type { Db } from '../db/open';
-import { activePaperCodes, latestPaperMarkPrices, readPaperState, writePaperState } from '../db/paper';
+import { activePaperCodes, latestPaperBarDate, latestPaperMarkPrices, readPaperState, writePaperState } from '../db/paper';
 
 export type PaperSnapshot = {
   state: PaperState;
@@ -50,7 +51,8 @@ export function placePaperOrder(db: Db, req: PlaceOrderRequest, nowMs = Date.now
 
 export function updatePaperBrackets(db: Db, req: UpdateBracketsRequest, currentPrice?: number, nowMs = Date.now()): PaperSnapshot {
   const cur = readPaperState(db, nowMs);
-  const next = updateBrackets(cur, req, currentPrice);
+  // With no chart of the ticker open, the price the bracket was set against is that of its latest stored bar.
+  const next = updateBrackets(cur, { ...req, seenAt: req.seenAt ?? latestPaperBarDate(db, req.code) }, currentPrice);
   writePaperState(db, next);
   return snapshot(db, next);
 }
@@ -64,7 +66,9 @@ export function closePaperPosition(db: Db, req: ClosePositionRequest, nowMs = Da
 
 export function modifyPaperOrder(db: Db, req: ModifyOrderRequest, currentPrice?: number, nowMs = Date.now()): PaperSnapshot {
   const cur = readPaperState(db, nowMs);
-  const next = modifyPendingOrder(cur, req, currentPrice);
+  const code = cur.orders.find(o => o.id === req.id)?.code;
+  const seenAt = req.seenAt ?? (code === undefined ? undefined : latestPaperBarDate(db, code));
+  const next = modifyPendingOrder(cur, { ...req, seenAt }, currentPrice);
   writePaperState(db, next);
   return snapshot(db, next);
 }
@@ -83,10 +87,10 @@ export function resetPaperAccount(db: Db, req: ResetAccountRequest, nowMs = Date
   return snapshot(db, next);
 }
 
-/** Evaluates newly loaded bars for one ticker against its live paper position/orders. */
-export function evaluatePaperTicker(db: Db, code: string, bars: readonly OhlcBar[], nowMs = Date.now()): PaperEvalResponse {
+/** Evaluates a chart's bars and latest price for one ticker against its live paper position/orders. */
+export function evaluatePaperTicker(db: Db, req: EvaluateBarsRequest, nowMs = Date.now()): PaperEvalResponse {
   const cur = readPaperState(db, nowMs);
-  const { state: next, events } = evaluateBars(cur, code, bars, { nowMs });
+  const { state: next, events } = evaluateBars(cur, req.code, req.bars, { nowMs, settledBefore: req.settledBefore, seenAt: req.seenAt });
   if (next !== cur) writePaperState(db, next);
   return { ...snapshot(db, next), events };
 }

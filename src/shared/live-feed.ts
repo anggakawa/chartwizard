@@ -11,7 +11,7 @@ export const DEFAULT_LIVE_BRIDGE_PORT = 17845;
 export const LIVE_BRIDGE_PORT_MIN = 1024;
 export const LIVE_BRIDGE_PORT_MAX = 65535;
 /** WIB is UTC+7, no DST. */
-const WIB_OFFSET_S = 7 * 3600;
+export const WIB_OFFSET_S = 7 * 3600;
 const IDX_OPEN_MIN = 9 * 60;
 const IDX_CLOSE_MIN = 16 * 60 + 30;
 /** Max age before an orderbook snapshot is treated as stale in the UI (ms). */
@@ -243,6 +243,21 @@ function wibClockParts(ms: number): { day: number; weekday: number; minutes: num
 }
 
 /**
+ * Whether a quote is today's live price: not a replayed prior session, not from a day already gone, and not before the open or
+ * on a weekend. Without `nowMs` only the replay is checked.
+ */
+export function isSessionQuote(quote: Pick<LiveTickerQuote, 'asOf' | 'date'>, nowMs?: number): boolean {
+  // A quote stamped on a later WIB day than its session date is a replayed prior session, never a live forming bar.
+  if (quote.asOf > 0 && wibDayKey(quote.asOf * 1000) > quote.date) return false;
+  if (nowMs === undefined) return true;
+  const clk = wibClockParts(nowMs);
+  // Yesterday's (or older) session is closed; never mark it as a live forming candle on a later WIB day.
+  if (quote.date < clk.day) return false;
+  // Before 09:00 WIB or on weekends, today's IDX session has not opened yet.
+  return clk.weekday !== 0 && clk.weekday !== 6 && clk.minutes >= IDX_OPEN_MIN;
+}
+
+/**
  * Maps a 12-digit WIB minute key `yyyymmddHHMM` to its intraday timeframe bucket start key.
  * When `anchorMinute` is provided (from the chart's last bar on the same day), bucket boundaries stay aligned
  * to that chart's grid (important for 4h bars which start at 09:00 WIB on IDX).
@@ -285,18 +300,13 @@ export function applyLiveQuoteToPayload(payload: ChartPayload, quote: LiveTicker
   if (!quote || quote.lastPrice <= 0) return payload;
   if (marketOf(payload.code) !== 'IDX') return payload;
   if (bareCode(payload.code).toUpperCase() !== quote.code.toUpperCase()) return payload;
-  // A quote stamped on a later WIB day than its session date is a replayed prior session, never a live forming bar.
-  if (quote.asOf > 0 && wibDayKey(quote.asOf * 1000) > quote.date) return payload;
+  if (!isSessionQuote(quote, nowMs)) return payload;
   const canBootstrapLive1m = payload.tf === '1m' && quote.source === 'arthara';
   if (payload.bars.length === 0 && !canBootstrapLive1m) return payload;
 
   const last = payload.bars[payload.bars.length - 1];
   if (nowMs !== undefined) {
     const clk = wibClockParts(nowMs);
-    // Yesterday's (or older) session is closed; never mark it as a live forming candle on a later WIB day.
-    if (quote.date < clk.day) return payload;
-    // Before 09:00 WIB or on weekends, today's IDX session has not opened yet.
-    if (clk.weekday === 0 || clk.weekday === 6 || clk.minutes < IDX_OPEN_MIN) return payload;
     // After 16:30 WIB close, if SQLite already has the finalized bar for this session (live === null), keep it solid/final.
     if (clk.minutes >= IDX_CLOSE_MIN && payload.live === null && last !== undefined) {
       if (payload.tf === 'D' && last.t >= quote.date) return payload;

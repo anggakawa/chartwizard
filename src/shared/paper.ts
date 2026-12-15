@@ -125,12 +125,16 @@ export type PlaceOrderRequest = {
   barTime: number;
   sl?: number | null;
   tp?: number | null;
+  /** The time of the price on screen when this was sent (see `seenKey`): price action up to it never triggers the order or bracket. */
+  seenAt?: number;
 };
 
 export type UpdateBracketsRequest = {
   code: string;
   sl: number | null;
   tp: number | null;
+  /** The time of the price on screen when this was sent (see `seenKey`): price action up to it never triggers the order or bracket. */
+  seenAt?: number;
 };
 
 export type ClosePositionRequest = {
@@ -147,6 +151,8 @@ export type ModifyOrderRequest = {
   qty?: number;
   sl?: number | null;
   tp?: number | null;
+  /** The time of the price on screen when this was sent (see `seenKey`): price action up to it never triggers the order or bracket. */
+  seenAt?: number;
 };
 
 export type ResetAccountRequest = {
@@ -158,11 +164,21 @@ export type ResetAccountRequest = {
 export type EvaluateBarsRequest = {
   code: string;
   bars: readonly { t: number; o: number; h: number; l: number; c: number }[];
+  /** See `EvaluateOptions` in paper-eval.ts. */
+  settledBefore?: number;
+  seenAt?: number;
 };
 
 const isPositiveFinite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0;
 const isOptionalPrice = (v: unknown): v is number | null | undefined => v === undefined || v === null || isPositiveFinite(v);
 const isBarTime = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v > 19_000_101;
+/** An optional bar time of a request, as a spreadable field. */
+function optionalBarTime<K extends 'seenAt' | 'settledBefore'>(r: Record<string, unknown>, key: K): { [P in K]?: number } {
+  const v = r[key];
+  if (v === undefined) return {};
+  if (!isBarTime(v)) throw new Error('Invalid bar time');
+  return { [key]: v } as { [P in K]?: number };
+}
 const isOrderSide = (v: unknown): v is OrderSide => v === 'buy' || v === 'sell';
 const isOrderType = (v: unknown): v is OrderType => v === 'market' || v === 'limit' || v === 'stop';
 
@@ -188,6 +204,7 @@ export function parsePlaceOrderRequest(raw: unknown): PlaceOrderRequest {
     barTime: r.barTime,
     sl: r.sl ?? null,
     tp: r.tp ?? null,
+    ...optionalBarTime(r, 'seenAt'),
   };
 }
 
@@ -197,7 +214,7 @@ export function parseUpdateBracketsRequest(raw: unknown): UpdateBracketsRequest 
   if (!isCode(r.code)) throw new Error('Invalid ticker code');
   if (r.sl !== null && !isPositiveFinite(r.sl)) throw new Error('Stop loss must be positive or empty');
   if (r.tp !== null && !isPositiveFinite(r.tp)) throw new Error('Take profit must be positive or empty');
-  return { code: r.code.toUpperCase(), sl: r.sl, tp: r.tp };
+  return { code: r.code.toUpperCase(), sl: r.sl, tp: r.tp, ...optionalBarTime(r, 'seenAt') };
 }
 
 export function parseClosePositionRequest(raw: unknown): ClosePositionRequest {
@@ -224,6 +241,7 @@ export function parseModifyOrderRequest(raw: unknown): ModifyOrderRequest {
     ...(r.qty !== undefined ? { qty: r.qty } : {}),
     ...(r.sl !== undefined ? { sl: r.sl } : {}),
     ...(r.tp !== undefined ? { tp: r.tp } : {}),
+    ...optionalBarTime(r, 'seenAt'),
   };
 }
 
@@ -258,5 +276,5 @@ export function parseEvaluateBarsRequest(raw: unknown): EvaluateBarsRequest {
     }
     bars.push({ t: b.t, o: b.o, h: b.h, l: b.l, c: b.c });
   }
-  return { code: r.code.toUpperCase(), bars };
+  return { code: r.code.toUpperCase(), bars, ...optionalBarTime(r, 'settledBefore'), ...optionalBarTime(r, 'seenAt') };
 }

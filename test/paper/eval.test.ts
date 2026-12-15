@@ -104,4 +104,20 @@ describe('paper bar evaluator', () => {
     const again = evaluateBars(a.state, 'BBCA', barsA, { idGen });
     expect(again.events).toHaveLength(0);
   });
+
+  it('closes at the stop when the bar still forming dips through it after it was first seen', () => {
+    let s = createEmptyPaperState(1000);
+    s = placeOrder(s, {
+      code: 'BUAT', side: 'buy', orderType: 'market', qty: 67_500, price: 148, currentPrice: 148, barTime: 202612150905,
+      sl: 146, tp: 154,
+    }, { idGen });
+    const entry: OhlcBar = { t: 202612150905, o: 148, h: 149, l: 141, c: 148 };
+    // The 09:06 bar is first seen above the stop, then its low crosses it and the price comes back.
+    const first = evaluateBars(s, 'BUAT', [entry, { t: 202612150906, o: 148, h: 148, l: 147, c: 147 }], { idGen });
+    expect(first.events).toHaveLength(0);
+    const later = evaluateBars(first.state, 'BUAT', [entry, { t: 202612150906, o: 148, h: 148, l: 145, c: 147 }], { idGen });
+    expect(later.events).toHaveLength(1);
+    expect(later.events[0]).toMatchObject({ kind: 'sl', price: 146, barTime: 202612150906, netPnl: -135_000 });
+    expect(later.state.positions).toHaveLength(0);
+  });
 });

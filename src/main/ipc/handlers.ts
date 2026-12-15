@@ -17,7 +17,7 @@ import {
   parseResetAccountRequest, parseUpdateBracketsRequest,
 } from '../../shared/paper';
 import { parseStrategyRequest } from '../../shared/strategy';
-import { dayOf } from '../../shared/bar-time';
+import { dayOf, laterKey } from '../../shared/bar-time';
 import { isCode } from '../../shared/codes';
 import { INDEX_CODE } from '../../shared/data-types';
 import { artharaReadyKey, clearArtharaKey, readArtharaSettings, saveArtharaKey, writeArtharaSettings } from '../arthara/settings';
@@ -86,6 +86,7 @@ import {
   placePaperOrder, resetPaperAccount, updatePaperBrackets,
 } from '../paper/service';
 import { KEYS } from '../settings-keys';
+import type { PaperWatch } from '../paper/live-watch';
 import type { LiveBridgeServer } from '../live-bridge/server';
 import { readLiveBridgeConfig, writeLiveBridgeConfig } from '../live-bridge/settings';
 import { CLOSE_HOUR_WIB } from '../sync/config';
@@ -128,6 +129,8 @@ export type HandlerDeps = {
   mcp: { setEnabled(on: boolean): Promise<void>; lastUsed(): Date | null; snippets: McpSnippets };
   /** Optional local 127.0.0.1 HTTP live feed server (absent in tests that don't exercise it). */
   liveBridge?: LiveBridgeServer;
+  /** Checks open paper positions and orders against live quotes; absent where nothing streams. */
+  paperWatch?: Pick<PaperWatch, 'changed' | 'seenAt'>;
   /** Takes the open chart's focus for the Arthara add-on's stream; absent where there is no stream. */
   setLiveFocus?: (f: LiveFocus) => void;
   /** Unified Add-on Registry; absent in minimal test harnesses that do not exercise add-ons. */
@@ -494,6 +497,18 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
 
   function requireArthara(): void {
     if (!d.ax) throw new Error('Arthara is not available in this app.');
+  }
+
+  /** Passes on a stored paper change, telling the live watch to read the portfolio again. */
+  function paperChanged<T>(r: T): T {
+    d.paperWatch?.changed();
+    return r;
+  }
+
+  /** A paper request dated by the live quote when one streams: a chart not showing the ticker knows only an older price. */
+  function liveSeen<T extends { seenAt?: number }>(code: string | undefined, req: T): T {
+    const at = code === undefined ? undefined : d.paperWatch?.seenAt(code);
+    return at === undefined ? req : { ...req, seenAt: req.seenAt === undefined ? at : laterKey(req.seenAt, at) };
   }
 
   function mcpView(): McpView {
@@ -1113,39 +1128,40 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
     },
 
     async paperPlaceOrder(raw) {
-      return placePaperOrder(db, parsePlaceOrderRequest(raw), d.now().getTime());
+      const req = parsePlaceOrderRequest(raw);
+      return paperChanged(placePaperOrder(db, liveSeen(req.code, req), d.now().getTime()));
     },
 
     async paperUpdateBrackets(raw) {
       const req = parseUpdateBracketsRequest(raw);
       const cp = typeof raw === 'object' && raw !== null && 'currentPrice' in raw ? (raw as { currentPrice?: unknown }).currentPrice : undefined;
       const currentPrice = typeof cp === 'number' && Number.isFinite(cp) && cp > 0 ? cp : undefined;
-      return updatePaperBrackets(db, req, currentPrice, d.now().getTime());
+      return paperChanged(updatePaperBrackets(db, liveSeen(req.code, req), currentPrice, d.now().getTime()));
     },
 
     async paperClosePosition(raw) {
-      return closePaperPosition(db, parseClosePositionRequest(raw), d.now().getTime());
+      return paperChanged(closePaperPosition(db, parseClosePositionRequest(raw), d.now().getTime()));
     },
 
     async paperModifyOrder(raw) {
       const req = parseModifyOrderRequest(raw);
       const cp = typeof raw === 'object' && raw !== null && 'currentPrice' in raw ? (raw as { currentPrice?: unknown }).currentPrice : undefined;
       const currentPrice = typeof cp === 'number' && Number.isFinite(cp) && cp > 0 ? cp : undefined;
-      return modifyPaperOrder(db, req, currentPrice, d.now().getTime());
+      const code = getPaperSnapshot(db, d.now().getTime()).state.orders.find(o => o.id === req.id)?.code;
+      return paperChanged(modifyPaperOrder(db, liveSeen(code, req), currentPrice, d.now().getTime()));
     },
 
     async paperCancelOrder(id) {
       if (typeof id !== 'string' || id.trim() === '') throw new Error('Order ID is required');
-      return cancelPaperOrder(db, id, d.now().getTime());
+      return paperChanged(cancelPaperOrder(db, id, d.now().getTime()));
     },
 
     async paperResetAccount(raw) {
-      return resetPaperAccount(db, parseResetAccountRequest(raw), d.now().getTime());
+      return paperChanged(resetPaperAccount(db, parseResetAccountRequest(raw), d.now().getTime()));
     },
 
     async paperEvaluateTicker(raw) {
-      const req = parseEvaluateBarsRequest(raw);
-      return evaluatePaperTicker(db, req.code, req.bars, d.now().getTime());
+      return paperChanged(evaluatePaperTicker(db, parseEvaluateBarsRequest(raw), d.now().getTime()));
     },
 
     async getLiveBridge() {

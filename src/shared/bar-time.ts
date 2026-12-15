@@ -7,6 +7,16 @@ export const isMinuteKey = (t: number): boolean => t >= MINUTE_KEY_MIN;
 
 export const dayOf = (t: number): number => (isMinuteKey(t) ? Math.floor(t / 10000) : t);
 
+/**
+ * The later of two keys, a day key and a minute key compared by their day. On the same day the minute key wins: it says when,
+ * while the day key only says which day.
+ */
+export function laterKey(a: number, b: number): number {
+  const byDay = dayOf(a) - dayOf(b);
+  if (byDay !== 0) return byDay > 0 ? a : b;
+  return Math.max(a, b);
+}
+
 const pad = (n: number, w = 2): string => String(n).padStart(w, '0');
 
 /** The minute key of a Unix timestamp on a wall clock `offsetSec` ahead of UTC. */

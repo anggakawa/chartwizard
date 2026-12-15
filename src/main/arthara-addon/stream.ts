@@ -80,6 +80,16 @@ export function focusSubs(f: LiveFocus): Sub[] {
   return out;
 }
 
+/**
+ * What checking open paper positions needs of tickers no chart shows: the price, and 1m bars for a dip between two quotes. The
+ * focused ticker is left to `focusSubs`: a quote carries one timeframe's bars, so 1m bars would mix into a 5m chart's.
+ */
+export function watchSubs(codes: readonly string[], f: LiveFocus): Sub[] {
+  const focused = streamTicker(f.code);
+  return codes.map(streamTicker).filter((c): c is string => c !== null && c !== focused)
+    .flatMap((ticker): Sub[] => [{ channel: 'quote', ticker }, { channel: 'bars', ticker, timeframe: '1m' }]);
+}
+
 const keyOf = (s: Sub) => `${s.channel}\u0000${s.ticker}\u0000${s.timeframe ?? ''}`;
 
 /** Drops what the relay would refuse (`*`, unknown channels, bars without a stream timeframe) and keeps 200 tickers per channel. */

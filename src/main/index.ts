@@ -11,7 +11,7 @@ import { app, dialog, ipcMain, safeStorage, shell, type BrowserWindow } from 'el
 import { ACTIVE_BUILD_FLAVOR, createFlavorAddons } from '@flavor-addons';
 import { ADDON_IDS } from '../shared/addon-sdk';
 import { ENTITLEMENT_IDS } from '../shared/entitlements';
-import { LIVE_BRIDGE_EVENT, STATUS_EVENT, type LiveFocus } from '../shared/ipc';
+import { LIVE_BRIDGE_EVENT, PAPER_EVENT, STATUS_EVENT, type LiveFocus } from '../shared/ipc';
 import { createAddonInstaller } from './addons/installer';
 import { scanExternalAddons } from './addons/loader';
 import { createAddonRegistry } from './addons/registry';
@@ -22,6 +22,8 @@ import { createAccountStore } from './auth/store';
 import { createConfluenceLookup } from './live-bridge/confluence';
 import { createLiveBridgeServer } from './live-bridge/server';
 import { readLiveBridgeConfig } from './live-bridge/settings';
+import { createPaperWatch } from './paper/live-watch';
+import { evaluatePaperTicker, getPaperSnapshot } from './paper/service';
 import { createArtharaClient } from './arthara/client';
 import { openOrderflowSafely } from './orderflow/open';
 import { createController, logSecrets } from './controller';
@@ -526,6 +528,7 @@ async function main(paths: AppPaths): Promise<void> {
     emit: s => {
       if (win && !win.isDestroyed()) win.webContents.send(STATUS_EVENT, s);
     },
+    paperSwept: () => paperWatch.changed(),
     license: () => license.status(),
     hasProResearch: proResearchInstalled,
     proResearch: () => addonRegistry.getInstance(ADDON_IDS.proResearch)?.proResearch ?? null,
@@ -569,11 +572,25 @@ async function main(paths: AppPaths): Promise<void> {
     now: () => new Date(),
     call: (tool, args) => mcpService.call(tool, args),
   });
+  // Open paper positions and orders, checked against every live quote of their tickers; the add-on's stream carries those
+  // tickers for it (`setWatch`), and the local live feed sends what it has.
+  const paperWatch = createPaperWatch({
+    read: () => getPaperSnapshot(db).state,
+    evaluate: req => evaluatePaperTicker(db, req),
+    want: codes => addonStream.setWatch(codes),
+    push: r => {
+      for (const e of r.events) logger.info(`paper trading: ${e.code} ${e.kind} filled at ${e.price} from a live quote`);
+      if (win && !win.isDestroyed()) win.webContents.send(PAPER_EVENT, r);
+    },
+    now: Date.now,
+    warn: m => logger.warn(m),
+  });
   const liveBridge = createLiveBridgeServer({
     appVersion: app.getVersion(),
     log: logger,
     lookupConfluence: createConfluenceLookup(db),
     onUpdate: u => {
+      if (u.quotes !== undefined && db.open) paperWatch.quotes(u.quotes);
       if (win && !win.isDestroyed()) win.webContents.send(LIVE_BRIDGE_EVENT, u);
     },
   });
@@ -643,6 +660,7 @@ async function main(paths: AppPaths): Promise<void> {
     replay: codes => liveOrderflow?.expectReplay(codes),
     log: line => logger.warn(line),
   });
+  paperWatch.changed();
   // The closing order-flow snapshot (src/main/arthara-addon/snapshot.ts): 15:45 and 16:20 WIB, while order flow comes from the
   // add-on and its stream runs. Its `done` subscriptions merge after the open chart's.
   const snapshots = liveOf === null ? null : createSnapshotScheduler({
@@ -741,6 +759,7 @@ async function main(paths: AppPaths): Promise<void> {
     addons: addonRegistry,
     addonInstaller,
     account,
+    paperWatch,
     setLiveFocus: f => {
       liveFocus = f;
       addonStream.setFocus(f);

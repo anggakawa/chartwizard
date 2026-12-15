@@ -281,18 +281,15 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
   }, [paper.state.orders]);
   const activatePane = useCallback((slot: number) => dispatch({ type: 'activate', pane: slot }), []);
 
-  // Evaluate live paper positions / pending orders whenever a visible pane loads fresh bars.
-  const paneLoadsKey = loads.slice(0, state.layout).map(l => {
-    const pl = l.loaded?.payload;
-    return pl && pl.bars.length > 0 ? `${pl.code}:${pl.bars[pl.bars.length - 1].t}` : '';
-  }).join('|');
+  // Evaluate live paper positions / pending orders against what the visible panes show. The live quote must be in it: the loaded
+  // bars alone can be a provider's, minutes behind the price on screen.
   useEffect(() => {
     if (paper.isReplay) return;
     for (let i = 0; i < state.layout; i++) {
-      const pl = loads[i].loaded?.payload;
-      if (pl && pl.bars.length > 0) paper.evaluateLiveBars(pl.code, pl.bars);
+      const shown = panePayloads[i];
+      if (shown) paper.evaluateLiveBars({ code: shown.code, bars: shown.bars, loadedTo: loads[i].loaded?.payload.bars.at(-1)?.t, live: shown.live });
     }
-  }, [paneLoadsKey, paper.isReplay, paper.evaluateLiveBars, state.layout]);
+  }, [panePayloads, loads, paper.state, paper.isReplay, paper.evaluateLiveBars, state.layout]);
 
   // Mark prices for all open positions: stored closes from SQLite overridden by any fresher visible chart pane.
   const markPrices = useMemo(() => {

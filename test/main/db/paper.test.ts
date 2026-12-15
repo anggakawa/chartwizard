@@ -86,4 +86,36 @@ describe('paper SQLite persistence & service', () => {
     expect(snap.state.accounts.IDR.balance).toBe(100_500_000);
     db.close();
   });
+
+  it("checks the final bar of a day whose bar was already swept while it was forming", () => {
+    const db = openDb(':memory:');
+    const bar = (date: number, low: number, close: number) => ({
+      code: 'BBCA', date, open: 9000, high: 9100, low, close, adjClose: close, volume: 100000, suspect: false,
+    });
+    upsertBars(db, [bar(20261101, 8950, 9000)]);
+    placePaperOrder(db, {
+      code: 'BBCA', side: 'buy', orderType: 'market', qty: 1000, price: 9000, currentPrice: 9000, barTime: 20261101, sl: 8700, tp: 9500,
+    }, 1000);
+    upsertBars(db, [bar(20261102, 8900, 8950)]);
+    expect(evaluateOpenPaperTickers(db, 2000)).toHaveLength(0);
+    upsertBars(db, [bar(20261102, 8600, 8800)]);
+    expect(evaluateOpenPaperTickers(db, 3000)).toMatchObject([{ kind: 'sl', code: 'BBCA', price: 8700 }]);
+    db.close();
+  });
+
+  it('does not trigger a stop set without a chart open on the stored bar it was priced from', () => {
+    const db = openDb(':memory:');
+    const bar = (date: number, low: number) => ({
+      code: 'BBCA', date, open: 9000, high: 9100, low, close: 9000, adjClose: 9000, volume: 100000, suspect: false,
+    });
+    upsertBars(db, [bar(20261101, 8950), bar(20261102, 8600)]);
+    placePaperOrder(db, {
+      code: 'BBCA', side: 'buy', orderType: 'market', qty: 1000, price: 9000, currentPrice: 9000, barTime: 20261101,
+    }, 1000);
+    updatePaperBrackets(db, { code: 'BBCA', sl: 8700, tp: null }, 9000, 2000);
+    expect(evaluateOpenPaperTickers(db, 3000)).toHaveLength(0);
+    upsertBars(db, [bar(20261103, 8650)]);
+    expect(evaluateOpenPaperTickers(db, 4000)).toMatchObject([{ kind: 'sl', price: 8700, barTime: 20261103 }]);
+    db.close();
+  });
 });

@@ -54,6 +54,29 @@ it('wants the focus first, then the extra subscriptions, and keeps only the focu
   expect(opened[0].wants.at(-1)?.some(s => s.channel === 'done' && s.ticker === 'BBCA')).toBe(true);
 });
 
+it('streams the quote and 1m bars of the watched tickers after the focus, and keeps them in the feed', () => {
+  const c = make();
+  c.setWatch(['BBCA', 'BUAT']);
+  c.sync();
+  expect(opened[0].wants.at(-1)).toEqual([
+    { channel: 'quote', ticker: 'BBCA' }, { channel: 'bars', ticker: 'BBCA', timeframe: '1m' },
+    { channel: 'quote', ticker: 'BUAT' }, { channel: 'bars', ticker: 'BUAT', timeframe: '1m' },
+  ]);
+  // The open chart's own ticker streams what its timeframe needs: 1m bars beside its 5m ones would mix in its minutes.
+  c.setFocus({ code: 'BBCA', tf: '5m', bookCode: null });
+  const subs = opened[0].wants.at(-1) ?? [];
+  expect(subs[0]).toEqual({ channel: 'quote', ticker: 'BBCA' });
+  expect(subs.filter(s => s.ticker === 'BBCA' && s.channel === 'bars')).toEqual([{ channel: 'bars', ticker: 'BBCA', timeframe: '5m' }]);
+  expect(subs.some(s => s.ticker === 'BUAT' && s.channel === 'quote')).toBe(true);
+  // Leaving the chart keeps the watched ticker's data; ending the watch drops it.
+  cleared = [];
+  c.setFocus({ code: 'TLKM', tf: '5m', bookCode: null });
+  expect(kept.at(-1)).toEqual(expect.arrayContaining(['TLKM', 'BBCA', 'BUAT']));
+  expect(cleared).toEqual([]);
+  c.setWatch(['BUAT']);
+  expect(new Set(cleared.flat())).toEqual(new Set(['BBCA']));
+});
+
 it('gives every frame to the feed and to each listener until it unsubscribes', () => {
   const c = make();
   c.sync();

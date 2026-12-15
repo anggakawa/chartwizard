@@ -170,6 +170,11 @@ export function activePaperCodes(db: Db): string[] {
   return rows;
 }
 
+/** The day of `code`'s latest stored bar, today's live one included; undefined when none is stored. */
+export function latestPaperBarDate(db: Db, code: string): number | undefined {
+  return db.prepare(codeBarsSql(['date'], { order: 'DESC', limit: true })).pluck().get({ code, limit: 1 }) as number | undefined;
+}
+
 /** Latest adjusted close from `bars_daily` + `bars_live` for each requested code via primary-key seek. */
 export function latestPaperMarkPrices(db: Db, codes: readonly string[]): Record<string, number> {
   const stmt = db.prepare(codeBarsSql(['date', 'adj_close AS adjClose'], { order: 'DESC', limit: true }));

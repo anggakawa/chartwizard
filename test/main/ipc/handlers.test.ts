@@ -1575,6 +1575,24 @@ it('activateArtharaAddon without a sign-in answers licence_required without a re
   expect(relay.status).not.toHaveBeenCalled();
   expect(opened).toEqual([]);
 });
+it('paper requests are dated by the live quote when one streams, and every stored change reaches the watch', async () => {
+  let changes = 0;
+  const h = setup({ paperWatch: { changed: () => { changes++; }, seenAt: c => (c === 'BUAT' ? 202612150920 : undefined) } });
+  const order = { side: 'buy', orderType: 'market', qty: 100, price: 148, currentPrice: 148, barTime: 202612150905 } as const;
+  const placed = await h.paperPlaceOrder({ ...order, code: 'BUAT', seenAt: 202612150908 });
+  expect(placed.state.positions[0].lastEvalBarTime).toBe(202612150920);
+  const other = await h.paperPlaceOrder({ ...order, code: 'TLKM', seenAt: 202612150908 });
+  expect(other.state.positions.find(p => p.code === 'TLKM')?.lastEvalBarTime).toBe(202612150908);
+  await h.paperUpdateBrackets({ code: 'BUAT', sl: 146, tp: null });
+  await h.paperClosePosition({ code: 'BUAT', price: 148, barTime: 202612150920 });
+  const queued = await h.paperPlaceOrder({ ...order, code: 'BUAT', orderType: 'limit', price: 140 });
+  const moved = await h.paperModifyOrder({ id: queued.state.orders[0].id, price: 141 });
+  expect(moved.state.orders[0].lastEvalBarTime).toBe(202612150920);
+  await h.paperCancelOrder(queued.state.orders[0].id);
+  await h.paperResetAccount({ currency: 'IDR' });
+  expect(changes).toBe(8);
+});
+
 it('setLiveFocus hands the chart focus to the add-on stream, with a bad timeframe read as daily and bad codes as none', async () => {
   const focus: unknown[] = [];
   const h = setup({ setLiveFocus: f => { focus.push(f); } });

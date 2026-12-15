@@ -4,11 +4,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   cancelPendingOrder, closePosition, createEmptyPaperState, modifyPendingOrder, placeOrder, resetAccount, updateBrackets,
 } from '../../shared/paper-engine';
-import { evaluateBars, type OhlcBar } from '../../shared/paper-eval';
+import { laterKey } from '../../shared/bar-time';
+import { evaluateBars, planLiveEvaluation, seenKey, type LiveView, type OhlcBar } from '../../shared/paper-eval';
 import { defaultOrderAmount, fmtPaperMoney, fmtPaperQty, unitOptionsForMarket } from '../../shared/paper-sizing';
 import { activePaperCount } from '../../shared/paper-stats';
 import type { Market } from '../../shared/markets';
 import { marketOf } from '../../shared/markets';
+import type { PaperEvalResponse } from '../../shared/ipc';
 import type {
   ClosePositionRequest, ModifyOrderRequest, OrderSide, PaperCurrency, PaperFillEvent, PaperState, PendingOrderType,
   PlaceOrderRequest, ResetAccountRequest, SizeUnit, UpdateBracketsRequest,
@@ -62,6 +64,8 @@ export function formatFillNotice(ev: PaperFillEvent, currency: PaperCurrency): s
   return `${ev.code} ${sideLabel} ${typeLabel} filled (${qty} @ ${px})`;
 }
 
+const viewSeenAt = (v: LiveView): number => seenKey(v.code, v.bars[v.bars.length - 1].t, v.live, Date.now());
+
 export type PaperController = {
   /** Whether the chart's paper-trading quick-order card & controls are enabled. */
   enabled: boolean;
@@ -94,8 +98,8 @@ export type PaperController = {
   modifyOrder(req: ModifyOrderRequest & { currentPrice?: number }): Promise<void>;
   cancelOrder(id: string): Promise<void>;
   resetAccount(req: ResetAccountRequest): Promise<void>;
-  /** Live-mode evaluation when a pane loads fresher bars for a ticker holding a live position/order. */
-  evaluateLiveBars(code: string, bars: readonly OhlcBar[]): void;
+  /** Live-mode evaluation of what a pane shows, live quote included; called whenever that changes. */
+  evaluateLiveBars(view: LiveView): void;
   /** Replay-mode helpers called by useBarReplay. */
   startReplayWallet(initialBalance?: Partial<Record<PaperCurrency, number>>): void;
   evaluateReplayBar(code: string, bar: OhlcBar): PaperFillEvent[];
@@ -115,7 +119,8 @@ export function usePaperTrading(syncVersion: string): PaperController {
   liveRef.current = liveState;
   const replayRef = useRef(replayState);
   replayRef.current = replayState;
-  const evalGuard = useRef(new Map<string, number>());
+  /** What each ticker's chart last showed, so an order or bracket is stamped with the time of the price it was made at. */
+  const seenRef = useRef(new Map<string, LiveView>());
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const showNotice = useCallback((kind: 'info' | 'error', text: string) => {
@@ -180,13 +185,19 @@ export function usePaperTrading(syncVersion: string): PaperController {
     return () => { alive = false; };
   }, [syncVersion]);
 
+  /** The `seenAt` of a live request on `code`; none when no chart has shown it. */
+  const seenAtOf = useCallback((code: string | undefined): { seenAt?: number } => {
+    const view = code === undefined ? undefined : seenRef.current.get(code.toUpperCase());
+    return view === undefined ? {} : { seenAt: viewSeenAt(view) };
+  }, []);
+
   const placeOrderAction = useCallback(async (req: PlaceOrderRequest) => {
     try {
       if (replayRef.current !== null) {
         setReplayState(prev => (prev ? placeOrder(prev, req) : prev));
         return;
       }
-      const snap = await api.paperPlaceOrder(req);
+      const snap = await api.paperPlaceOrder({ ...req, ...seenAtOf(req.code) });
       setLiveState(snap.state);
       setStoredMarks(snap.markPrices);
     } catch (e) {
@@ -214,7 +225,7 @@ export function usePaperTrading(syncVersion: string): PaperController {
         setReplayState(prev => (prev ? updateBrackets(prev, req, req.currentPrice) : prev));
         return;
       }
-      const snap = await api.paperUpdateBrackets(req);
+      const snap = await api.paperUpdateBrackets({ ...req, ...seenAtOf(req.code) });
       setLiveState(snap.state);
       setStoredMarks(snap.markPrices);
     } catch (e) {
@@ -242,7 +253,7 @@ export function usePaperTrading(syncVersion: string): PaperController {
         setReplayState(prev => (prev ? modifyPendingOrder(prev, req, req.currentPrice) : prev));
         return;
       }
-      const snap = await api.paperModifyOrder(req);
+      const snap = await api.paperModifyOrder({ ...req, ...seenAtOf(liveRef.current.orders.find(o => o.id === req.id)?.code) });
       setLiveState(snap.state);
       setStoredMarks(snap.markPrices);
     } catch (e) {
@@ -279,34 +290,30 @@ export function usePaperTrading(syncVersion: string): PaperController {
     }
   }, [showNotice]);
 
-  const evaluateLiveBars = useCallback((code: string, bars: readonly OhlcBar[]) => {
-    if (replayRef.current !== null || bars.length === 0) return;
-    const upper = code.toUpperCase();
-    const cur = liveRef.current;
-    const hasActivity = cur.positions.some(p => p.code === upper) || cur.orders.some(o => o.code === upper);
-    if (!hasActivity) return;
-    const lastT = bars[bars.length - 1].t;
-    if (evalGuard.current.get(upper) === lastT) return;
-    evalGuard.current.set(upper, lastT);
-    // Send only the recent tail (max 120 bars) to keep IPC payload light.
-    const tail = bars.length > 120 ? bars.slice(-120) : bars;
-    api.paperEvaluateTicker({
-      code: upper,
-      bars: tail.map(b => ({ t: b.t, o: b.o, h: b.h, l: b.l, c: b.c })),
-    }).then(
-      res => {
-        setLiveState(res.state);
-        setStoredMarks(res.markPrices);
-        if (res.events.length > 0) {
-          const currency: PaperCurrency = marketOf(upper) === 'IDX' ? 'IDR' : 'USD';
-          showNotice('info', formatFillNotice(res.events[res.events.length - 1], currency));
-        }
-      },
-      () => {
-        // Ignore transient eval failures
-      },
-    );
+  const takeEvaluation = useCallback((res: PaperEvalResponse) => {
+    setLiveState(res.state);
+    setStoredMarks(res.markPrices);
+    const ev = res.events[res.events.length - 1];
+    if (ev !== undefined) showNotice('info', formatFillNotice(ev, marketOf(ev.code) === 'IDX' ? 'IDR' : 'USD'));
   }, [showNotice]);
+
+  // Fills the main process made from live quotes, of tickers no chart shows too.
+  useEffect(() => api.onPaper(takeEvaluation), [takeEvaluation]);
+
+  const evaluateLiveBars = useCallback((view: LiveView) => {
+    if (replayRef.current !== null || view.bars.length === 0) return;
+    const upper = view.code.toUpperCase();
+    // Two panes can show one ticker, one of them from older data: the fresher price is the one an order is made at.
+    const held = seenRef.current.get(upper);
+    const at = viewSeenAt(view);
+    if (held === undefined || laterKey(at, viewSeenAt(held)) === at) seenRef.current.set(upper, view);
+    // Runs on every quote, so the main process is asked only when its stored state would change.
+    const req = planLiveEvaluation(liveRef.current, view, Date.now());
+    if (req === null) return;
+    api.paperEvaluateTicker(req).then(takeEvaluation, () => {
+      // Ignore transient eval failures
+    });
+  }, [takeEvaluation]);
 
   const startReplayWallet = useCallback((initialBalance?: Partial<Record<PaperCurrency, number>>) => {
     const fresh = createEmptyPaperState();
