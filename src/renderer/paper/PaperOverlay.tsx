@@ -1,5 +1,5 @@
 // Interactive on-chart pills for open positions, draggable SL/TP brackets, draggable pending Limit/Stop orders,
-// and the price-axis `+ <price>` quick-order pill. Synced imperatively to PaperTradePrimitive for 60fps zero-rerender feel.
+// and the price-axis `+` quick-order button. Synced imperatively to PaperTradePrimitive for 60fps zero-rerender feel.
 import { useEffect, useRef, useState, type PointerEvent, type RefObject } from 'react';
 import { defaultBracketPrice, projectedPnl, unrealizedPnl } from '../../shared/paper-engine';
 import {
@@ -69,7 +69,6 @@ export function PaperOverlay({
   const pillRefs = useRef(new Map<string, HTMLDivElement>());
   const previewPillRef = useRef<HTMLDivElement | null>(null);
   const plusRef = useRef<HTMLButtonElement | null>(null);
-  const plusTextRef = useRef<HTMLSpanElement | null>(null);
   const plusPriceRef = useRef<number | null>(null);
   const plusYRef = useRef<number>(0);
   const rightOffsetRef = useRef<number>(64);
@@ -137,7 +136,8 @@ export function PaperOverlay({
   quickMenuRef.current = quickMenu;
   const hasMark = markPrice !== null;
 
-  // Show `+ <price>` pill beside the right price scale on hover (auto-hides near existing pills).
+  // Show a `+` button beside the right price scale on hover (auto-hides near existing pills). It carries no price of its
+  // own: the crosshair's label on the axis beside it already shows that price.
   useEffect(() => {
     const el = chartElRef.current;
     const btn = plusRef.current;
@@ -158,7 +158,6 @@ export function PaperOverlay({
     let pendingX = 0;
     let pendingY = 0;
     let lastShownY = -1;
-    let lastShownText = '';
 
     const hidePlus = () => {
       if (btn.style.visibility !== 'hidden') btn.style.visibility = 'hidden';
@@ -197,11 +196,6 @@ export function PaperOverlay({
         lastShownY = roundedY;
         btn.style.right = `${scaleW + 4}px`;
         btn.style.transform = `translate3d(0, ${roundedY}px, 0) translateY(-50%)`;
-      }
-      const text = fmtAxisPrice(px);
-      if (plusTextRef.current && text !== lastShownText) {
-        lastShownText = text;
-        plusTextRef.current.textContent = text;
       }
       if (btn.style.visibility !== 'visible') btn.style.visibility = 'visible';
     };
@@ -522,19 +516,19 @@ export function PaperOverlay({
         );
       })}
 
-      {/* Price-axis `+ <price>` hover pill (matches `+ 0.2297` in the reference screenshot) */}
+      {/* Price-axis `+` hover button: a pending order at the crosshair's price, which the axis label beside it shows */}
       <button
         ref={plusRef}
         type="button"
         className="paper-axis-plus"
         data-testid="paper-axis-plus"
         aria-label="Place pending order at cursor price"
+        title="Place an order at this price"
         style={{ visibility: 'hidden' }}
         onMouseDown={e => e.stopPropagation()}
         onClick={handlePlusClick}
       >
         <PlusIcon size={10} />
-        <span ref={plusTextRef} />
       </button>
 
       {/* Price-axis quick-order popover */}

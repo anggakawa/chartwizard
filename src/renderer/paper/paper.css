@@ -1396,14 +1396,15 @@
   opacity: 0.92;
 }
 
-/* Price-axis `+ <price>` hover pill */
+/* Price-axis `+` hover button: the crosshair's own axis label beside it shows the price */
 .paper-axis-plus {
   position: absolute;
   top: 0;
   pointer-events: auto;
   height: 20px;
-  padding: 0 6px 0 5px;
-  gap: 4px;
+  min-width: 20px;
+  padding: 0 4px;
+  justify-content: center;
   border-radius: 4px;
   background: color-mix(in srgb, var(--panel) 94%, transparent);
   border: 1px solid var(--border);
