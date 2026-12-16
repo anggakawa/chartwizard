@@ -2772,6 +2772,22 @@ input[type='range'] {
   white-space: nowrap;
 }
 
+/* A moving average under the mouse: which one it is and its value at that bar, in the flow tooltip's box. */
+.chart-wrap .flow-tip .ma-tip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.chart-wrap .flow-tip .ma-tip-swatch {
+  width: 10px;
+  height: 3px;
+  border-radius: 2px;
+}
+.chart-wrap .flow-tip .ma-tip-value {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
 /* The card of a detected pattern hovered on the chart. It never takes the mouse, so the pattern under it stays hovered. */
 .hit-card {
   position: absolute;

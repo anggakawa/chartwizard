@@ -18,7 +18,7 @@ import { ChartLegend, type Computed } from './ChartLegend';
 import { applyClearLines, maKey, maTags, spotlightStyle, type MaTag } from './clear-lines';
 import { alignCompareValues, toComparePoints, type AlignedCompare, type CompareBarSeries } from './compare';
 import { createHoverStore } from './hover-store';
-import { MaTagsPrimitive } from './MaTagsPrimitive';
+import { axisTagText, MaTagsPrimitive } from './MaTagsPrimitive';
 import { PaperTradePrimitive, type PaperLineItem, type PaperZone } from './PaperTradePrimitive';
 import { createSpotlightStore } from './spotlight-store';
 import {
@@ -109,6 +109,22 @@ type Handles = {
 type MaSeries = { key: string; color: string; width: LineWidth };
 
 const FORMATTERS: Record<ValueFormat, (v: number) => string> = { price: fmtAxisPrice, number: v => v.toFixed(2), volume: fmtVolume, rp: fmtRp };
+
+/** The hover tooltip of a moving average: a swatch in its colour, its name (`MA 20`, `EMA 200`) and its value at that bar. */
+function maTooltip(tag: MaTag, value: number | undefined): HTMLElement {
+  const row = document.createElement('div');
+  row.className = 'ma-tip';
+  const swatch = document.createElement('span');
+  swatch.className = 'ma-tip-swatch';
+  swatch.style.background = tag.color;
+  const name = document.createElement('b');
+  name.textContent = axisTagText(tag.text);
+  row.append(swatch, name);
+  if (value !== undefined && Number.isFinite(value)) {
+    row.append(Object.assign(document.createElement('span'), { className: 'ma-tip-value', textContent: fmtAxisPrice(value) }));
+  }
+  return row;
+}
 /** The fixed pane: price (with volume overlaid in the bottom 15%). Sub-pane indicators (RSI, Stoch, etc.) start at index 1. */
 const FIXED_PANES = 1;
 /** Main pane vs sub-pane stretch factors: ~72% price / ~28% combined with 2 sub-panes (RSI + Stoch). */
@@ -330,6 +346,7 @@ export const ChartView = memo(function ChartView(props: Props) {
     let pendingHover: number | null = null;
     let lastMark: ReturnType<typeof flow.markAt> = null;
     let lastBarKey: string | null = null;
+    let lastMaKey: string | null = null;
     chart.subscribeCrosshairMove(p => {
       const idx = p.time !== undefined && p.logical !== undefined ? Math.round(p.logical) : null;
       pendingHover = idx;
@@ -346,15 +363,21 @@ export const ChartView = memo(function ChartView(props: Props) {
       const mark = inPricePane && p.point ? flow.markAt(p.point.x, p.point.y) : null;
       const flowBar = inPricePane && p.point && mark === null ? flow.barAt(p.point.x, p.point.y) : null;
       flow.setHoverBar(flowBar);
+      // A moving average under the mouse says which one it is (`MA 20`) and its value at that bar, next to the cursor.
+      const ma = inPricePane && mark === null && flowBar === null ? maSeriesUnder(p.hoveredSeries) : undefined;
+      const maTag = ma ? tagsRef.current.find(t => t.key === ma.key) : undefined;
+      const maData = maTag && p.hoveredSeries ? p.seriesData.get(p.hoveredSeries) : undefined;
+      const maValue = maData && 'value' in maData && typeof maData.value === 'number' ? maData.value : undefined;
       const tip = tipRef.current;
       if (tip) {
-        const show = p.point !== undefined && (mark !== null || flowBar !== null);
+        const show = p.point !== undefined && (mark !== null || flowBar !== null || maTag !== undefined);
         tip.hidden = !show;
         if (show && p.point) {
           if (mark !== null) {
             if (mark !== lastMark) {
               lastMark = mark;
               lastBarKey = null;
+              lastMaKey = null;
               tip.replaceChildren(...markTooltip(mark).map(text => Object.assign(document.createElement('div'), { textContent: text })));
             }
           } else if (flowBar !== null) {
@@ -362,7 +385,16 @@ export const ChartView = memo(function ChartView(props: Props) {
             if (key !== lastBarKey) {
               lastBarKey = key;
               lastMark = null;
+              lastMaKey = null;
               tip.replaceChildren(...flowBarTooltip(flowBar).map(text => Object.assign(document.createElement('div'), { textContent: text })));
+            }
+          } else if (maTag !== undefined) {
+            const key = `${maTag.key}:${maTag.color}:${maTag.text}:${maValue ?? ''}`;
+            if (key !== lastMaKey) {
+              lastMaKey = key;
+              lastMark = null;
+              lastBarKey = null;
+              tip.replaceChildren(maTooltip(maTag, maValue));
             }
           }
           const paneW = chart.timeScale().width() || el.clientWidth;
@@ -375,6 +407,7 @@ export const ChartView = memo(function ChartView(props: Props) {
         } else {
           lastMark = null;
           lastBarKey = null;
+          lastMaKey = null;
         }
       }
       const hit = hitUnder(p.hoveredObjectId);
