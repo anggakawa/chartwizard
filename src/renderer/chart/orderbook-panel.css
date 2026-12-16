@@ -398,13 +398,15 @@
   border-bottom: 1px solid var(--border-soft);
 }
 
-/* Mini Running Trade Tape */
+/* Mini Running Trade Tape: it takes the height the book leaves, and keeps a few rows when there is none (the panel scrolls then). */
 
 .ob-tape {
+  flex: 1 0 200px;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 5px;
-  padding: 8px 10px 12px;
+  padding: 8px 10px;
   border-top: 1px solid var(--border);
 }
 
@@ -440,7 +442,8 @@
 }
 
 .ob-tape-scroll {
-  max-height: 240px;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
 }
 
@@ -688,10 +691,17 @@
   line-height: 1.35;
 }
 
-/* The credit under data from the Arthara add-on. */
+/* The credit for data from the Arthara add-on: the panel's footer, at its bottom edge on every tab, also while the panel scrolls. */
 .ob-attribution {
-  margin: 6px 0 0;
-  font-size: 11px;
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  flex: none;
+  margin: auto 0 0;
+  padding: 5px 10px;
+  border-top: 1px solid var(--border-soft);
+  background: var(--surface);
+  font-size: 10.5px;
   color: var(--muted);
   text-align: right;
 }
