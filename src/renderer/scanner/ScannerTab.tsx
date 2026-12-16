@@ -35,8 +35,8 @@ import {
   type AvgTexts, type ChannelZone, type MarketRules, type ScannerFilter, type ScannerSort, type SortKey, type TrendDir,
 } from './filter';
 import {
-  BUILTIN_SCANNER_PRESETS, applyPreset, matchesPreset, parsePersistedState, parseSavedPresets, toPresetFilter,
-  type ScannerPreset,
+  BUILTIN_SCANNER_PRESETS, applyPreset, applyPresetView, matchesPreset, parsePersistedState, parseSavedPresets, toPresetFilter,
+  type PresetView, type ScannerPreset, type ScannerView,
 } from './presets';
 import { scanControls, scanOutcomeMessage, scanSummary } from './scan-summary';
 import './scanner.css';
@@ -241,6 +241,8 @@ export const ScannerTab = memo(function ScannerTab({ status, active = true, onOp
   ));
   const [sort, setSort] = useState<ScannerSort>(DEFAULT_SORT);
   const [savedPresets, setSavedPresets] = useState<ScannerPreset[]>(() => parseSavedPresets(readStorage(PRESETS_KEY)));
+  // What the Scalp preset replaced outside the filter, until another preset or Reset puts it back.
+  const viewBefore = useRef<ScannerView | null>(null);
   const [savingPreset, setSavingPreset] = useState(false);
   const [presetName, setPresetName] = useState('');
   const [query, setQuery] = useState('');
@@ -557,7 +559,22 @@ export const ScannerTab = memo(function ScannerTab({ status, active = true, onOp
     setSort(s => (s.key === key ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: TEXT_KEYS.includes(key) ? 'asc' : 'desc' }));
   }
 
+  /** Applies a preset's view, or with none puts back what an earlier one changed. */
+  function changeView(view: PresetView | undefined) {
+    if (view === undefined && viewBefore.current === null) return;
+    const { next, before } = applyPresetView(
+      { idxFloor: floors.IDX, intradayFloor: intradayAvg.value, groupByStock, sort }, viewBefore.current, view,
+    );
+    viewBefore.current = before;
+    setFloors(f => ({ ...f, IDX: next.idxFloor }));
+    setAvgTexts(t => withAvgText(t, 'IDX', floorTextFor('IDX', next.idxFloor)));
+    setIntradayAvg({ text: floorTextFor('IDX', next.intradayFloor), value: next.intradayFloor });
+    setGroupByStock(next.groupByStock);
+    setSort(next.sort);
+  }
+
   function resetFilters() {
+    changeView(undefined);
     setFilter(DEFAULT_SCANNER_FILTER);
     setRules([]);
     setQuery('');
@@ -575,6 +592,7 @@ export const ScannerTab = memo(function ScannerTab({ status, active = true, onOp
 
   function selectPreset(preset: ScannerPreset) {
     const next = applyPreset(filter, preset.filter);
+    changeView(preset.view);
     setFilter(next);
     setVolText(next.minVolRatio > 0 ? String(next.minVolRatio) : '');
     setRrText(next.minRR && next.minRR > 0 ? String(next.minRR) : '');
@@ -688,7 +706,7 @@ export const ScannerTab = memo(function ScannerTab({ status, active = true, onOp
           <span className="field-label">Presets</span>
           <button type="button" className="preset-pill" aria-pressed={matchesPreset(filter, toPresetFilter(DEFAULT_SCANNER_FILTER))}
             title="Show all pattern setups with default filters"
-            onClick={() => { setFilter(f => ({ ...DEFAULT_SCANNER_FILTER, minAvgValue: f.minAvgValue })); setVolText(''); setRrText(''); }}>
+            onClick={() => { changeView(undefined); setFilter(f => ({ ...DEFAULT_SCANNER_FILTER, minAvgValue: f.minAvgValue })); setVolText(''); setRrText(''); }}>
             All setups
           </button>
           {allPresets.map(p => {

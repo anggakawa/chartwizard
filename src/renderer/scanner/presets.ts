@@ -5,19 +5,28 @@ import {
   DEFAULT_MIN_AVG_VALUE, DEFAULT_SCANNER_FILTER, SCANNER_BIASES, SCANNER_CHANNEL_ZONES, SCANNER_KINDS, SCANNER_STATUSES, SCANNER_TREND_DIRS,
   SCANNER_TREND_STRUCTURES, type ChannelZone, type ScannerFilter, type TrendDir, type TrendStructure,
 } from '../../shared/scanner-filter';
+import type { ScannerSort } from './filter';
 
 /** Filter fields saved in a preset (excludes market-specific liquidity floor `minAvgValue` so a preset works across IDX/US/CC). */
 export type PresetFilter = Omit<ScannerFilter, 'minAvgValue'>;
+
+/** What a preset changes outside the filter: the least IDX traded value (in rupiah), one hit a stock and the table's order. */
+export type PresetView = { minAvgIdx: number; groupByStock: boolean; sort: ScannerSort };
+
+/** The parts of the Scanner a `PresetView` changes. IDX has two traded-value boxes: one for 1D and 1W, one for 1h and 4h. */
+export type ScannerView = { idxFloor: number; intradayFloor: number; groupByStock: boolean; sort: ScannerSort };
 
 export type ScannerPreset = {
   id: string;
   name: string;
   description: string;
   filter: PresetFilter;
+  /** Built-in presets only; a preset without one puts back what an earlier one changed. */
+  view?: PresetView;
   builtin?: boolean;
 };
 
-/** Built-in one-click Scanner presets for common swing-trading setups. */
+/** Built-in one-click Scanner presets for common swing-trading setups, and one for scalping. */
 export const BUILTIN_SCANNER_PRESETS: readonly ScannerPreset[] = [
   {
     id: 'trend-breakouts',
@@ -98,6 +107,24 @@ export const BUILTIN_SCANNER_PRESETS: readonly ScannerPreset[] = [
       trendDirs: ['down'],
     },
   },
+  {
+    id: 'scalp',
+    name: 'Scalp',
+    description: 'Bullish confirmed or breakout setups of liquid stocks (IDX: ≥ Rp20 bn a day) in a 60D uptrend, newest first, 1 per stock. Use it on 1h or 4h',
+    builtin: true,
+    // No volume floor: the ratio sets today's volume so far against whole days, so early in the session it would hide every stock.
+    filter: {
+      kinds: [...SCANNER_KINDS],
+      names: [],
+      biases: ['bullish'],
+      statuses: ['confirmed', 'breakout'],
+      minScore: 0,
+      confluence: 'any',
+      minVolRatio: 0,
+      trendDirs: ['up'],
+    },
+    view: { minAvgIdx: 2e10, groupByStock: true, sort: { key: 'endDate', dir: 'desc' } },
+  },
 ];
 
 /** Persisted Scanner UI preferences restored across sessions. */
@@ -156,6 +183,24 @@ export function toPresetFilter(f: ScannerFilter | PresetFilter): PresetFilter {
 export function applyPreset(current: ScannerFilter, preset: PresetFilter): ScannerFilter {
   const norm = toPresetFilter(preset);
   return { ...norm, minAvgValue: current.minAvgValue };
+}
+
+/**
+ * The view after a preset is chosen, and what to put back later. `before` is the view an earlier preset replaced, or null. A preset
+ * with a view starts from that one (a floor the user set higher stays); one without puts it back.
+ */
+export function applyPresetView(
+  now: ScannerView, before: ScannerView | null, view: PresetView | undefined,
+): { next: ScannerView; before: ScannerView | null } {
+  const base = before ?? now;
+  if (view === undefined) return { next: base, before: null };
+  return {
+    next: {
+      idxFloor: Math.max(base.idxFloor, view.minAvgIdx), intradayFloor: Math.max(base.intradayFloor, view.minAvgIdx),
+      groupByStock: view.groupByStock, sort: view.sort,
+    },
+    before: base,
+  };
 }
 
 /** Whether the active Scanner filter matches `preset` (ignoring `minAvgValue`). */
