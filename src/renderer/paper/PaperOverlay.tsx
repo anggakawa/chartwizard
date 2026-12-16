@@ -206,16 +206,23 @@ export function PaperOverlay({
       if (rafId === 0) rafId = requestAnimationFrame(flushMove);
     };
     const onEnter = () => { cachedRect = null; };
-    const onLeave = () => {
+    // The button lies over the chart, so moving onto it leaves the chart: it stays, or it could never be clicked.
+    const onLeave = (e: MouseEvent) => {
       if (rafId !== 0) {
         cancelAnimationFrame(rafId);
         rafId = 0;
       }
+      if (e.relatedTarget instanceof Node && btn.contains(e.relatedTarget)) return;
+      if (!quickMenuRef.current) hidePlus();
+    };
+    const onPlusLeave = (e: MouseEvent) => {
+      if (e.relatedTarget instanceof Node && el.contains(e.relatedTarget)) return;
       if (!quickMenuRef.current) hidePlus();
     };
     el.addEventListener('mouseenter', onEnter);
     el.addEventListener('mousemove', onMove, { passive: true });
     el.addEventListener('mouseleave', onLeave);
+    btn.addEventListener('mouseleave', onPlusLeave);
     return () => {
       if (rafId !== 0) cancelAnimationFrame(rafId);
       ro?.disconnect();
@@ -224,6 +231,7 @@ export function PaperOverlay({
       el.removeEventListener('mouseenter', onEnter);
       el.removeEventListener('mousemove', onMove);
       el.removeEventListener('mouseleave', onLeave);
+      btn.removeEventListener('mouseleave', onPlusLeave);
     };
   }, [chartElRef, primitiveRef, paperEnabled, suppressQuickAdd, hasMark]);
 

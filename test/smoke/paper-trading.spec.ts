@@ -99,3 +99,27 @@ test('Bar Replay cuts bars without lookahead, trades in a sandboxed wallet, step
   await expect(chart).toHaveAttribute('data-candles', '102');
   await expect(win.getByTestId('paper-position-pill')).toBeHidden();
 });
+
+test('the price-axis + button stays under the mouse and opens the order menu at that price', async () => {
+  const chart = win.getByTestId('chart');
+  const plus = win.getByTestId('paper-axis-plus');
+  // An earlier test in this file may have left the order panel open.
+  const toggle = win.getByTestId('toggle-paper-trading');
+  if (await toggle.getAttribute('aria-pressed') !== 'true') await toggle.click();
+  const box = (await chart.boundingBox())!;
+  await win.mouse.move(box.x + box.width / 2, box.y + box.height * 0.25);
+  await win.mouse.move(box.x + box.width / 2 + 5, box.y + box.height * 0.25);
+  await expect(plus).toBeVisible();
+  const b = (await plus.boundingBox())!;
+  await win.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 10 });
+  await win.waitForTimeout(200);
+  await expect(plus).toBeVisible();
+  await win.mouse.down();
+  await win.mouse.up();
+  await expect(win.getByText(/^Order @ /)).toBeVisible();
+  await win.keyboard.press('Escape');
+  // Leaving the button for anything but the chart hides it.
+  await win.mouse.move(b.x + b.width / 2, b.y + b.height / 2 + 2);
+  await win.mouse.move(5, 5);
+  await expect(plus).toBeHidden();
+});
