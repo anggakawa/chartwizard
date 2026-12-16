@@ -21,7 +21,7 @@ function wibDay(unixSeconds: number): string {
  */
 export function scanSummary(tf: ScanIntradayTf, info: IntradayScanInfo | null, boxValue: number, now: Date): string {
   const floor = Math.max(boxValue, MIN_SCAN_FLOOR);
-  if (info === null) return `No ${tf} scan yet. Scan ${tf} covers stocks trading ${fmtRp(floor)} a day and up.`;
+  if (info === null) return `No ${tf} scan yet. One runs after each sync, or press Scan ${tf} for stocks trading ${fmtRp(floor)} a day and up.`;
   if (!info.current) return `The last ${tf} scan was made with other pattern settings or an older app version. Scan again.`;
   const day = wibDay(info.at);
   const when = `${day === wibDay(now.getTime() / 1000) ? '' : `${day} `}${wibHhMm(info.at)} WIB`;

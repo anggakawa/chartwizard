@@ -42,11 +42,11 @@ quote time, the Scanner, Screener and Sectors include them, and the end-of-day s
 ## Scanner
 
 The Scanner lists the live pattern hits on 1D and 1W bars, refreshed after each sync. Its 1h and 4h timeframes need Pro
-and the Yahoo Finance provider, and list what you scan with **Scan 1h** or **Scan 4h**: the results are as fresh as the
-last scan, and nothing refreshes them in the background. A scan covers the stocks trading at or above the traded-value
-box (Rp5B a day by default, and never below Rp1B). A 1h scan of about 190 stocks downloads roughly 40 MB, and a 4h one
-roughly 15 MB. The pattern thresholds were tuned on daily bars, and changing them clears the 1h and 4h results until the
-next scan.
+and the Yahoo Finance provider. Both are scanned after each sync, and **Scan 1h** or **Scan 4h** scans one again at any
+time: the results are as fresh as the last scan. A scan you start covers the stocks trading at or above the traded-value
+box (Rp5B a day by default, and never below Rp1B), and the scans after a sync keep the value of the timeframe's last scan.
+A 1h scan of about 190 stocks downloads roughly 40 MB, and a 4h one roughly 15 MB; **Stop** ends a scan early. The pattern
+thresholds were tuned on daily bars, and changing them clears the 1h and 4h results until the next scan.
 
 ## Your data
 

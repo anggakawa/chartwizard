@@ -11,8 +11,8 @@ const info = (o: Partial<IntradayScanInfo> = {}): IntradayScanInfo =>
 const RP5 = fmtRp(5e9), RP1 = fmtRp(1e9);
 
 it('says there is no scan yet, with the floor a scan would use', () => {
-  expect(scanSummary('1h', null, 5e9, NOW)).toBe(`No 1h scan yet. Scan 1h covers stocks trading ${RP5} a day and up.`);
-  expect(scanSummary('4h', null, 0, NOW)).toBe(`No 4h scan yet. Scan 4h covers stocks trading ${RP1} a day and up.`);
+  expect(scanSummary('1h', null, 5e9, NOW)).toBe(`No 1h scan yet. One runs after each sync, or press Scan 1h for stocks trading ${RP5} a day and up.`);
+  expect(scanSummary('4h', null, 0, NOW)).toBe(`No 4h scan yet. One runs after each sync, or press Scan 4h for stocks trading ${RP1} a day and up.`);
 });
 it('describes a finished scan', () => {
   expect(scanSummary('1h', info(), 5e9, NOW)).toBe(`Scanned 12:05 WIB · 187 stocks at ${RP5} a day and up · 2 failed`);

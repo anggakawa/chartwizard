@@ -37,6 +37,8 @@ export function isScanIntradayTf(tf: unknown): tf is ScanIntradayTf {
 
 /** The lowest 20-day average traded value a stock needs to be scanned, whatever the request asks for (Rp1B). */
 export const INTRADAY_SCAN_MIN_VALUE = 1_000_000_000;
+/** The traded-value floor a scan starts with, in rupiah (Rp5B): each stock costs a Yahoo Finance request, so it scans fewer. */
+export const INTRADAY_SCAN_DEFAULT_VALUE = 5_000_000_000;
 /** The refusal of a scan asked for while another runs. */
 export const SCAN_RUNNING = 'A scan is already running.';
 /** The refusal of a scan whose universe has no stock above the traded-value floor. */

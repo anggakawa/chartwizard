@@ -8,7 +8,7 @@ import { noticeText } from '../shared/data-notice';
 import { INDEX_CODE } from '../shared/data-types';
 import type { FundamentalsAttempt } from '../shared/fundamentals';
 import type { FlowSource } from '../shared/foreign-flow';
-import { SCAN_RUNNING, type IntradayTf, type ScanIntradayTf } from '../shared/intraday';
+import { INTRADAY_SCAN_DEFAULT_VALUE, SCAN_INTRADAY_TFS, SCAN_RUNNING, type IntradayTf, type ScanIntradayTf } from '../shared/intraday';
 import type { AppStatus, IntradayScanOutcome, SyncOutcome, SyncOutcomeStatus } from '../shared/ipc';
 import { isProState, type LicenseStatus } from '../shared/license';
 import type { UpdateStatus } from '../shared/update';
@@ -37,6 +37,7 @@ import { avgTradedValue20, latestDate } from './db/bars';
 import { getSnapshotInfo, setSnapshotInfo } from './db/companies';
 import { liveInfo, pruneLiveBars } from './db/live';
 import type { Db } from './db/open';
+import { getIntradayScan } from './db/patterns';
 import { getSetting } from './db/settings';
 import { addRunCalls, callsUsedToday, lastRun } from './db/sync-runs';
 import { backtestVersion, cacheVersion, getEngineOverrides, setEngineOverrides } from './engine-settings';
@@ -284,7 +285,7 @@ export function createController(d: ControllerDeps): Controller {
   /** Cached `tokenFor(...) !== null` (one decrypt, not one per status); `null` = read it again. */
   let tokenKnown: boolean | null = null;
   let scanPushedAt = -Infinity;
-  // The user-started intraday scan, kept apart from the sync: neither starts while the other runs.
+  // The intraday scan (started by the user, or by a finished sync), kept apart from the sync: neither starts while the other runs.
   /** Its progress as the status shows it. */
   let intradayScan = idleIntradayScan();
   /** When its progress was last pushed. */
@@ -293,6 +294,8 @@ export function createController(d: ControllerDeps): Controller {
   let intradayEnded: Promise<void> | null = null;
   /** The one sync a Sync now pressed during the scan starts when the scan ends; every press meanwhile shares it. */
   let syncAfterScan: Promise<SyncOutcome> | null = null;
+  /** The 1h and 4h scans a finished sync started, from its wait for the rescan to the last scan's end; null while there are none. */
+  let scansAfterSync: Promise<void> | null = null;
   let pushFailing = false;
   /** The Pro Research add-on's install state as the updater last reported it; idle until it acts. */
   let proResearchInstall: ProResearchInstallState = { state: 'idle' };
@@ -365,12 +368,17 @@ export function createController(d: ControllerDeps): Controller {
     },
   });
 
+  /** Why the active provider serves no intraday bars (it has none, or its notice is not accepted), or null when it does. */
+  function intradayRefusal(): string | null {
+    const id = activeProvider();
+    if (!providerInfo(id).has.intraday) return NEEDS_YAHOO;
+    return isNoticeAccepted(db, id) ? null : NEEDS_NOTICE;
+  }
+
   /** The provider intraday bars come from, or why there is none: the active one, when it has them and its notice is accepted. */
   function intradayProvider(): DataProvider | string {
     const id = activeProvider();
-    if (!providerInfo(id).has.intraday) return NEEDS_YAHOO;
-    if (!isNoticeAccepted(db, id)) return NEEDS_NOTICE;
-    return d.makeProvider(id, tokenFor(id) ?? '');
+    return intradayRefusal() ?? d.makeProvider(id, tokenFor(id) ?? '');
   }
 
   /**
@@ -1018,6 +1026,33 @@ export function createController(d: ControllerDeps): Controller {
     }
   }
 
+  /**
+   * The 1h scan, then the 4h one, once the pattern rescan is done. Without the add-on, or with a provider that serves no intraday
+   * bars, there is nothing to scan. Each keeps the floor of the timeframe's last scan, so a user's own choice holds. A sync or a
+   * scan the user started meanwhile goes first and ends the pass (that sync starts its own), as does a scan that did not finish:
+   * one the user stopped, or one Yahoo cut off. It never throws.
+   */
+  async function scanAfterSync(): Promise<void> {
+    while (scanning !== null) await scanning;
+    for (const tf of SCAN_INTRADAY_TFS) {
+      if (d.proResearch() === null || intradayRefusal() !== null) return;
+      if (syncing !== null || isSyncRunning() || syncAfterScan !== null || intradayEnded !== null) return;
+      try {
+        const r = await scanIntraday(tf, getIntradayScan(db, tf)?.minAvgValue ?? INTRADAY_SCAN_DEFAULT_VALUE);
+        log.info(`intraday scan after the sync: ${tf} ${r.ended}, ${r.scanned} of ${r.total} scanned, ${r.failed} failed`);
+        if (r.ended !== 'done') return;
+      } catch (e) {
+        log.warn(`intraday scan after the sync: ${tf} failed`, e);
+        return;
+      }
+    }
+  }
+
+  /** One pass at a time: a sync that ends while a pass still waits for the rescan is covered by that pass. */
+  function startScansAfterSync(): void {
+    scansAfterSync ??= scanAfterSync().finally(() => { scansAfterSync = null; });
+  }
+
   async function syncOnce(id: ProviderId, token: string, live: boolean): Promise<SyncOutcome> {
     sync = { running: true, phase: null, done: 0, total: 0, apiCalls: 0 };
     push();
@@ -1102,6 +1137,8 @@ export function createController(d: ControllerDeps): Controller {
       push();
     });
     syncing = run;
+    // Not awaited: the sync's outcome never waits for the scans. Only once `syncing` is clear, as a scan refuses to start before.
+    void run.then(r => { if (r.status === 'ok' || r.status === 'partial') startScansAfterSync(); }, () => {});
     return run;
   }
 
@@ -1308,8 +1345,8 @@ export function createController(d: ControllerDeps): Controller {
     },
     async whenIdle() {
       const onDemand = (): Promise<unknown> | null => orderflowOnDemand?.idle() ?? null;
-      while (syncing || scanning || building || intradayEnded || syncAfterScan || artharaRun || eveningCheck || invezgoRun || invezgoCheck || orderflowRun || chain || onDemand()) {
-        await (syncing ?? scanning ?? building ?? intradayEnded ?? syncAfterScan ?? artharaRun ?? eveningCheck ?? invezgoRun ?? invezgoCheck ?? orderflowRun ?? chain ?? onDemand());
+      while (syncing || scanning || building || intradayEnded || syncAfterScan || scansAfterSync || artharaRun || eveningCheck || invezgoRun || invezgoCheck || orderflowRun || chain || onDemand()) {
+        await (syncing ?? scanning ?? building ?? intradayEnded ?? syncAfterScan ?? scansAfterSync ?? artharaRun ?? eveningCheck ?? invezgoRun ?? invezgoCheck ?? orderflowRun ?? chain ?? onDemand());
       }
     },
   };

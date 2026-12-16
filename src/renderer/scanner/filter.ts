@@ -2,6 +2,7 @@
 // shared/scanner-filter.ts, which the main process's free preview uses too.
 import { barLabel } from '../../shared/bar-time';
 import { FEW_SIGNALS, type BacktestSummary } from '../../shared/backtest';
+import { INTRADAY_SCAN_DEFAULT_VALUE } from '../../shared/intraday';
 import type { ScannerRow, ScannerTf } from '../../shared/ipc';
 import type { Market } from '../../shared/markets';
 import {
@@ -217,8 +218,8 @@ export function toCsv(rows: readonly ScannerRow[]): string {
   return [CSV_HEADER, ...lines].map(line => `${line}\r\n`).join('');
 }
 
-/** The traded-value floor an intraday scan starts with, in rupiah: each stock costs a Yahoo Finance request, so it scans fewer. */
-export const DEFAULT_INTRADAY_MIN_AVG = 5e9;
+/** The traded-value floor the box starts at on the intraday timeframes, in rupiah: the one a scan after a sync starts with too. */
+export const DEFAULT_INTRADAY_MIN_AVG = INTRADAY_SCAN_DEFAULT_VALUE;
 
 /**
  * The traded-value floor the box starts at for `tf` in `market` (IDX unless given), in that market's money: the market's daily

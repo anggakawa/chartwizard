@@ -5,13 +5,15 @@ import { DEFAULTS, ENGINE_VERSION } from '../../src/engine';
 import { listBackups } from '../../src/main/db/backup';
 import { getSnapshotInfo, listSnapshot, setSnapshotInfo } from '../../src/main/db/companies';
 import { replaceLiveBars } from '../../src/main/db/live';
-import { staleTickers } from '../../src/main/db/patterns';
+import { getIntradayScan, replaceTimeframePatterns, staleTickers } from '../../src/main/db/patterns';
 import { deleteSetting, setSetting } from '../../src/main/db/settings';
 import { backtestVersion, cacheVersion } from '../../src/main/engine-settings';
+import type { ProResearchRuntime } from '../../src/main/addons/research-contract';
 import type { ControllerDeps } from '../../src/main/controller';
 import { enableFlow } from '../../src/main/flow/settings';
 import { NEEDS_NOTICE, NEEDS_YAHOO } from '../../src/main/intraday/load';
 import { SCAN_NO_STOCKS } from '../../src/shared/intraday';
+import type { IntradayScanOutcome } from '../../src/shared/ipc';
 import { NEEDS_EODHD } from '../../src/main/ondemand/fresh';
 import { ProRequiredError } from '../../src/main/license/gate';
 import { createProvider } from '../../src/main/providers/registry';
@@ -547,13 +549,22 @@ async function scanEnv(o: { deps?: Partial<ControllerDeps> } = {}) {
 }
 const IDLE_SCAN = { running: false, tf: null, done: 0, total: 0 };
 
-it.skipIf(realProRuntime === null)('scanIntraday refuses during a sync and during another scan, and reports progress in the status', async () => {
+it.skipIf(realProRuntime === null)('scanIntraday refuses during a sync', async () => {
   const s = await scanEnv();
   const sync = env.ctrl.syncNow();
   await expect(env.ctrl.scanIntraday('1h', 5e9)).rejects.toThrow('Wait for the sync to finish before scanning.');
   expect(env.ctrl.status().intradayScan).toEqual(IDLE_SCAN);
-  await sync; await env.ctrl.whenIdle();
   expect(s.fetches).toEqual([]);
+  s.release(); await sync;                                            // the scans the sync starts need the fetches released
+});
+it.skipIf(realProRuntime === null)('a sync with the add-on stores a 1h and a 4h scan', async () => {
+  const s = await scanEnv();
+  s.release();
+  await env.ctrl.syncNow(); await env.ctrl.whenIdle();
+  for (const tf of ['1h', '4h'] as const) expect(getIntradayScan(env.db, tf)).toMatchObject({ ended: 'done', scanned: 3, total: 3, minAvgValue: 5e9 });
+});
+it.skipIf(realProRuntime === null)('scanIntraday refuses during another scan, and reports progress in the status', async () => {
+  const s = await scanEnv();
   env.statuses.length = 0;
   const run = env.ctrl.scanIntraday('1h', 5e9);
   expect(env.ctrl.status().intradayScan).toEqual({ running: true, tf: '1h', done: 0, total: 3 });
@@ -721,6 +732,99 @@ it.skipIf(realProRuntime === null)('intraday scan progress is pushed at most eve
   s.release(); await run;
   expect(env.statuses.map(st => st.intradayScan.done)).toEqual([0, 3, 0]);
   expect(env.statuses.map(st => st.intradayScan.running)).toEqual([true, true, false]);
+});
+
+/**
+ * A controller on the fake data with Yahoo active and an add-on whose scan the test scripts: `runs` lists each scan asked for, and
+ * `outcome(tf)` decides how it ends. No scan has run when it returns: the set-up sync used EODHD, which has no intraday bars.
+ */
+async function autoScanEnv(o: { outcome?: (tf: string) => Promise<IntradayScanOutcome>; deps?: Partial<ControllerDeps>; worker?: WorkerClient } = {}) {
+  const runs: [string, number][] = [];
+  const runtime: ProResearchRuntime = { ...fakeProRuntime(), createIntradayScan: () => ({
+    run: (tf, floor) => { runs.push([tf, floor]); return o.outcome?.(tf) ?? Promise.resolve(SCANNED); }, stop: () => {}, running: false,
+  }) };
+  env = makeAppEnv({ ...(o.worker ? { worker: o.worker } : {}), deps: {
+    proResearch: () => runtime,
+    makeProvider: () => withoutForeignBars(createProvider('eodhd', { token: TOKEN, fetch: env.fake.fetch, sleep: async () => {} }), env.fake),
+    ...o.deps,
+  } });
+  expect(await env.ctrl.syncNow()).toMatchObject({ status: 'ok' });
+  await env.ctrl.whenIdle();
+  expect(runs).toEqual([]);
+  env.ctrl.setProvider('yahoo');
+  return { runs };
+}
+const SCANNED: IntradayScanOutcome = { ended: 'done', scanned: 3, failed: 0, total: 3 };
+
+it('a finished sync scans 1h and then 4h at the default traded-value floor', async () => {
+  const s = await autoScanEnv();
+  expect(await env.ctrl.syncNow()).toMatchObject({ status: 'ok' });
+  await env.ctrl.whenIdle();
+  expect(s.runs).toEqual([['1h', 5e9], ['4h', 5e9]]);
+});
+it('the scan after a sync keeps the floor of the timeframe\'s last scan', async () => {
+  const s = await autoScanEnv();
+  replaceTimeframePatterns(env.db, '4h', [], { ...SCANNED, at: 1, minAvgValue: 2e9, engineVersion: ENGINE_VERSION });
+  await env.ctrl.syncNow(); await env.ctrl.whenIdle();
+  expect(s.runs).toEqual([['1h', 5e9], ['4h', 2e9]]);
+});
+it('the scan after a sync waits for the pattern rescan', async () => {
+  let finishRescan!: () => void;
+  let gate: Promise<void> = Promise.resolve();
+  const s = await autoScanEnv({ worker: scriptedWorker(async () => { await gate; return NONE; }) });
+  gate = new Promise(r => { finishRescan = r; });
+  await env.ctrl.syncNow();
+  await new Promise(r => setImmediate(r));
+  expect(s.runs).toEqual([]);
+  finishRescan();
+  await env.ctrl.whenIdle();
+  expect(s.runs.map(([tf]) => tf)).toEqual(['1h', '4h']);
+});
+it('a sync scans nothing without the add-on', async () => {
+  const s = await autoScanEnv({ deps: { proResearch: () => null } });
+  await env.ctrl.syncNow(); await env.ctrl.whenIdle();
+  expect(s.runs).toEqual([]);
+  expect(env.logs.filter(l => l.includes('intraday scan'))).toEqual([]);
+});
+it('a sync from a provider without intraday bars scans nothing', async () => {
+  const s = await autoScanEnv();
+  env.ctrl.setProvider('eodhd');
+  await env.ctrl.syncNow(); await env.ctrl.whenIdle();
+  expect(s.runs).toEqual([]);
+  expect(env.logs.filter(l => l.includes('intraday scan'))).toEqual([]);
+});
+it('a sync that failed scans nothing', async () => {
+  const s = await autoScanEnv();
+  env.fake.override = () => { throw new TypeError('fetch failed'); };
+  expect(await env.ctrl.syncNow()).toMatchObject({ status: 'network_error' });
+  await env.ctrl.whenIdle();
+  expect(s.runs).toEqual([]);
+});
+it.each(['stopped', 'aborted'] as const)('a 1h scan that ends %s leaves the 4h one out', async ended => {
+  const s = await autoScanEnv({ outcome: async () => ({ ended, scanned: 1, failed: 0, total: 3 }) });
+  await env.ctrl.syncNow(); await env.ctrl.whenIdle();
+  expect(s.runs.map(([tf]) => tf)).toEqual(['1h']);
+});
+it('a scan after a sync that fails is logged and leaves the sync\'s outcome alone', async () => {
+  const s = await autoScanEnv({ outcome: () => Promise.reject(new Error('boom')) });
+  expect(await env.ctrl.syncNow()).toMatchObject({ status: 'ok' });
+  await env.ctrl.whenIdle();
+  expect(s.runs.map(([tf]) => tf)).toEqual(['1h']);
+  expect(env.logs.filter(l => l.includes('intraday scan'))).toEqual(['warn intraday scan after the sync: 1h failed']);
+});
+it('Sync now pressed during the scan after a sync runs before the 4h scan, and both timeframes are scanned after it', async () => {
+  let finishScan!: () => void;
+  let gate: Promise<void> = new Promise(r => { finishScan = r; });
+  const s = await autoScanEnv({ outcome: async () => { await gate; return SCANNED; } });
+  await env.ctrl.syncNow();
+  await vi.waitFor(() => expect(s.runs).toHaveLength(1));
+  const next = env.ctrl.syncNow();
+  finishScan();
+  gate = Promise.resolve();
+  expect(await next).toMatchObject({ status: 'ok' });
+  await env.ctrl.whenIdle();
+  expect(s.runs.map(([tf]) => tf)).toEqual(['1h', '1h', '4h']);
+  expect(env.logs.filter(l => l.startsWith('warn intraday scan'))).toEqual([]);
 });
 
 it('a prune that fails is logged and the auto-sync check still runs', async () => {
