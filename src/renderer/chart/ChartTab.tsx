@@ -26,6 +26,7 @@ import {
 import {
   useLatestLiveAlert, useLiveBooksForCodes, useLiveOrderbook, useLiveOrderbookList, useLiveQuotesForCodes, useLiveTicks,
 } from '../live-feed';
+import { paperMarks } from '../paper/marks';
 import { OrderPanel } from '../paper/OrderPanel';
 import { QuickOrderCard } from '../paper/QuickOrderCard';
 import { slicePayloadForReplay } from '../paper/replay';
@@ -297,16 +298,16 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
     }
   }, [panePayloads, loads, paper.state, paper.isReplay, paper.evaluateLiveBars, state.layout]);
 
-  // Mark prices for all open positions: stored closes from SQLite overridden by any fresher visible chart pane.
-  const markPrices = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const [c, px] of Object.entries(paper.storedMarks)) map.set(c, px);
-    for (let i = 0; i < state.layout; i++) {
-      const eff = panePayloads[i];
-      if (eff && eff.bars.length > 0) map.set(eff.code, eff.bars[eff.bars.length - 1].c);
-    }
-    return map;
-  }, [paper.storedMarks, panePayloads, state.layout]);
+  // Mark prices for all open positions, the stocks no pane shows included. Bar Replay has no live prices.
+  const heldIdxCodes = useMemo(
+    () => (paper.isReplay ? [] : paper.state.positions.map(p => p.code).filter(c => marketOf(c) === 'IDX')),
+    [paper.state.positions, paper.isReplay],
+  );
+  const heldQuotes = useLiveQuotesForCodes(heldIdxCodes);
+  const markPrices = useMemo(
+    () => paperMarks({ stored: paper.storedMarks, quotes: heldQuotes, panes: panePayloads.slice(0, state.layout), nowMs: Date.now() }),
+    [paper.storedMarks, heldQuotes, panePayloads, state.layout],
+  );
   /** Shares the crosshair date and visible time window between the chart panes; made once and kept for the life of the tab. */
   const sync = useRef<CrosshairBus | null>(null);
   const bus = (sync.current ??= createCrosshairBus());
