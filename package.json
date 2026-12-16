@@ -25,6 +25,11 @@
     "typecheck": "tsc --noEmit",
     "sync:cli": "tsx src/cli/sync-cli.ts"
   },
+  "overrides": {
+    "electron-updater": {
+      "semver": "7.8.6"
+    }
+  },
   "devDependencies": {
     "@playwright/test": "1.64.0",
     "@types/better-sqlite3": "9.6.0",
