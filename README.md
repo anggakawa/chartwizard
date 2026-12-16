@@ -6,6 +6,9 @@ patterns, support/resistance and trendlines, candlestick patterns and RSI diverg
 patterns across all tickers, with liquidity and confluence filters and a CSV export. The Sectors tab shows which sectors
 are gaining or losing strength against IHSG on a rotation chart, their returns, and each sector's strongest stocks.
 
+**[Download Chartwizard](https://chart.codewizard.id/en/)** for Windows or Apple Silicon macOS (Beta), or read the
+[Panduan Chartwizard](https://chart.codewizard.id/TUTORIALS-ID.html) in Bahasa Indonesia.
+
 ## Install
 
 Run `dist\Chartwizard-Setup-0.3.0.exe` (built with `npm run dist`). The installer is not signed, so Windows SmartScreen
