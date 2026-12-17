@@ -1,8 +1,9 @@
 // Pure helpers for interactive Bar Replay: zero-lookahead payload slicing, equity curve and end-of-session summary.
-import { dayOf, isMinuteKey } from '../../shared/bar-time';
+import { barLabel, dayOf, isMinuteKey } from '../../shared/bar-time';
 import { accountSummary, tagBreakdown, type AccountSummary, type ReplayEquityPoint, type TagStat } from '../../shared/paper-stats';
 import { calcSideFee } from '../../shared/paper-engine';
 import { paperCurrencyOf } from '../../shared/paper-sizing';
+import { bareCode } from '../../shared/markets';
 import type { ChartPayload } from '../../shared/ipc';
 import type { PaperState, PaperTrade } from '../../shared/paper';
 import type { PatternHit } from '../../shared/types';
@@ -97,6 +98,34 @@ export function findBarIndexAtOrBefore(bars: readonly Pick<Bar, 't'>[], ymd: num
     }
   }
   return found ? ans : 0;
+}
+
+/** Resolves a saved bar time key to an exact index, or the last preceding bar otherwise. */
+export function resolveReplayBarIndex(bars: readonly Pick<Bar, 't'>[], t: number): number {
+  if (bars.length === 0) return 0;
+  const exact = bars.findIndex(b => b.t === t);
+  if (exact >= 0) return exact;
+  if (!isMinuteKey(t)) return findBarIndexAtOrBefore(bars, dayOf(t));
+  let lo = 0;
+  let hi = bars.length - 1;
+  let ans = 0;
+  let found = false;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (bars[mid].t <= t) {
+      ans = mid;
+      found = true;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return found ? ans : 0;
+}
+
+/** Default editable name for a new replay session: `{BARE_CODE} {TF} · {YYYY-MM-DD}`. */
+export function defaultReplaySessionName(code: string, tf: string, startTime: number): string {
+  return `${bareCode(code.toUpperCase())} ${tf} · ${barLabel(dayOf(startTime))}`;
 }
 
 /** Builds one equity-curve point for the replay wallet, marking open positions at `currentBar.c`. */

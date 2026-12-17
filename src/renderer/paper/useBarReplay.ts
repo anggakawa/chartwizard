@@ -1,7 +1,15 @@
 // Hook driving interactive Bar Replay on the active chart pane, wired to PaperController's sandboxed replay wallet.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ChartPayload } from '../../shared/ipc';
-import { buildReplaySummary, clampCutIndex, type ReplaySessionSummary, type ReplaySpeed } from './replay';
+import type { ChartPayload, ChartTf, ReplaySessionRecord, ReplaySessionSummaryRow } from '../../shared/ipc';
+import type { PatternHit } from '../../shared/types';
+import { currencyForCode, type PaperState } from '../../shared/paper';
+import { paperCurrencyOf } from '../../shared/paper-sizing';
+import { api } from '../api';
+import {
+  buildReplaySummary, clampCutIndex, defaultReplaySessionName, findBarIndexAtOrBefore, makeEquityPoint,
+  resolveReplayBarIndex, type ReplayEquityPoint, type ReplaySessionSummary, type ReplaySpeed,
+} from './replay';
+import { popRewind, pushRewind, type ReplaySnapshot } from './replay-history';
 import type { PaperController } from './usePaperTrading';
 
 export type ReplayPhase = 'off' | 'picking' | 'ready';
@@ -14,64 +22,230 @@ export type BarReplayController = {
   playing: boolean;
   speed: ReplaySpeed;
   hidePatterns: boolean;
+  hideSymbol: boolean;
   summary: ReplaySessionSummary | null;
+  sessionId: string | null;
+  sessionName: string;
+  canRewind: boolean;
+  replayHits: readonly PatternHit[];
+  equityCurve: readonly ReplayEquityPoint[];
+  savedSessions: readonly ReplaySessionSummaryRow[];
   enterPicking(): void;
   pickBar(logical: number): void;
   stepForward(): void;
+  stepBack(): void;
+  jumpToDate(ymd: number): void;
   togglePlay(): void;
   setSpeed(s: ReplaySpeed): void;
   setHidePatterns(on: boolean): void;
+  setHideSymbol(on: boolean): void;
+  setSessionName(name: string): void;
+  refreshSessions(): Promise<void>;
+  resumeSession(id: string): Promise<void>;
+  deleteSession(id: string): Promise<void>;
   exitReplay(): void;
   dismissSummary(): void;
 };
+
+const REWIND_HOLD_MS = 80;
+const CACHE_MAX = 64;
+const AUTOSAVE_DEBOUNCE_MS = 600;
+
+export type BarReplayOptions = {
+  /** Opens another ticker/timeframe when resuming a session saved on a different chart. */
+  onOpenTicker?: (code: string, tf: ChartTf) => void;
+  /** Changing engine settings invalidates cached zero-lookahead scans. */
+  engineVersion?: string | number | null;
+};
+
+const nextSessionId = (): string => {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+};
+
+function peakOfCurve(curve: readonly ReplayEquityPoint[], state: PaperState, code: string): number {
+  const currency = paperCurrencyOf(code.toUpperCase());
+  const start = state.accounts[currency]?.startingBalance ?? 0;
+  let peak = Number.isFinite(start) && start > 0 ? start : 0;
+  for (const pt of curve) {
+    if (Number.isFinite(pt.equity) && pt.equity > peak) peak = pt.equity;
+  }
+  return peak;
+}
 
 export function useBarReplay(
   activePaneIdx: number,
   activePayload: ChartPayload | null,
   paper: PaperController,
+  options?: BarReplayOptions,
 ): BarReplayController {
-  const [phase, setPhase] = useState<ReplayPhase>('off');
+  const [phase, setPhaseState] = useState<ReplayPhase>('off');
   const [pane, setPane] = useState(0);
-  const [cutIdx, setCutIdx] = useState(0);
-  const [startIdx, setStartIdx] = useState(0);
+  const [cutIdx, setCutIdxState] = useState(0);
+  const [startIdx, setStartIdxState] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState<ReplaySpeed>(1);
-  const [hidePatterns, setHidePatterns] = useState(false);
+  const [hidePatterns, setHidePatternsState] = useState(false);
+  const [hideSymbol, setHideSymbolState] = useState(false);
   const [summary, setSummary] = useState<ReplaySessionSummary | null>(null);
+  const [sessionId, setSessionIdState] = useState<string | null>(null);
+  const [sessionName, setSessionNameState] = useState('');
+  const [equityCurve, setEquityCurveState] = useState<ReplayEquityPoint[]>([]);
+  const [replayHits, setReplayHits] = useState<PatternHit[]>([]);
+  const [canRewind, setCanRewind] = useState(false);
+  const [savedSessions, setSavedSessions] = useState<ReplaySessionSummaryRow[]>([]);
 
+  const phaseRef = useRef<ReplayPhase>('off');
   const payloadRef = useRef(activePayload);
   payloadRef.current = activePayload;
+  const paperRef = useRef(paper);
+  paperRef.current = paper;
+  const activePaneRef = useRef(activePaneIdx);
+  activePaneRef.current = activePaneIdx;
   const cutRef = useRef(cutIdx);
   cutRef.current = cutIdx;
   const startRef = useRef(startIdx);
   startRef.current = startIdx;
-  const phaseRef = useRef(phase);
-  phaseRef.current = phase;
-  const paperRef = useRef(paper);
-  paperRef.current = paper;
-
+  const hidePatternsRef = useRef(hidePatterns);
+  hidePatternsRef.current = hidePatterns;
+  const hideSymbolRef = useRef(hideSymbol);
+  hideSymbolRef.current = hideSymbol;
+  const sessionIdRef = useRef<string | null>(sessionId);
+  sessionIdRef.current = sessionId;
+  const sessionNameRef = useRef(sessionName);
+  sessionNameRef.current = sessionName;
+  const equityRef = useRef<ReplayEquityPoint[]>(equityCurve);
+  equityRef.current = equityCurve;
+  const historyRef = useRef<ReplaySnapshot[]>([]);
+  const peakRef = useRef(0);
+  const sessionCreatedRef = useRef(0);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cacheRef = useRef(new Map<number, PatternHit[]>());
+  const cacheKeyRef = useRef('');
+  const pendingResumeRef = useRef<ReplaySessionRecord | null>(null);
   // Track which ticker+tf replay started on so switching tickers exits cleanly.
   const originKey = useRef<string | null>(null);
-  const currentKey = activePayload ? `${activePayload.code}|${activePayload.tf}` : null;
+  const onOpenTickerRef = useRef(options?.onOpenTicker);
+  onOpenTickerRef.current = options?.onOpenTicker;
+  const engineVersion = options?.engineVersion ?? null;
 
-  const finishReplay = useCallback((showSummaryIfActive: boolean) => {
-    setPlaying(false);
-    const wasReady = phaseRef.current === 'ready';
+  const setPhase = useCallback((next: ReplayPhase) => {
+    phaseRef.current = next;
+    setPhaseState(next);
+  }, []);
+
+  const setHidePatterns = useCallback((on: boolean) => {
+    hidePatternsRef.current = on;
+    setHidePatternsState(on);
+  }, []);
+
+  const setHideSymbol = useCallback((on: boolean) => {
+    hideSymbolRef.current = on;
+    setHideSymbolState(on);
+  }, []);
+
+  const setSessionName = useCallback((name: string) => {
+    sessionNameRef.current = name;
+    setSessionNameState(name);
+  }, []);
+
+  const applyEquity = useCallback((curve: ReplayEquityPoint[]) => {
+    equityRef.current = curve;
+    setEquityCurveState(curve);
+  }, []);
+
+  /** Builds the current session record synchronously from the latest refs. */
+  const buildRecord = useCallback((): ReplaySessionRecord | null => {
     const pl = payloadRef.current;
-    setPhase('off');
-    originKey.current = null;
-    if (!wasReady) return;
+    const sid = sessionIdRef.current;
+    if (phaseRef.current !== 'ready' || !pl || !sid || pl.bars.length === 0) return null;
+    const state = paperRef.current.getReplayState() ?? paperRef.current.state;
+    const cut = Math.max(0, Math.min(pl.bars.length - 1, cutRef.current));
+    const start = Math.max(0, Math.min(pl.bars.length - 1, startRef.current));
+    const currency = currencyForCode(pl.code);
+    const account = state.accounts[currency];
+    return {
+      id: sid,
+      name: sessionNameRef.current || defaultReplaySessionName(pl.code, pl.tf, pl.bars[start].t),
+      code: pl.code,
+      tf: pl.tf,
+      adjusted: pl.adjusted,
+      startTime: pl.bars[start].t,
+      cutTime: pl.bars[cut].t,
+      barsPlayed: Math.max(0, cut - start),
+      hidePatterns: hidePatternsRef.current,
+      hideSymbol: hideSymbolRef.current,
+      idxLongOnly: account?.idxLongOnly ?? (currency === 'IDR'),
+      respectLimits: account?.respectLimits ?? (currency === 'IDR'),
+      state,
+      equityCurve: [...equityRef.current],
+      createdAt: sessionCreatedRef.current || Date.now(),
+      updatedAt: Date.now(),
+    };
+  }, []);
 
-    const finalState = paperRef.current.endReplayWallet();
-    if (showSummaryIfActive && pl && pl.bars.length > 0) {
-      const sBar = pl.bars[Math.max(0, Math.min(pl.bars.length - 1, startRef.current))];
-      const eBar = pl.bars[Math.max(0, Math.min(pl.bars.length - 1, cutRef.current))];
-      const played = Math.max(0, cutRef.current - startRef.current);
-      if (finalState.trades.length > 0 || finalState.positions.length > 0 || played > 0) {
-        setSummary(buildReplaySummary(finalState, pl.code, sBar, eBar, played));
-      }
+  const refreshSessions = useCallback(async () => {
+    try {
+      const rows = await api.paperListReplaySessions();
+      setSavedSessions(rows);
+    } catch {
+      // ignore transient IPC failures
     }
   }, []);
+
+  const saveNow = useCallback(async (): Promise<void> => {
+    if (saveTimerRef.current !== null) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const rec = buildRecord();
+    if (!rec) return;
+    if (!(rec.barsPlayed > 0 || rec.state.trades.length > 0 || rec.state.positions.length > 0)) return;
+    try {
+      await api.paperSaveReplaySession(rec);
+    } catch {
+      return;
+    }
+    await refreshSessions();
+  }, [buildRecord, refreshSessions]);
+
+  const finishReplay = useCallback((showSummaryIfActive: boolean) => {
+    const wasReady = phaseRef.current === 'ready';
+    const pl = payloadRef.current;
+    const curve = equityRef.current;
+    const sIdx = startRef.current;
+    const cIdx = cutRef.current;
+    if (wasReady) void saveNow();
+    setPlaying(false);
+    setPhase('off');
+    originKey.current = null;
+    pendingResumeRef.current = null;
+    if (!wasReady) {
+      historyRef.current = [];
+      setCanRewind(false);
+      return;
+    }
+    const finalState = paperRef.current.endReplayWallet();
+    historyRef.current = [];
+    setCanRewind(false);
+    setReplayHits([]);
+    sessionIdRef.current = null;
+    setSessionIdState(null);
+    sessionNameRef.current = '';
+    setSessionNameState('');
+    if (showSummaryIfActive && pl && pl.bars.length > 0) {
+      const sBar = pl.bars[Math.max(0, Math.min(pl.bars.length - 1, sIdx))];
+      const eBar = pl.bars[Math.max(0, Math.min(pl.bars.length - 1, cIdx))];
+      const played = Math.max(0, cIdx - sIdx);
+      if (finalState.trades.length > 0 || finalState.positions.length > 0 || played > 0) {
+        setSummary(buildReplaySummary(finalState, pl.code, sBar, eBar, played, curve));
+      }
+    }
+    applyEquity([]);
+    peakRef.current = 0;
+  }, [saveNow, setPhase, applyEquity]);
+
+  const currentKey = activePayload ? `${activePayload.code}|${activePayload.tf}` : null;
 
   // If the user switches ticker/timeframe while in Replay, exit cleanly.
   useEffect(() => {
@@ -83,24 +257,56 @@ export function useBarReplay(
   const enterPicking = useCallback(() => {
     const pl = payloadRef.current;
     if (!pl || pl.bars.length < 3) return;
+    if (phaseRef.current === 'ready') {
+      void saveNow();
+      paperRef.current.endReplayWallet();
+      historyRef.current = [];
+      setCanRewind(false);
+      sessionIdRef.current = null;
+      setSessionIdState(null);
+      sessionNameRef.current = '';
+      setSessionNameState('');
+      applyEquity([]);
+      peakRef.current = 0;
+    }
     setPlaying(false);
-    setPane(activePaneIdx);
+    setPane(activePaneRef.current);
     originKey.current = `${pl.code}|${pl.tf}`;
+    setReplayHits([]);
     setPhase('picking');
-  }, [activePaneIdx]);
+    void refreshSessions();
+  }, [saveNow, refreshSessions, setPhase, applyEquity]);
 
   const pickBar = useCallback((logical: number) => {
     const pl = payloadRef.current;
     if (!pl || pl.bars.length < 2) return;
     const idx = clampCutIndex(logical, pl.bars.length);
-    setCutIdx(idx);
-    setStartIdx(idx);
+    startRef.current = idx;
+    cutRef.current = idx;
+    setStartIdxState(idx);
+    setCutIdxState(idx);
     setPlaying(false);
-    setPhase('ready');
-    // Start a fresh sandboxed replay wallet and reveal Paper Trading controls automatically.
+    originKey.current = `${pl.code}|${pl.tf}`;
+    const id = nextSessionId();
+    const name = defaultReplaySessionName(pl.code, pl.tf, pl.bars[idx].t);
+    sessionIdRef.current = id;
+    setSessionIdState(id);
+    sessionNameRef.current = name;
+    setSessionNameState(name);
+    sessionCreatedRef.current = Date.now();
+    historyRef.current = [];
+    setCanRewind(false);
     paperRef.current.startReplayWallet();
     paperRef.current.setEnabled(true);
-  }, []);
+    const state = paperRef.current.getReplayState() ?? paperRef.current.state;
+    const startBar = pl.bars[idx];
+    const eq = makeEquityPoint(state, pl.code, startBar, startBar, 0);
+    applyEquity([eq.point]);
+    peakRef.current = eq.peak;
+    setReplayHits([]);
+    setPane(activePaneRef.current);
+    setPhase('ready');
+  }, [applyEquity, setPhase]);
 
   const stepForward = useCallback(() => {
     const pl = payloadRef.current;
@@ -110,12 +316,50 @@ export function useBarReplay(
       setPlaying(false);
       return;
     }
+    const curState = paperRef.current.getReplayState() ?? paperRef.current.state;
+    historyRef.current = pushRewind(historyRef.current, {
+      cutIdx: cutRef.current,
+      paperState: curState,
+      equityLen: equityRef.current.length,
+    });
+    setCanRewind(true);
     cutRef.current = next;
-    setCutIdx(next);
+    setCutIdxState(next);
     const bar = pl.bars[next];
-    paperRef.current.evaluateReplayBar(pl.code, bar);
+    const prevClose = next > 0 ? pl.bars[next - 1].c : null;
+    paperRef.current.evaluateReplayBar(pl.code, bar, prevClose);
+    const state = paperRef.current.getReplayState() ?? paperRef.current.state;
+    const startBar = pl.bars[Math.max(0, Math.min(pl.bars.length - 1, startRef.current))];
+    const eq = makeEquityPoint(state, pl.code, startBar, bar, peakRef.current);
+    applyEquity([...equityRef.current, eq.point]);
+    peakRef.current = eq.peak;
     if (next >= pl.bars.length - 1) setPlaying(false);
-  }, []);
+  }, [applyEquity]);
+
+  const stepBack = useCallback(() => {
+    if (phaseRef.current !== 'ready') return;
+    const { stack, snap } = popRewind(historyRef.current);
+    if (snap === null) return;
+    setPlaying(false);
+    historyRef.current = stack;
+    setCanRewind(stack.length > 0);
+    cutRef.current = snap.cutIdx;
+    setCutIdxState(snap.cutIdx);
+    paperRef.current.restoreReplayWallet(snap.paperState);
+    const trimmed = equityRef.current.slice(0, Math.max(0, snap.equityLen));
+    applyEquity(trimmed);
+    const pl = payloadRef.current;
+    peakRef.current = pl ? peakOfCurve(trimmed, snap.paperState, pl.code) : 0;
+  }, [applyEquity]);
+
+  const jumpToDate = useCallback((ymd: number) => {
+    if (!Number.isFinite(ymd)) return;
+    const pl = payloadRef.current;
+    if (!pl || pl.bars.length < 2) return;
+    if (phaseRef.current === 'ready') void saveNow();
+    const idx = findBarIndexAtOrBefore(pl.bars, ymd);
+    pickBar(idx);
+  }, [pickBar, saveNow]);
 
   const togglePlay = useCallback(() => {
     const pl = payloadRef.current;
@@ -132,7 +376,7 @@ export function useBarReplay(
     return () => clearInterval(id);
   }, [playing, phase, speed, stepForward]);
 
-  // Keyboard shortcuts during Replay: Space (play/pause), ArrowRight (step), Esc (cancel picking / pause).
+  // Keyboard shortcuts during Replay: Space (play/pause), ArrowRight (step), ArrowLeft (rewind), Esc (cancel/pause).
   useEffect(() => {
     if (phase === 'off') return;
     const onKey = (e: KeyboardEvent) => {
@@ -153,11 +397,165 @@ export function useBarReplay(
         e.preventDefault();
         setPlaying(false);
         stepForward();
+      } else if (phase === 'ready' && e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setPlaying(false);
+        stepBack();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [phase, playing, finishReplay, togglePlay, stepForward]);
+  }, [phase, playing, finishReplay, togglePlay, stepForward, stepBack]);
+
+  // Debounced 600 ms auto-save while a replay session is active and has activity.
+  useEffect(() => {
+    if (phase !== 'ready' || sessionId === null) return;
+    if (saveTimerRef.current !== null) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      saveTimerRef.current = null;
+      void saveNow();
+    }, AUTOSAVE_DEBOUNCE_MS);
+    return () => {
+      if (saveTimerRef.current !== null) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+    };
+  }, [phase, sessionId, sessionName, cutIdx, paper.state, equityCurve, hidePatterns, hideSymbol, saveNow]);
+
+  // Zero-lookahead pattern scan over bars.slice(0, cutIdx + 1) with a 64-entry LRU cache keyed by cutIdx.
+  useEffect(() => {
+    if (phase !== 'ready' || hidePatterns) {
+      setReplayHits([]);
+      return;
+    }
+    const pl = activePayload;
+    if (!pl || pl.bars.length === 0) return;
+    const scope = `${pl.code}|${pl.tf}|${engineVersion ?? ''}`;
+    if (scope !== cacheKeyRef.current) {
+      cacheKeyRef.current = scope;
+      cacheRef.current.clear();
+      setReplayHits([]);
+    }
+    const cached = cacheRef.current.get(cutIdx);
+    if (cached !== undefined) {
+      cacheRef.current.delete(cutIdx);
+      cacheRef.current.set(cutIdx, cached);
+      setReplayHits(cached);
+      return;
+    }
+    const bars = pl.bars.slice(0, cutIdx + 1);
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const run = () => {
+      api.scanReplayBars(bars).then(hits => {
+        if (cancelled) return;
+        const cache = cacheRef.current;
+        cache.delete(cutIdx);
+        cache.set(cutIdx, hits);
+        if (cache.size > CACHE_MAX) {
+          const oldest = cache.keys().next().value;
+          if (oldest !== undefined) cache.delete(oldest);
+        }
+        setReplayHits(hits);
+      }, () => {
+        // Keep the previous bar's hits (or []) while a scan fails/in flight — never payload.hits.
+      });
+    };
+    if (playing) timer = setTimeout(run, REWIND_HOLD_MS);
+    else run();
+    return () => {
+      cancelled = true;
+      if (timer !== null) clearTimeout(timer);
+    };
+  }, [phase, hidePatterns, cutIdx, activePayload, engineVersion, playing]);
+
+  const applyResumeRecord = useCallback((record: ReplaySessionRecord, pl: ChartPayload) => {
+    if (pl.bars.length === 0) return;
+    const start = Math.max(0, Math.min(pl.bars.length - 1, resolveReplayBarIndex(pl.bars, record.startTime)));
+    const cut = Math.max(0, Math.min(pl.bars.length - 1, resolveReplayBarIndex(pl.bars, record.cutTime)));
+    const currency = currencyForCode(pl.code);
+    const baseAccount = record.state.accounts[currency];
+    const state: PaperState = {
+      ...record.state,
+      accounts: {
+        ...record.state.accounts,
+        [currency]: {
+          ...baseAccount,
+          idxLongOnly: record.idxLongOnly,
+          respectLimits: record.respectLimits,
+        },
+      },
+    };
+    startRef.current = start;
+    cutRef.current = cut;
+    setStartIdxState(start);
+    setCutIdxState(cut);
+    originKey.current = `${pl.code}|${pl.tf}`;
+    sessionIdRef.current = record.id;
+    setSessionIdState(record.id);
+    sessionNameRef.current = record.name;
+    setSessionNameState(record.name);
+    sessionCreatedRef.current = record.createdAt || Date.now();
+    hidePatternsRef.current = record.hidePatterns;
+    setHidePatternsState(record.hidePatterns);
+    hideSymbolRef.current = record.hideSymbol;
+    setHideSymbolState(record.hideSymbol);
+    const curve = Array.isArray(record.equityCurve) ? [...record.equityCurve] : [];
+    applyEquity(curve);
+    peakRef.current = peakOfCurve(curve, state, pl.code);
+    historyRef.current = [];
+    setCanRewind(false);
+    paperRef.current.restoreReplayWallet(state);
+    paperRef.current.setEnabled(true);
+    setReplayHits([]);
+    setPlaying(false);
+    setPane(activePaneRef.current);
+    setPhase('ready');
+  }, [applyEquity, setPhase]);
+
+  // Applies a cross-ticker/timeframe resume once its chart payload loads.
+  useEffect(() => {
+    const rec = pendingResumeRef.current;
+    if (!rec || !activePayload) return;
+    if (activePayload.code === rec.code && activePayload.tf === rec.tf) {
+      pendingResumeRef.current = null;
+      applyResumeRecord(rec, activePayload);
+    }
+  }, [activePayload, applyResumeRecord]);
+
+  const resumeSession = useCallback(async (id: string) => {
+    if (typeof id !== 'string' || id.trim() === '') return;
+    let rec: ReplaySessionRecord | null;
+    try {
+      rec = await api.paperLoadReplaySession(id.trim());
+    } catch {
+      return;
+    }
+    if (!rec) return;
+    const pl = payloadRef.current;
+    if (pl && pl.code === rec.code && pl.tf === rec.tf) {
+      if (phaseRef.current === 'ready') void saveNow();
+      applyResumeRecord(rec, pl);
+      return;
+    }
+    if (phaseRef.current === 'ready') finishReplay(false);
+    pendingResumeRef.current = rec;
+    onOpenTickerRef.current?.(rec.code, rec.tf);
+  }, [applyResumeRecord, finishReplay, saveNow]);
+
+  const deleteSession = useCallback(async (id: string) => {
+    try {
+      await api.paperDeleteReplaySession(id);
+    } catch {
+      return;
+    }
+    if (sessionIdRef.current === id) {
+      sessionIdRef.current = null;
+      setSessionIdState(null);
+    }
+    await refreshSessions();
+  }, [refreshSessions]);
 
   return {
     phase,
@@ -167,13 +565,27 @@ export function useBarReplay(
     playing,
     speed,
     hidePatterns,
+    hideSymbol,
     summary,
+    sessionId,
+    sessionName,
+    canRewind,
+    replayHits,
+    equityCurve,
+    savedSessions,
     enterPicking,
     pickBar,
     stepForward,
+    stepBack,
+    jumpToDate,
     togglePlay,
     setSpeed,
     setHidePatterns,
+    setHideSymbol,
+    setSessionName,
+    refreshSessions,
+    resumeSession,
+    deleteSession,
     exitReplay: useCallback(() => finishReplay(true), [finishReplay]),
     dismissSummary: useCallback(() => setSummary(null), []),
   };

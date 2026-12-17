@@ -176,7 +176,10 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
 
   // Paper Trading (Live persisted wallet + sandboxed Replay wallet) & interactive Bar Replay.
   const paper = usePaperTrading(version);
-  const replay = useBarReplay(state.active, rawPayload, paper);
+  const replay = useBarReplay(state.active, rawPayload, paper, {
+    onOpenTicker: (c, t) => open(c, t),
+    engineVersion,
+  });
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
@@ -261,13 +264,13 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
       const raw = loads[i].loaded?.payload ?? null;
       if (!raw) return null;
       if (replay.phase === 'ready' && replay.pane === i) {
-        return slicePayloadForReplay(raw, replay.cutIdx, replay.hidePatterns);
+        return slicePayloadForReplay(raw, replay.cutIdx, replay.hidePatterns, replay.replayHits);
       }
       const key = bareCode(raw.code).toUpperCase();
       const q = liveQuotes[key];
       return withLiveBook(q ? applyLiveQuoteToPayload(raw, q, Date.now()) : raw, bookReadings[key], liveBooks[key]);
     }),
-    [loads, state.panes, replay.phase, replay.pane, replay.cutIdx, replay.hidePatterns, liveQuotes, bookReadings, liveBooks, tick],
+    [loads, state.panes, replay.phase, replay.pane, replay.cutIdx, replay.hidePatterns, replay.replayHits, liveQuotes, bookReadings, liveBooks, tick],
   );
   const payload = panePayloads[state.active];
 

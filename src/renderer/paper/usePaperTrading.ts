@@ -3,17 +3,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   cancelPendingOrder, closePosition, createEmptyPaperState, modifyPendingOrder, placeOrder, resetAccount, updateBrackets,
+  updateTradeJournal as updateTradeJournalEngine,
 } from '../../shared/paper-engine';
-import { laterKey } from '../../shared/bar-time';
+import { barLabel, laterKey } from '../../shared/bar-time';
 import { evaluateBars, planLiveEvaluation, seenKey, type LiveView, type OhlcBar } from '../../shared/paper-eval';
+import { IDX_DEFAULT_BUY_BPS, IDX_DEFAULT_SELL_BPS } from '../../shared/idx-rules';
 import { defaultOrderAmount, fmtPaperMoney, fmtPaperQty, unitOptionsForMarket } from '../../shared/paper-sizing';
 import { activePaperCount } from '../../shared/paper-stats';
 import type { Market } from '../../shared/markets';
 import { marketOf } from '../../shared/markets';
 import type { PaperEvalResponse } from '../../shared/ipc';
-import type {
-  ClosePositionRequest, ModifyOrderRequest, OrderSide, PaperCurrency, PaperFillEvent, PaperState, PendingOrderType,
-  PlaceOrderRequest, ResetAccountRequest, SizeUnit, UpdateBracketsRequest,
+import {
+  DEFAULT_PAPER_BALANCE, DEFAULT_PAPER_FEE_BPS,
+  type ClosePositionRequest, type ModifyOrderRequest, type OrderSide, type PaperCurrency, type PaperFillEvent, type PaperState,
+  type PendingOrderType, type PlaceOrderRequest, type ResetAccountRequest, type SizeUnit, type UpdateBracketsRequest,
 } from '../../shared/paper';
 import { api } from '../api';
 import { errorText, fmtPrice } from '../format';
@@ -22,6 +25,45 @@ import { readStorage, writeStorage } from '../storage';
 const PAPER_ENABLED_KEY = 'idx-chart.paper.enabled';
 const PAPER_DRAWER_KEY = 'idx-chart.paper.drawer';
 const PAPER_SIZES_KEY = 'idx-chart.paper.sizes.v1';
+const REPLAY_PRESET_KEY = 'idx-chart.paper.replay-preset.v1';
+
+export type ReplayWalletOptions = {
+  initialBalance?: Partial<Record<PaperCurrency, number>>;
+  buyFeeBps?: number;
+  sellFeeBps?: number;
+  idxLongOnly?: boolean;
+  respectLimits?: boolean;
+};
+
+type ReplayPreset = {
+  buyFeeBps?: number;
+  sellFeeBps?: number;
+  idxLongOnly?: boolean;
+  respectLimits?: boolean;
+  startingBalance?: number;
+};
+
+function readReplayPreset(): ReplayPreset {
+  const raw = readStorage(REPLAY_PRESET_KEY);
+  if (!raw) return {};
+  try {
+    const p = JSON.parse(raw) as Record<string, unknown>;
+    const out: ReplayPreset = {};
+    if (typeof p.buyFeeBps === 'number' && Number.isFinite(p.buyFeeBps) && p.buyFeeBps >= 0) out.buyFeeBps = p.buyFeeBps;
+    if (typeof p.sellFeeBps === 'number' && Number.isFinite(p.sellFeeBps) && p.sellFeeBps >= 0) out.sellFeeBps = p.sellFeeBps;
+    if (typeof p.idxLongOnly === 'boolean') out.idxLongOnly = p.idxLongOnly;
+    if (typeof p.respectLimits === 'boolean') out.respectLimits = p.respectLimits;
+    if (typeof p.startingBalance === 'number' && Number.isFinite(p.startingBalance) && p.startingBalance > 0) out.startingBalance = p.startingBalance;
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeReplayPreset(patch: ReplayPreset): void {
+  const next = { ...readReplayPreset(), ...patch };
+  writeStorage(REPLAY_PRESET_KEY, JSON.stringify(next));
+}
 
 export type OrderSizePrefs = Record<Market, { amount: string; unit: SizeUnit }>;
 
@@ -54,6 +96,15 @@ function loadSizePrefs(): OrderSizePrefs {
 export function formatFillNotice(ev: PaperFillEvent, currency: PaperCurrency): string {
   const qty = fmtPaperQty(ev.qty, ev.code);
   const px = fmtPrice(ev.price);
+  if (ev.kind === 'blocked') {
+    const reason = ev.lockReason === 'arb_locked' ? 'locked ARB'
+      : ev.lockReason === 'ara_locked' ? 'locked ARA'
+        : ev.lockReason === 'zero_volume' ? 'zero volume' : 'fill locked';
+    const what = ev.side === 'long' || ev.side === 'short'
+      ? 'Stop Loss / Take Profit deferred'
+      : `${ev.side === 'buy' ? 'Buy' : 'Sell'} order deferred`;
+    return `${ev.code} ${reason} on ${barLabel(ev.barTime)} — ${what}`;
+  }
   if (ev.kind === 'sl' || ev.kind === 'tp') {
     const label = ev.kind === 'sl' ? 'Stop Loss' : 'Take Profit';
     const pnl = ev.netPnl !== undefined ? ` (${fmtPaperMoney(ev.netPnl, currency, true)})` : '';
@@ -101,9 +152,16 @@ export type PaperController = {
   /** Live-mode evaluation of what a pane shows, live quote included; called whenever that changes. */
   evaluateLiveBars(view: LiveView): void;
   /** Replay-mode helpers called by useBarReplay. */
-  startReplayWallet(initialBalance?: Partial<Record<PaperCurrency, number>>): void;
-  evaluateReplayBar(code: string, bar: OhlcBar): PaperFillEvent[];
+  startReplayWallet(opts?: ReplayWalletOptions): void;
+  restoreReplayWallet(state: PaperState): void;
+  /** Current sandboxed replay wallet synchronously (null when not replaying). */
+  getReplayState(): PaperState | null;
+  evaluateReplayBar(code: string, bar: OhlcBar, prevClose?: number | null): PaperFillEvent[];
   endReplayWallet(): PaperState;
+  updateTradeJournal(tradeId: string, patch: { tags?: string[]; note?: string }): Promise<void>;
+  updateReplaySettings(patch: {
+    buyFeeBps?: number; sellFeeBps?: number; idxLongOnly?: boolean; respectLimits?: boolean; startingBalance?: number;
+  }): void;
 };
 
 export function usePaperTrading(syncVersion: string): PaperController {
@@ -191,10 +249,19 @@ export function usePaperTrading(syncVersion: string): PaperController {
     return view === undefined ? {} : { seenAt: viewSeenAt(view) };
   }, []);
 
+  /** Applies an immutable replay-wallet transition synchronously to the ref and React state. */
+  const updateReplay = useCallback((fn: (cur: PaperState) => PaperState): void => {
+    const cur = replayRef.current;
+    if (cur === null) return;
+    const next = fn(cur);
+    replayRef.current = next;
+    setReplayState(next);
+  }, []);
+
   const placeOrderAction = useCallback(async (req: PlaceOrderRequest) => {
     try {
       if (replayRef.current !== null) {
-        setReplayState(prev => (prev ? placeOrder(prev, req) : prev));
+        updateReplay(prev => placeOrder(prev, req));
         return;
       }
       const snap = await api.paperPlaceOrder({ ...req, ...seenAtOf(req.code) });
@@ -203,7 +270,7 @@ export function usePaperTrading(syncVersion: string): PaperController {
     } catch (e) {
       showNotice('error', errorText(e));
     }
-  }, [showNotice]);
+  }, [showNotice, updateReplay]);
 
   const placeQuickPending = useCallback(async (params: {
     code: string; side: OrderSide; orderType: PendingOrderType; qty: number; price: number; currentPrice: number; barTime: number;
@@ -222,7 +289,7 @@ export function usePaperTrading(syncVersion: string): PaperController {
   const updateBracketsAction = useCallback(async (req: UpdateBracketsRequest & { currentPrice?: number }) => {
     try {
       if (replayRef.current !== null) {
-        setReplayState(prev => (prev ? updateBrackets(prev, req, req.currentPrice) : prev));
+        updateReplay(prev => updateBrackets(prev, req, req.currentPrice));
         return;
       }
       const snap = await api.paperUpdateBrackets({ ...req, ...seenAtOf(req.code) });
@@ -231,12 +298,12 @@ export function usePaperTrading(syncVersion: string): PaperController {
     } catch (e) {
       showNotice('error', errorText(e));
     }
-  }, [showNotice]);
+  }, [showNotice, updateReplay]);
 
   const closePositionAction = useCallback(async (req: ClosePositionRequest) => {
     try {
       if (replayRef.current !== null) {
-        setReplayState(prev => (prev ? closePosition(prev, req) : prev));
+        updateReplay(prev => closePosition(prev, req));
         return;
       }
       const snap = await api.paperClosePosition(req);
@@ -245,12 +312,12 @@ export function usePaperTrading(syncVersion: string): PaperController {
     } catch (e) {
       showNotice('error', errorText(e));
     }
-  }, [showNotice]);
+  }, [showNotice, updateReplay]);
 
   const modifyOrderAction = useCallback(async (req: ModifyOrderRequest & { currentPrice?: number }) => {
     try {
       if (replayRef.current !== null) {
-        setReplayState(prev => (prev ? modifyPendingOrder(prev, req, req.currentPrice) : prev));
+        updateReplay(prev => modifyPendingOrder(prev, req, req.currentPrice));
         return;
       }
       const snap = await api.paperModifyOrder({ ...req, ...seenAtOf(liveRef.current.orders.find(o => o.id === req.id)?.code) });
@@ -259,12 +326,12 @@ export function usePaperTrading(syncVersion: string): PaperController {
     } catch (e) {
       showNotice('error', errorText(e));
     }
-  }, [showNotice]);
+  }, [showNotice, updateReplay]);
 
   const cancelOrderAction = useCallback(async (id: string) => {
     try {
       if (replayRef.current !== null) {
-        setReplayState(prev => (prev ? cancelPendingOrder(prev, id) : prev));
+        updateReplay(prev => cancelPendingOrder(prev, id));
         return;
       }
       const snap = await api.paperCancelOrder(id);
@@ -273,12 +340,12 @@ export function usePaperTrading(syncVersion: string): PaperController {
     } catch (e) {
       showNotice('error', errorText(e));
     }
-  }, [showNotice]);
+  }, [showNotice, updateReplay]);
 
   const resetAccountAction = useCallback(async (req: ResetAccountRequest) => {
     try {
       if (replayRef.current !== null) {
-        setReplayState(prev => (prev ? resetAccount(prev, req) : prev));
+        updateReplay(prev => resetAccount(prev, req));
         return;
       }
       const snap = await api.paperResetAccount(req);
@@ -288,7 +355,7 @@ export function usePaperTrading(syncVersion: string): PaperController {
     } catch (e) {
       showNotice('error', errorText(e));
     }
-  }, [showNotice]);
+  }, [showNotice, updateReplay]);
 
   const takeEvaluation = useCallback((res: PaperEvalResponse) => {
     setLiveState(res.state);
@@ -315,27 +382,60 @@ export function usePaperTrading(syncVersion: string): PaperController {
     });
   }, [takeEvaluation]);
 
-  const startReplayWallet = useCallback((initialBalance?: Partial<Record<PaperCurrency, number>>) => {
+  const startReplayWallet = useCallback((opts?: ReplayWalletOptions) => {
+    const rawOpts = opts as (ReplayWalletOptions & Partial<Record<PaperCurrency, number>>) | undefined;
+    const legacyInitial = rawOpts && (typeof rawOpts.IDR === 'number' || typeof rawOpts.USD === 'number')
+      ? { IDR: rawOpts.IDR, USD: rawOpts.USD }
+      : undefined;
+    const initial = opts?.initialBalance ?? legacyInitial;
+    const preset = readReplayPreset();
     const fresh = createEmptyPaperState();
-    if (initialBalance?.IDR) {
-      fresh.accounts.IDR.startingBalance = initialBalance.IDR;
-      fresh.accounts.IDR.balance = initialBalance.IDR;
+    const buy = opts?.buyFeeBps ?? preset.buyFeeBps ?? IDX_DEFAULT_BUY_BPS;
+    const sell = opts?.sellFeeBps ?? preset.sellFeeBps ?? IDX_DEFAULT_SELL_BPS;
+    const idxLongOnly = opts?.idxLongOnly ?? preset.idxLongOnly ?? true;
+    const respectLimits = opts?.respectLimits ?? preset.respectLimits ?? true;
+    fresh.accounts.IDR = {
+      ...fresh.accounts.IDR,
+      feeBps: buy,
+      sellFeeBps: sell,
+      idxLongOnly,
+      respectLimits,
+    };
+    fresh.accounts.USD = {
+      ...fresh.accounts.USD,
+      feeBps: DEFAULT_PAPER_FEE_BPS.USD.buy,
+      sellFeeBps: DEFAULT_PAPER_FEE_BPS.USD.sell,
+      idxLongOnly: false,
+      respectLimits: false,
+    };
+    const idrStart = initial?.IDR ?? preset.startingBalance;
+    if (idrStart !== undefined && Number.isFinite(idrStart) && idrStart > 0) {
+      fresh.accounts.IDR.startingBalance = idrStart;
+      fresh.accounts.IDR.balance = idrStart;
     }
-    if (initialBalance?.USD) {
-      fresh.accounts.USD.startingBalance = initialBalance.USD;
-      fresh.accounts.USD.balance = initialBalance.USD;
+    const usdStart = initial?.USD;
+    if (usdStart !== undefined && Number.isFinite(usdStart) && usdStart > 0) {
+      fresh.accounts.USD.startingBalance = usdStart;
+      fresh.accounts.USD.balance = usdStart;
     }
-    // Preserve live wallet fee setting for realism in replay.
-    fresh.accounts.IDR.feeBps = liveRef.current.accounts.IDR.feeBps;
-    fresh.accounts.USD.feeBps = liveRef.current.accounts.USD.feeBps;
     replayRef.current = fresh;
     setReplayState(fresh);
   }, []);
 
-  const evaluateReplayBar = useCallback((code: string, bar: OhlcBar): PaperFillEvent[] => {
+  const restoreReplayWallet = useCallback((state: PaperState) => {
+    replayRef.current = state;
+    setReplayState(state);
+  }, []);
+
+  const getReplayState = useCallback((): PaperState | null => replayRef.current, []);
+
+  const evaluateReplayBar = useCallback((code: string, bar: OhlcBar, prevClose?: number | null): PaperFillEvent[] => {
     const cur = replayRef.current;
     if (!cur) return [];
-    const { state: next, events } = evaluateBars(cur, code, [bar]);
+    const evalBar: OhlcBar = prevClose !== undefined && prevClose !== null && Number.isFinite(prevClose) && prevClose > 0
+      ? { ...bar, prevClose }
+      : bar;
+    const { state: next, events } = evaluateBars(cur, code, [evalBar]);
     if (next !== cur) {
       replayRef.current = next;
       setReplayState(next);
@@ -352,6 +452,51 @@ export function usePaperTrading(syncVersion: string): PaperController {
     replayRef.current = null;
     setReplayState(null);
     return snap;
+  }, []);
+
+  const updateTradeJournalAction = useCallback(async (tradeId: string, patch: { tags?: string[]; note?: string }) => {
+    try {
+      if (replayRef.current !== null) {
+        updateReplay(prev => updateTradeJournalEngine(prev, tradeId, patch));
+        return;
+      }
+      const snap = await api.paperUpdateTradeJournal(tradeId, patch);
+      setLiveState(snap.state);
+      setStoredMarks(snap.markPrices);
+    } catch (e) {
+      showNotice('error', errorText(e));
+    }
+  }, [showNotice, updateReplay]);
+
+  const updateReplaySettings = useCallback((patch: {
+    buyFeeBps?: number; sellFeeBps?: number; idxLongOnly?: boolean; respectLimits?: boolean; startingBalance?: number;
+  }) => {
+    const clean: ReplayPreset = {};
+    if (patch.buyFeeBps !== undefined && Number.isFinite(patch.buyFeeBps) && patch.buyFeeBps >= 0) clean.buyFeeBps = patch.buyFeeBps;
+    if (patch.sellFeeBps !== undefined && Number.isFinite(patch.sellFeeBps) && patch.sellFeeBps >= 0) clean.sellFeeBps = patch.sellFeeBps;
+    if (patch.idxLongOnly !== undefined) clean.idxLongOnly = patch.idxLongOnly;
+    if (patch.respectLimits !== undefined) clean.respectLimits = patch.respectLimits;
+    if (patch.startingBalance !== undefined && Number.isFinite(patch.startingBalance) && patch.startingBalance > 0) {
+      clean.startingBalance = patch.startingBalance;
+    }
+    if (Object.keys(clean).length === 0) return;
+    writeReplayPreset(clean);
+    const cur = replayRef.current;
+    if (!cur) return;
+    const idr = cur.accounts.IDR;
+    const nextIdr = { ...idr, updatedAt: Date.now() };
+    if (clean.buyFeeBps !== undefined) nextIdr.feeBps = clean.buyFeeBps;
+    if (clean.sellFeeBps !== undefined) nextIdr.sellFeeBps = clean.sellFeeBps;
+    if (clean.idxLongOnly !== undefined) nextIdr.idxLongOnly = clean.idxLongOnly;
+    if (clean.respectLimits !== undefined) nextIdr.respectLimits = clean.respectLimits;
+    if (clean.startingBalance !== undefined) {
+      const delta = clean.startingBalance - idr.startingBalance;
+      nextIdr.startingBalance = clean.startingBalance;
+      nextIdr.balance = idr.balance + delta;
+    }
+    const next: PaperState = { ...cur, accounts: { ...cur.accounts, IDR: nextIdr } };
+    replayRef.current = next;
+    setReplayState(next);
   }, []);
 
   const isReplay = replayState !== null;
@@ -381,7 +526,11 @@ export function usePaperTrading(syncVersion: string): PaperController {
     resetAccount: resetAccountAction,
     evaluateLiveBars,
     startReplayWallet,
+    restoreReplayWallet,
+    getReplayState,
     evaluateReplayBar,
     endReplayWallet,
+    updateTradeJournal: updateTradeJournalAction,
+    updateReplaySettings,
   };
 }
