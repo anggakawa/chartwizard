@@ -1,120 +1,128 @@
-// Main-process paper-trading service: combines SQLite persistence with the pure engine in src/paper/.
-import {
-  cancelPendingOrder,
-  closePosition,
-  modifyPendingOrder,
-  placeOrder,
-  resetAccount,
-  updateBrackets,
-} from '../../shared/paper-engine';
-import { evaluateBars } from '../../shared/paper-eval';
+// Compatibility façade for the original paper-trading service. The real implementation is the v2 trading engine in
+// src/main/trading/service.ts; these wrappers keep older call sites and tests working with the market DB plus the sibling
+// journal DB.
 import type {
   ClosePositionRequest,
   EvaluateBarsRequest,
   ModifyOrderRequest,
+  PaperCurrency,
   PaperFillEvent,
-  PaperState,
   PlaceOrderRequest,
   ResetAccountRequest,
   UpdateBracketsRequest,
 } from '../../shared/paper';
-import { getBars } from '../db/bars';
+import type { PaperEvalResponse, PaperSnapshot } from '../../shared/ipc';
+import type { TradingBook } from '../../shared/trading/types';
+import type { CreatePaperBookInput, PaperBookSettingsPatch } from '../../shared/trading/views';
+import { dirname, join } from 'node:path';
+import { openJournalDb } from '../db/journal';
 import type { Db } from '../db/open';
-import { activePaperCodes, latestPaperBarDate, latestPaperMarkPrices, readPaperState, writePaperState } from '../db/paper';
+import { journalDbFor } from '../trading/context';
+import * as v2 from '../trading/service';
 
-export type PaperSnapshot = {
-  state: PaperState;
-  /** Latest stored adjusted closes for every open position's ticker, so the Trade Drawer shows live equity immediately. */
-  markPrices: Record<string, number>;
-};
-
-export type PaperEvalResponse = PaperSnapshot & {
-  events: PaperFillEvent[];
-};
-
-function snapshot(db: Db, state: PaperState): PaperSnapshot {
-  const codes = [...new Set([...state.positions.map(p => p.code), ...state.orders.map(o => o.code)])];
-  return { state, markPrices: latestPaperMarkPrices(db, codes) };
-}
-
-export function getPaperSnapshot(db: Db, nowMs = Date.now()): PaperSnapshot {
-  const state = readPaperState(db, nowMs);
-  return snapshot(db, state);
-}
-
-export function placePaperOrder(db: Db, req: PlaceOrderRequest, nowMs = Date.now()): PaperSnapshot {
-  const cur = readPaperState(db, nowMs);
-  const next = placeOrder(cur, req, { nowMs });
-  writePaperState(db, next);
-  return snapshot(db, next);
-}
-
-export function updatePaperBrackets(db: Db, req: UpdateBracketsRequest, currentPrice?: number, nowMs = Date.now()): PaperSnapshot {
-  const cur = readPaperState(db, nowMs);
-  // With no chart of the ticker open, the price the bracket was set against is that of its latest stored bar.
-  const next = updateBrackets(cur, { ...req, seenAt: req.seenAt ?? latestPaperBarDate(db, req.code) }, currentPrice);
-  writePaperState(db, next);
-  return snapshot(db, next);
-}
-
-export function closePaperPosition(db: Db, req: ClosePositionRequest, nowMs = Date.now()): PaperSnapshot {
-  const cur = readPaperState(db, nowMs);
-  const next = closePosition(cur, req, { nowMs });
-  writePaperState(db, next);
-  return snapshot(db, next);
-}
-
-export function modifyPaperOrder(db: Db, req: ModifyOrderRequest, currentPrice?: number, nowMs = Date.now()): PaperSnapshot {
-  const cur = readPaperState(db, nowMs);
-  const code = cur.orders.find(o => o.id === req.id)?.code;
-  const seenAt = req.seenAt ?? (code === undefined ? undefined : latestPaperBarDate(db, code));
-  const next = modifyPendingOrder(cur, { ...req, seenAt }, currentPrice);
-  writePaperState(db, next);
-  return snapshot(db, next);
-}
-
-export function cancelPaperOrder(db: Db, id: string, nowMs = Date.now()): PaperSnapshot {
-  const cur = readPaperState(db, nowMs);
-  const next = cancelPendingOrder(cur, id);
-  writePaperState(db, next);
-  return snapshot(db, next);
-}
-
-export function resetPaperAccount(db: Db, req: ResetAccountRequest, nowMs = Date.now()): PaperSnapshot {
-  const cur = readPaperState(db, nowMs);
-  const next = resetAccount(cur, req, nowMs);
-  writePaperState(db, next);
-  return snapshot(db, next);
-}
-
-/** Evaluates a chart's bars and latest price for one ticker against its live paper position/orders. */
-export function evaluatePaperTicker(db: Db, req: EvaluateBarsRequest, nowMs = Date.now()): PaperEvalResponse {
-  const cur = readPaperState(db, nowMs);
-  const { state: next, events } = evaluateBars(cur, req.code, req.bars, { nowMs, settledBefore: req.settledBefore, seenAt: req.seenAt });
-  if (next !== cur) writePaperState(db, next);
-  return { ...snapshot(db, next), events };
-}
+export type { PaperEvalResponse, PaperSnapshot } from '../../shared/ipc';
 
 /**
- * Post-sync sweep across every ticker that currently holds an open live paper position or pending order.
- * Reads each ticker's stored adjusted bars (including today's live bar) and persists any triggered fills.
+ * Runs `fn` against a journal DB. An explicit journal stays open (production passes the one opened at startup). Without
+ * one, a file-backed market DB gets a short-lived sibling journal for the call, so nothing keeps the file locked after the
+ * market connection closes; an in-memory market DB gets one attached in-memory journal for that connection's lifetime.
  */
-export function evaluateOpenPaperTickers(db: Db, nowMs = Date.now()): PaperFillEvent[] {
-  const codes = activePaperCodes(db);
-  if (codes.length === 0) return [];
-  let cur = readPaperState(db, nowMs);
-  const allEvents: PaperFillEvent[] = [];
-  let changed = false;
-  for (const code of codes) {
-    const bars = getBars(db, code, { adjusted: true });
-    if (bars.length === 0) continue;
-    const { state: next, events } = evaluateBars(cur, code, bars, { nowMs });
-    if (next !== cur) {
-      cur = next;
-      changed = true;
+function withJournal<T>(db: Db, journalDb: Db | null | undefined, fn: (journal: Db) => T): T {
+  if (journalDb !== undefined && journalDb !== null) return fn(journalDb);
+  const name = db.name;
+  if (name && name !== ':memory:') {
+    const journal = openJournalDb(join(dirname(name), 'journal.sqlite'));
+    try {
+      return fn(journal);
+    } finally {
+      journal.close();
     }
-    if (events.length > 0) allEvents.push(...events);
   }
-  if (changed) writePaperState(db, cur);
-  return allEvents;
+  return fn(journalDbFor(db));
 }
+
+export function getPaperSnapshotFor(db: Db, nowMs = Date.now(), journalDb?: Db | null): PaperSnapshot {
+  return withJournal(db, journalDb, j => v2.getPaperSnapshot({ marketDb: db, journalDb: j }, nowMs));
+}
+
+export function placePaperOrderFor(db: Db, req: PlaceOrderRequest, nowMs = Date.now(), journalDb?: Db | null): PaperSnapshot {
+  return withJournal(db, journalDb, j => v2.placePaperOrder({ marketDb: db, journalDb: j }, req, nowMs));
+}
+
+export function updatePaperBracketsFor(
+  db: Db, req: UpdateBracketsRequest, currentPrice?: number, nowMs = Date.now(), journalDb?: Db | null,
+): PaperSnapshot {
+  return withJournal(db, journalDb, j => v2.updatePaperBrackets({ marketDb: db, journalDb: j }, req, currentPrice, nowMs));
+}
+
+export function closePaperPositionFor(db: Db, req: ClosePositionRequest, nowMs = Date.now(), journalDb?: Db | null): PaperSnapshot {
+  return withJournal(db, journalDb, j => v2.closePaperPosition({ marketDb: db, journalDb: j }, req, nowMs));
+}
+
+export function modifyPaperOrderFor(
+  db: Db, req: ModifyOrderRequest, currentPrice?: number, nowMs = Date.now(), journalDb?: Db | null,
+): PaperSnapshot {
+  return withJournal(db, journalDb, j => v2.modifyPaperOrder({ marketDb: db, journalDb: j }, req, currentPrice, nowMs));
+}
+
+export function cancelPaperOrderFor(db: Db, id: string, nowMs = Date.now(), journalDb?: Db | null): PaperSnapshot {
+  return withJournal(db, journalDb, j => v2.cancelPaperOrder({ marketDb: db, journalDb: j }, id, nowMs));
+}
+
+export function resetPaperAccountFor(db: Db, req: ResetAccountRequest, nowMs = Date.now(), journalDb?: Db | null): PaperSnapshot {
+  return withJournal(db, journalDb, j => v2.resetPaperAccount({ marketDb: db, journalDb: j }, req, nowMs));
+}
+
+export function evaluatePaperTickerFor(db: Db, req: EvaluateBarsRequest, nowMs = Date.now(), journalDb?: Db | null): PaperEvalResponse {
+  return withJournal(db, journalDb, j => v2.evaluatePaperTicker({ marketDb: db, journalDb: j }, req, nowMs));
+}
+
+export function evaluateOpenPaperTickersFor(db: Db, nowMs = Date.now(), journalDb?: Db | null): PaperFillEvent[] {
+  return withJournal(db, journalDb, j => v2.evaluateOpenPaperTickers({ marketDb: db, journalDb: j }, nowMs));
+}
+
+export function updatePaperBookSettingsFor(
+  db: Db, patch: PaperBookSettingsPatch, nowMs = Date.now(), journalDb?: Db | null,
+): PaperSnapshot {
+  return withJournal(db, journalDb, j => v2.updatePaperBookSettings({ marketDb: db, journalDb: j }, patch, nowMs));
+}
+
+export function createPaperBookFor(
+  db: Db, input: CreatePaperBookInput, nowMs = Date.now(), journalDb?: Db | null,
+): PaperSnapshot {
+  return withJournal(db, journalDb, j => v2.createPaperBook({ marketDb: db, journalDb: j }, input, nowMs));
+}
+
+export function activatePaperBookFor(db: Db, id: string, nowMs = Date.now(), journalDb?: Db | null): PaperSnapshot {
+  return withJournal(db, journalDb, j => v2.activatePaperBook({ marketDb: db, journalDb: j }, id, nowMs));
+}
+
+export function archivePaperBookFor(db: Db, id: string, nowMs = Date.now(), journalDb?: Db | null): PaperSnapshot {
+  return withJournal(db, journalDb, j => v2.archivePaperBook({ marketDb: db, journalDb: j }, id, nowMs));
+}
+
+export function listPaperBooks(db: Db, currency?: PaperCurrency, journalDb?: Db | null): TradingBook[] {
+  return withJournal(db, journalDb, j => v2.listPaperBooks({ marketDb: db, journalDb: j }, currency));
+}
+
+export function getActivePaperBook(
+  db: Db, currency: PaperCurrency = 'IDR', nowMs = Date.now(), journalDb?: Db | null,
+): TradingBook {
+  return withJournal(db, journalDb, j => v2.getActivePaperBook({ marketDb: db, journalDb: j }, currency, nowMs));
+}
+
+// Original export names (used by tests and older modules) keep their positional signatures; the journal DB is optional
+// and resolves to the sibling `journal.sqlite` (or an in-memory journal for an in-memory market DB).
+export const getPaperSnapshot = getPaperSnapshotFor;
+export const placePaperOrder = placePaperOrderFor;
+export const updatePaperBrackets = updatePaperBracketsFor;
+export const closePaperPosition = closePaperPositionFor;
+export const modifyPaperOrder = modifyPaperOrderFor;
+export const cancelPaperOrder = cancelPaperOrderFor;
+export const resetPaperAccount = resetPaperAccountFor;
+export const evaluatePaperTicker = evaluatePaperTickerFor;
+export const evaluateOpenPaperTickers = evaluateOpenPaperTickersFor;
+export const updatePaperBookSettings = updatePaperBookSettingsFor;
+export const createPaperBook = createPaperBookFor;
+export const activatePaperBook = activatePaperBookFor;
+export const archivePaperBook = archivePaperBookFor;

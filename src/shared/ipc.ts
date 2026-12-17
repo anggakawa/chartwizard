@@ -23,9 +23,16 @@ import type { Screen, ScreenerPayload } from './screener';
 import type { SectorLevel, SectorMinValue, SectorPayload } from './sectors';
 import type { StrategyRequest, StrategyResult, StrategyTrades } from './strategy';
 import type {
-  ClosePositionRequest, EvaluateBarsRequest, ModifyOrderRequest, PaperFillEvent, PaperState, PlaceOrderRequest,
+  ClosePositionRequest, EvaluateBarsRequest, ModifyOrderRequest, PaperCurrency, PaperFillEvent, PaperState, PlaceOrderRequest,
   ResetAccountRequest, UpdateBracketsRequest,
 } from './paper';
+import type { CreatePaperBookInput, PaperBookSettingsPatch, TradingBookInfo } from './trading/views';
+import type {
+  JournalBookDetail, JournalBookSummary, JournalTimeframe, TradeMetadata, TradeMetadataPatch,
+} from './trading/journal-types';
+import type {
+  Playbook, PlaybookInput, TradeChecklist, TradeChecklistInput,
+} from './trading/journal-v2-types';
 import type { InstallResult, UpdateStatus } from './update';
 import type { ScannerTrend } from './trend';
 
@@ -172,7 +179,13 @@ export type RestoreResult = 'restarting' | 'canceled' | 'invalid';
 export type McpView = { enabled: boolean; lastUsed: number | null; desktopConfig: string; codeCommand: string };
 
 /** Live paper-trading portfolio snapshot plus latest stored closes for open positions. */
-export type PaperSnapshot = { state: PaperState; markPrices: Record<string, number> };
+export type PaperSnapshot = {
+  state: PaperState;
+  markPrices: Record<string, number>;
+  /** v2 trading engine views per wallet currency; absent only for old persisted payloads. */
+  books?: Record<PaperCurrency, TradingBookInfo>;
+  archivedCounts?: Record<PaperCurrency, number>;
+};
 export type PaperEvalResponse = PaperSnapshot & { events: PaperFillEvent[] };
 
 export interface IdxApi {
@@ -286,6 +299,20 @@ export interface IdxApi {
   paperCancelOrder(id: string): Promise<PaperSnapshot>;
   paperResetAccount(req: ResetAccountRequest): Promise<PaperSnapshot>;
   paperEvaluateTicker(req: EvaluateBarsRequest): Promise<PaperEvalResponse>;
+  /** v2 book settings: fee preset/custom bps and day-trade toggle on the active book. */
+  paperUpdateBookSettings(req: PaperBookSettingsPatch): Promise<PaperSnapshot>;
+  paperCreateBook(req: CreatePaperBookInput): Promise<PaperSnapshot>;
+  paperActivateBook(id: string): Promise<PaperSnapshot>;
+  paperArchiveBook(id: string): Promise<PaperSnapshot>;
+  /** Journal workspace. Free; reads active and archived paper books from journal.sqlite. */
+  journalGetBooks(): Promise<JournalBookSummary[]>;
+  journalGetBook(req: { bookId: string; timeframe?: JournalTimeframe }): Promise<JournalBookDetail>;
+  journalUpdateTradeMeta(req: { bookId: string; tradeId: string; patch: TradeMetadataPatch }): Promise<TradeMetadata>;
+  /** Versioned playbook library and per-trade checklist snapshots (Journal v2). */
+  journalListPlaybooks(req?: { includeArchived?: boolean }): Promise<Playbook[]>;
+  journalSavePlaybook(req: PlaybookInput): Promise<Playbook>;
+  journalArchivePlaybook(id: string): Promise<Playbook>;
+  journalSaveTradeChecklist(req: TradeChecklistInput): Promise<TradeChecklist>;
   /** Local 127.0.0.1 HTTP live feed (order books, real-time tape prints, and alerts). */
   getLiveBridge(): Promise<LiveBridgeSnapshot>;
   setLiveBridge(patch: { enabled?: boolean; port?: number; regenerateToken?: boolean }): Promise<LiveBridgeView>;
@@ -363,6 +390,12 @@ export const INVOKE_CHANNELS = {
   paperGetState: 'paper:get-state', paperPlaceOrder: 'paper:place-order', paperUpdateBrackets: 'paper:update-brackets',
   paperClosePosition: 'paper:close-position', paperModifyOrder: 'paper:modify-order', paperCancelOrder: 'paper:cancel-order',
   paperResetAccount: 'paper:reset-account', paperEvaluateTicker: 'paper:evaluate-ticker',
+  paperUpdateBookSettings: 'paper:update-book-settings', paperCreateBook: 'paper:create-book',
+  paperActivateBook: 'paper:activate-book', paperArchiveBook: 'paper:archive-book',
+  journalGetBooks: 'journal:get-books', journalGetBook: 'journal:get-book',
+  journalUpdateTradeMeta: 'journal:update-trade-meta',
+  journalListPlaybooks: 'journal:list-playbooks', journalSavePlaybook: 'journal:save-playbook',
+  journalArchivePlaybook: 'journal:archive-playbook', journalSaveTradeChecklist: 'journal:save-trade-checklist',
   getLiveBridge: 'bridge:get', setLiveBridge: 'bridge:set', setLiveFocus: 'live:set-focus', getBookReadings: 'book:readings',
   getBuildFlavor: 'addons:flavor', listAddons: 'addons:list', setAddonEnabled: 'addons:set-enabled',
   acceptAddonNotice: 'addons:accept-notice', setAddonSetting: 'addons:set-setting',

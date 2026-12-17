@@ -1,6 +1,7 @@
 // Shared paper-trading types, defaults and runtime validators. Pure: no DOM, no Electron, no SQLite.
 import { isCode } from './codes';
 import { marketOf, type Market } from './markets';
+import type { FeePresetKind } from './trading/types';
 
 /** The two virtual wallet currencies: IDR for IDX, USD for US and Crypto. */
 export type PaperCurrency = 'IDR' | 'USD';
@@ -159,6 +160,11 @@ export type ResetAccountRequest = {
   currency: PaperCurrency;
   startingBalance?: number;
   feeBps?: number;
+  /** New v2 book options; legacy callers may keep sending only startingBalance/feeBps. */
+  feePreset?: FeePresetKind;
+  buyBps?: number;
+  sellBps?: number;
+  dayTrade?: boolean;
 };
 
 export type EvaluateBarsRequest = {
@@ -255,10 +261,25 @@ export function parseResetAccountRequest(raw: unknown): ResetAccountRequest {
   if (r.feeBps !== undefined && (typeof r.feeBps !== 'number' || !Number.isFinite(r.feeBps) || r.feeBps < 0 || r.feeBps > MAX_FEE_BPS)) {
     throw new Error(`Fee must be between 0 and ${(MAX_FEE_BPS / 100).toFixed(1)}%`);
   }
+  const presets: readonly FeePresetKind[] = ['idx-online-standard', 'idx-component', 'custom-bps', 'legacy-bps', 'none'];
+  if (r.feePreset !== undefined && (typeof r.feePreset !== 'string' || !(presets as readonly string[]).includes(r.feePreset))) {
+    throw new Error('Unknown fee preset');
+  }
+  for (const key of ['buyBps', 'sellBps'] as const) {
+    const v = r[key];
+    if (v !== undefined && (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > MAX_FEE_BPS)) {
+      throw new Error(`Fee must be between 0 and ${(MAX_FEE_BPS / 100).toFixed(1)}%`);
+    }
+  }
+  if (r.dayTrade !== undefined && typeof r.dayTrade !== 'boolean') throw new Error('Day trade must be true or false');
   return {
     currency: r.currency,
     ...(r.startingBalance !== undefined ? { startingBalance: r.startingBalance } : {}),
     ...(r.feeBps !== undefined ? { feeBps: r.feeBps } : {}),
+    ...(r.feePreset !== undefined ? { feePreset: r.feePreset as FeePresetKind } : {}),
+    ...(r.buyBps !== undefined ? { buyBps: r.buyBps as number } : {}),
+    ...(r.sellBps !== undefined ? { sellBps: r.sellBps as number } : {}),
+    ...(r.dayTrade !== undefined ? { dayTrade: r.dayTrade } : {}),
   };
 }
 

@@ -7,13 +7,14 @@ import { DATA_NOTICE_TITLE, dataNoticeParagraphs } from '../shared/data-notice';
 import { DataNoticeDialog } from './DataNoticeDialog';
 import { errorText } from './format';
 import { useBacktestSummary } from './backtest/useBacktestSummary';
-import { AlertIcon, ChartIcon, FunnelIcon, GearIcon, FlowIcon, HistoryIcon, LockIcon, LogoIcon, ScanIcon, SectorsIcon } from './icons';
+import { AlertIcon, ChartIcon, FunnelIcon, GearIcon, FlowIcon, HistoryIcon, JournalIcon, LockIcon, LogoIcon, ScanIcon, SectorsIcon } from './icons';
 import { LockedPanel } from './LockedPanel';
 import type { FlowTarget } from './rotation/view';
 import { ThemeMenu } from './ThemePicker';
 import { StatusBar } from './StatusBar';
 
 // Lazy-load non-initial tabs so startup only parses & evaluates ChartTab.
+const JournalTab = lazy(() => import('./journal/JournalTab').then(m => ({ default: m.JournalTab })));
 const ScannerTab = lazy(() => import('./scanner/ScannerTab').then(m => ({ default: m.ScannerTab })));
 const ScreenerTab = lazy(() => import('./screener/ScreenerTab').then(m => ({ default: m.ScreenerTab })));
 const SectorsTab = lazy(() => import('./sectors/SectorsTab').then(m => ({ default: m.SectorsTab })));
@@ -45,9 +46,10 @@ export function tabStatusKey(s: AppStatus | null): string {
   ].join('|');
 }
 
-type Tab = 'chart' | 'scanner' | 'screener' | 'sectors' | 'rotation' | 'backtest' | 'settings';
+type Tab = 'chart' | 'journal' | 'scanner' | 'screener' | 'sectors' | 'rotation' | 'backtest' | 'settings';
 const TABS: { id: Tab; label: string; icon: typeof ChartIcon; pro?: boolean }[] = [
-  { id: 'chart', label: 'Chart', icon: ChartIcon }, { id: 'scanner', label: 'Scanner', icon: ScanIcon },
+  { id: 'chart', label: 'Chart', icon: ChartIcon }, { id: 'journal', label: 'Journal', icon: JournalIcon },
+  { id: 'scanner', label: 'Scanner', icon: ScanIcon },
   { id: 'screener', label: 'Screener', icon: FunnelIcon }, { id: 'sectors', label: 'Sectors', icon: SectorsIcon },
   { id: 'rotation', label: 'Broker flow', icon: FlowIcon },
   { id: 'backtest', label: 'Backtest', icon: HistoryIcon }, { id: 'settings', label: 'Settings', icon: GearIcon },
@@ -175,6 +177,11 @@ export function App() {
         </section>
         {/* Other tabs lazy-load and mount on first visit, then stay mounted while hidden so their filters and rows are preserved. */}
         <Suspense fallback={null}>
+          <section className="tab-panel" role="tabpanel" id="panel-journal" aria-labelledby="tab-journal" hidden={tab !== 'journal'}>
+            {visited.has('journal') && (
+              <JournalTab active={tab === 'journal'} onOpenTicker={code => openFromScanner({ code, tf: 'D' })} />
+            )}
+          </section>
           <section className="tab-panel" role="tabpanel" id="panel-scanner" aria-labelledby="tab-scanner" hidden={tab !== 'scanner'}>
             {visited.has('scanner') && (
               <ScannerTab status={tab === 'scanner' && status?.intradayScan.running ? status : tabStatus} active={tab === 'scanner'}

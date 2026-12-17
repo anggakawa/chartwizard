@@ -10,7 +10,8 @@ import { artharaUniverse, newestSessions } from '../../../src/main/arthara/unive
 import { CLASSIFICATION_STAMP, openArtharaDb, setBrokerMetrics, setStamp, storeBrokerPage, storeFlowPage } from '../../../src/main/db/arthara';
 import type { ScreenerRow } from '../../../src/shared/screener';
 import type { ArtharaAccount } from '../../../src/shared/arthara';
-import { backupTo } from '../../../src/main/db/backup';
+import { backupTo, journalSibling } from '../../../src/main/db/backup';
+import { openJournalDb } from '../../../src/main/db/journal';
 import { avgTradedValue20, getBars, liquidityStats20, upsertBars, volumeRatio20 } from '../../../src/main/db/bars';
 import { getSnapshotInfo, replaceSnapshot, setSnapshotInfo } from '../../../src/main/db/companies';
 import { replaceLiveBars } from '../../../src/main/db/live';
@@ -527,6 +528,32 @@ it('backupDb refuses the open database file itself, however the path is written,
     expect(checkDbFile(other)).toBe('ok');
   } finally {
     fileDb.close();
+  }
+});
+it('backupDb also copies the open trading journal beside the market backup, and never over the live journal', async () => {
+  const file = join(tmp, 'with-journal.sqlite');
+  const journalFile = join(tmp, 'journal.sqlite');
+  const jdb = openJournalDb(journalFile);
+  const live = join(tmp, 'live-journal.sqlite');
+  const jdb2 = openJournalDb(live);
+  try {
+    const h = setup({ journalDb: jdb, dialogs: dialogs({ saveFile: async () => file }) });
+    await h.paperGetState();
+    expect(await h.backupDb()).toBe(file);
+    expect(checkDbFile(file)).toBe('ok');
+    expect(checkDbFile(journalSibling(file))).toBe('ok');
+    const copy = openJournalDb(journalSibling(file));
+    expect((copy.prepare('SELECT count(*) FROM trading_books').pluck().get() as number)).toBeGreaterThanOrEqual(2);
+    copy.close();
+
+    const clash = setup({ journalDb: jdb, dialogs: dialogs({ saveFile: async () => journalFile }) });
+    await expect(clash.backupDb()).rejects.toThrow('Choose a different file than the open database');
+    // Saving live.sqlite would write live-journal.sqlite, which is the open journal itself.
+    const siblingClash = setup({ journalDb: jdb2, dialogs: dialogs({ saveFile: async () => join(tmp, 'live.sqlite') }) });
+    await expect(siblingClash.backupDb()).rejects.toThrow('Choose a different file than the open database');
+  } finally {
+    if (jdb.open) jdb.close();
+    if (jdb2.open) jdb2.close();
   }
 });
 it('restoreDb refuses the open database file itself, before it asks the user anything', async () => {
@@ -1584,13 +1611,19 @@ it('paper requests are dated by the live quote when one streams, and every store
   const other = await h.paperPlaceOrder({ ...order, code: 'TLKM', seenAt: 202612150908 });
   expect(other.state.positions.find(p => p.code === 'TLKM')?.lastEvalBarTime).toBe(202612150908);
   await h.paperUpdateBrackets({ code: 'BUAT', sl: 146, tp: null });
+  // New IDR books start strict cash T+2; same-day exits need the visible day-trade toggle.
+  await expect(h.paperClosePosition({ code: 'BUAT', price: 148, barTime: 202612150920 })).rejects.toThrow(/settled\/sellable/i);
+  await h.paperUpdateBookSettings({ currency: 'IDR', dayTrade: true });
   await h.paperClosePosition({ code: 'BUAT', price: 148, barTime: 202612150920 });
   const queued = await h.paperPlaceOrder({ ...order, code: 'BUAT', orderType: 'limit', price: 140 });
   const moved = await h.paperModifyOrder({ id: queued.state.orders[0].id, price: 141 });
   expect(moved.state.orders[0].lastEvalBarTime).toBe(202612150920);
   await h.paperCancelOrder(queued.state.orders[0].id);
-  await h.paperResetAccount({ currency: 'IDR' });
-  expect(changes).toBe(8);
+  const reset = await h.paperResetAccount({ currency: 'IDR', feePreset: 'idx-component', dayTrade: false });
+  expect(reset.books?.IDR.feeSchedule.id).toBe('idx-component');
+  expect(reset.books?.IDR.settlementPolicy).toBe('cash-t2');
+  expect(reset.archivedCounts?.IDR).toBe(1);
+  expect(changes).toBe(9);
 });
 
 it('setLiveFocus hands the chart focus to the add-on stream, with a bad timeframe read as daily and bad codes as none', async () => {
@@ -1630,4 +1663,237 @@ it('a saved watchlist reaches the order book watch, whose readings the window ca
   await h.getSettings();
   expect(seen).toEqual([['BUAT', 'TLKM']]);
   expect(await h.getBookReadings()).toEqual([reading]);
+});
+
+it('journal handlers list paper books, load IDR analytics and persist a trade review', async () => {
+  const h = setup();
+  const books = await h.journalGetBooks();
+  expect(books).toHaveLength(2);
+  const idr = books.find(b => b.currency === 'IDR')!;
+  const usd = books.find(b => b.currency === 'USD')!;
+  expect(idr).toMatchObject({ kind: 'paper', currency: 'IDR', status: 'active', tradeCount: 0, openCount: 0 });
+  expect(usd).toMatchObject({ kind: 'paper', currency: 'USD', status: 'active', tradeCount: 0, openCount: 0 });
+  expect(idr.id).not.toBe(usd.id);
+
+  const empty = await h.journalGetBook({ bookId: idr.id });
+  expect(empty.asOfDate).toBe(20261012);
+  expect(empty.book).toEqual(idr);
+  expect(empty.analytics.timeframe).toBe('all');
+  expect(empty.analytics.trades).toEqual([]);
+  expect(empty.analytics.kpi.equity).toBe(100_000_000);
+  const ytd = await h.journalGetBook({ bookId: usd.id, timeframe: 'ytd' });
+  expect(ytd.book.currency).toBe('USD');
+  expect(ytd.analytics.timeframe).toBe('ytd');
+  expect(ytd.analytics.fromDate).toBe(20260101);
+  expect(ytd.analytics.toDate).toBe(20261012);
+
+  await h.paperUpdateBookSettings({ currency: 'IDR', dayTrade: true });
+  await h.paperPlaceOrder({ code: 'BUAT', side: 'buy', orderType: 'market', qty: 100, price: 148, currentPrice: 148, barTime: 202610120905 });
+  await h.paperClosePosition({ code: 'BUAT', price: 152, barTime: 202610120915 });
+
+  const detailed = await h.journalGetBook({ bookId: idr.id, timeframe: 'all' });
+  expect(detailed.analytics.trades).toHaveLength(1);
+  const row = detailed.analytics.trades[0];
+  expect(row).toMatchObject({ bookId: idr.id, currency: 'IDR', code: 'BUAT', side: 'long' });
+  expect(row.netPnl).toBeGreaterThan(0);
+  expect(row.meta).toMatchObject({ tradeId: row.id, bookId: idr.id, setup: null, reviewStatus: 'unreviewed', reviewedAt: null });
+  expect(detailed.analytics.kpi).toMatchObject({ tradeCount: 1, winCount: 1, realizedPnl: row.netPnl, fees: row.fees });
+  expect(detailed.book).toMatchObject({ id: idr.id, tradeCount: 1, realizedPnl: row.netPnl });
+  expect((await h.journalGetBooks()).find(b => b.id === idr.id)).toMatchObject({ tradeCount: 1, realizedPnl: row.netPnl });
+
+  const saved = await h.journalUpdateTradeMeta({
+    bookId: idr.id,
+    tradeId: row.id,
+    patch: {
+      setup: ' Breakout ',
+      thesis: 'Momentum above resistance',
+      notes: 'Followed the plan',
+      tags: ['momentum', 'MOMENTUM'],
+      mistakes: ['fomo'],
+      emotions: ['calm'],
+      confidence: 4,
+      followedPlan: true,
+      processGrade: 'A',
+      reviewStatus: 'reviewed',
+    },
+  });
+  expect(saved).toMatchObject({
+    tradeId: row.id,
+    bookId: idr.id,
+    setup: 'Breakout',
+    thesis: 'Momentum above resistance',
+    notes: 'Followed the plan',
+    tags: ['momentum'],
+    mistakes: ['fomo'],
+    emotions: ['calm'],
+    confidence: 4,
+    followedPlan: true,
+    processGrade: 'A',
+    reviewStatus: 'reviewed',
+    reviewedAt: NOW.getTime(),
+    createdAt: NOW.getTime(),
+    updatedAt: NOW.getTime(),
+  });
+
+  const reloaded = await h.journalGetBook({ bookId: idr.id, timeframe: 'all' });
+  expect(reloaded.analytics.trades[0].meta).toEqual(saved);
+  expect(reloaded.analytics.bySetup).toMatchObject([{ key: 'Breakout', label: 'Breakout', trades: 1 }]);
+});
+
+it('journal handlers reject invalid requests, timeframes and patches', async () => {
+  const h = setup();
+  const books = await h.journalGetBooks();
+  const idr = books.find(b => b.currency === 'IDR')!;
+
+  await expect(h.journalGetBook({ bookId: idr.id, timeframe: '1y' as never })).rejects.toThrow('Invalid journal timeframe');
+  await expect(h.journalGetBook({ bookId: idr.id, timeframe: 30 as never })).rejects.toThrow('Invalid journal timeframe');
+  await expect(h.journalGetBook({} as never)).rejects.toThrow('Book ID is required');
+  await expect(h.journalGetBook({ bookId: '   ' })).rejects.toThrow('Book ID is required');
+  await expect(h.journalGetBook(null as never)).rejects.toThrow('Invalid journal request');
+  await expect(h.journalGetBook({ bookId: 'no-such-book' })).rejects.toThrow('Journal book not found');
+  const d30 = await h.journalGetBook({ bookId: idr.id, timeframe: '30d' });
+  expect(d30.analytics.fromDate).toBe(20260913);
+
+  await expect(h.journalUpdateTradeMeta(null as never)).rejects.toThrow('Invalid journal request');
+  await expect(h.journalUpdateTradeMeta({} as never)).rejects.toThrow('Book ID is required');
+  await expect(h.journalUpdateTradeMeta({ bookId: idr.id } as never)).rejects.toThrow('Trade ID is required');
+  await expect(h.journalUpdateTradeMeta({ bookId: idr.id, tradeId: '  ', patch: {} })).rejects.toThrow('Trade ID is required');
+  await expect(h.journalUpdateTradeMeta({ bookId: idr.id, tradeId: 't1', patch: [] as never })).rejects.toThrow(/expected an object/);
+  await expect(h.journalUpdateTradeMeta({ bookId: idr.id, tradeId: 't1', patch: { confidence: 9 } })).rejects.toThrow(/confidence/);
+  await expect(h.journalUpdateTradeMeta({ bookId: 'no-such-book', tradeId: 't1', patch: { setup: 'X' } })).rejects.toThrow('Journal book not found');
+  await expect(h.journalUpdateTradeMeta({ bookId: idr.id, tradeId: 'no-such-trade', patch: { setup: 'X' } })).rejects.toThrow('Trade not found in book');
+});
+
+it('journal playbook and checklist handlers round-trip through journal.sqlite', async () => {
+  const h = setup();
+  expect(await h.journalListPlaybooks()).toEqual([]);
+
+  const created = await h.journalSavePlaybook({ name: ' Breakout ', checklist: [' Setup ', 'setup', 'Risk'] });
+  expect(created).toMatchObject({
+    name: 'Breakout',
+    description: '',
+    checklist: [
+      { id: 'item-1', label: 'Setup' },
+      { id: 'item-2', label: 'Risk' },
+    ],
+    version: 1,
+    createdAt: NOW.getTime(),
+    updatedAt: NOW.getTime(),
+    archivedAt: null,
+  });
+  expect(created.id).toMatch(/^pb-/);
+  expect(await h.journalListPlaybooks()).toEqual([created]);
+  expect(await h.journalListPlaybooks({ includeArchived: false })).toEqual([created]);
+
+  const updated = await h.journalSavePlaybook({
+    id: created.id,
+    name: 'Breakout v2',
+    checklist: ['Setup', 'Risk', 'Volume'],
+  });
+  expect(updated).toMatchObject({
+    id: created.id,
+    name: 'Breakout v2',
+    version: 2,
+    createdAt: NOW.getTime(),
+    updatedAt: NOW.getTime(),
+    archivedAt: null,
+  });
+
+  const books = await h.journalGetBooks();
+  const idr = books.find(b => b.currency === 'IDR')!;
+  expect((await h.journalGetBook({ bookId: idr.id })).checklists).toEqual({});
+  await h.paperUpdateBookSettings({ currency: 'IDR', dayTrade: true });
+  await h.paperPlaceOrder({ code: 'BUAT', side: 'buy', orderType: 'market', qty: 100, price: 148, currentPrice: 148, barTime: 202610120905 });
+  await h.paperClosePosition({ code: 'BUAT', price: 152, barTime: 202610120915 });
+  const detailed = await h.journalGetBook({ bookId: idr.id, timeframe: 'all' });
+  const tradeId = detailed.analytics.trades[0].id;
+
+  const saved = await h.journalSaveTradeChecklist({
+    bookId: idr.id,
+    tradeId,
+    playbookId: created.id,
+    items: [
+      { id: 'item-1', label: 'Setup', checked: true },
+      { id: 'item-2', label: 'Risk', checked: false },
+      { id: 'item-3', label: 'Volume', checked: false },
+    ],
+  });
+  expect(saved).toMatchObject({
+    bookId: idr.id,
+    tradeId,
+    playbookId: created.id,
+    playbookVersion: 2,
+    updatedAt: NOW.getTime(),
+  });
+  expect(saved.items[0]).toEqual({ id: 'item-1', label: 'Setup', checked: true });
+  const withChecklist = await h.journalGetBook({ bookId: idr.id });
+  expect(withChecklist.checklists).toEqual({ [tradeId]: saved });
+
+  const toggled = await h.journalSaveTradeChecklist({
+    bookId: idr.id,
+    tradeId,
+    playbookId: null,
+    items: [{ id: 'item-1', label: 'Setup', checked: true }, { id: 'custom', label: 'Manual', checked: true }],
+  });
+  expect(toggled).toMatchObject({ playbookId: null, playbookVersion: null });
+  expect((await h.journalGetBook({ bookId: idr.id })).checklists![tradeId]).toEqual(toggled);
+
+  const archived = await h.journalArchivePlaybook(` ${created.id} `);
+  expect(archived).toMatchObject({ id: created.id, archivedAt: NOW.getTime(), updatedAt: NOW.getTime() });
+  expect(await h.journalListPlaybooks()).toEqual([]);
+  expect(await h.journalListPlaybooks({ includeArchived: true })).toEqual([archived]);
+  expect(await h.journalListPlaybooks({ includeArchived: true })).toEqual(await h.journalListPlaybooks({ includeArchived: true }));
+  const archivedAgain = await h.journalArchivePlaybook(created.id);
+  expect(archivedAgain).toEqual(archived);
+});
+
+it('journal playbook and checklist handlers reject invalid requests', async () => {
+  const h = setup();
+  const books = await h.journalGetBooks();
+  const idr = books.find(b => b.currency === 'IDR')!;
+  const usd = books.find(b => b.currency === 'USD')!;
+  const playbook = await h.journalSavePlaybook({ name: 'Breakout', checklist: ['Setup'] });
+
+  await expect(h.journalListPlaybooks(null as never)).rejects.toThrow('Invalid playbook request');
+  await expect(h.journalListPlaybooks([] as never)).rejects.toThrow('Invalid playbook request');
+  await expect(h.journalListPlaybooks('all' as never)).rejects.toThrow('Invalid playbook request');
+  await expect(h.journalListPlaybooks({ includeArchived: 'yes' } as never)).rejects.toThrow('includeArchived must be true or false');
+
+  await expect(h.journalSavePlaybook(null as never)).rejects.toThrow('Invalid playbook request');
+  await expect(h.journalSavePlaybook([] as never)).rejects.toThrow('Invalid playbook request');
+  await expect(h.journalSavePlaybook('Breakout' as never)).rejects.toThrow('Invalid playbook request');
+  await expect(h.journalSavePlaybook({ name: '  ', checklist: [] })).rejects.toThrow(/Invalid playbook: name/);
+  await expect(h.journalSavePlaybook({ name: 'X', checklist: 'nope' as never })).rejects.toThrow(/Invalid playbook: checklist/);
+  await expect(h.journalSavePlaybook({ id: 'pb-missing', name: 'X', checklist: [] })).rejects.toThrow('Playbook not found');
+
+  await expect(h.journalArchivePlaybook('  ')).rejects.toThrow('Playbook ID is required');
+  await expect(h.journalArchivePlaybook(null as never)).rejects.toThrow('Playbook ID is required');
+  await expect(h.journalArchivePlaybook('pb-missing')).rejects.toThrow('Playbook not found');
+
+  await expect(h.journalSaveTradeChecklist(null as never)).rejects.toThrow('Invalid checklist request');
+  await expect(h.journalSaveTradeChecklist([] as never)).rejects.toThrow('Invalid checklist request');
+  await expect(h.journalSaveTradeChecklist('checklist' as never)).rejects.toThrow('Invalid checklist request');
+  await expect(h.journalSaveTradeChecklist({ bookId: idr.id } as never)).rejects.toThrow(/Invalid trade checklist: tradeId/);
+  await expect(h.journalSaveTradeChecklist({ bookId: '', tradeId: 't1', playbookId: null, items: [] })).rejects.toThrow(/Invalid trade checklist: bookId/);
+  await expect(h.journalSaveTradeChecklist({ bookId: idr.id, tradeId: 't1', playbookId: null, items: 'x' as never })).rejects.toThrow(/Invalid trade checklist: items/);
+  await expect(h.journalSaveTradeChecklist({ bookId: 'no-such-book', tradeId: 't1', playbookId: null, items: [] })).rejects.toThrow('Journal book not found');
+  await expect(h.journalSaveTradeChecklist({ bookId: idr.id, tradeId: 'no-such-trade', playbookId: null, items: [] })).rejects.toThrow('Trade not found in book');
+  await expect(h.journalSaveTradeChecklist({ bookId: usd.id, tradeId: 'no-such-trade', playbookId: null, items: [] })).rejects.toThrow('Trade not found in book');
+
+  // A trade in the IDR book cannot be checked off against the USD book, nor reference an unknown playbook.
+  await h.paperUpdateBookSettings({ currency: 'IDR', dayTrade: true });
+  await h.paperPlaceOrder({ code: 'BUAT', side: 'buy', orderType: 'market', qty: 100, price: 148, currentPrice: 148, barTime: 202610120905 });
+  await h.paperClosePosition({ code: 'BUAT', price: 152, barTime: 202610120915 });
+  const tradeId = (await h.journalGetBook({ bookId: idr.id })).analytics.trades[0].id;
+  await expect(h.journalSaveTradeChecklist({ bookId: usd.id, tradeId, playbookId: null, items: [] })).rejects.toThrow('Trade not found in book');
+  await expect(h.journalSaveTradeChecklist({ bookId: idr.id, tradeId, playbookId: 'pb-missing', items: [] })).rejects.toThrow('Playbook not found');
+  await expect(h.journalSaveTradeChecklist({
+    bookId: idr.id,
+    tradeId,
+    playbookId: null,
+    items: [{ id: 'a', label: 'A', checked: 'yes' as never }],
+  })).rejects.toThrow(/checked must be a boolean/);
+  // Archived playbooks cannot be edited.
+  await h.journalArchivePlaybook(playbook.id);
+  await expect(h.journalSavePlaybook({ id: playbook.id, name: 'Again', checklist: [] })).rejects.toThrow('Archived playbooks cannot be edited');
 });

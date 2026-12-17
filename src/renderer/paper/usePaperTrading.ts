@@ -1,20 +1,29 @@
 // Renderer state hook for Paper Trading: manages the persisted Live paper portfolio via IPC
 // and seamlessly swaps to a sandboxed in-memory wallet during Bar Replay mode.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  cancelPendingOrder, closePosition, createEmptyPaperState, modifyPendingOrder, placeOrder, resetAccount, updateBrackets,
-} from '../../shared/paper-engine';
 import { laterKey } from '../../shared/bar-time';
-import { evaluateBars, planLiveEvaluation, seenKey, type LiveView, type OhlcBar } from '../../shared/paper-eval';
 import { defaultOrderAmount, fmtPaperMoney, fmtPaperQty, unitOptionsForMarket } from '../../shared/paper-sizing';
 import { activePaperCount } from '../../shared/paper-stats';
 import type { Market } from '../../shared/markets';
 import { marketOf } from '../../shared/markets';
-import type { PaperEvalResponse } from '../../shared/ipc';
-import type {
-  ClosePositionRequest, ModifyOrderRequest, OrderSide, PaperCurrency, PaperFillEvent, PaperState, PendingOrderType,
-  PlaceOrderRequest, ResetAccountRequest, SizeUnit, UpdateBracketsRequest,
+import type { PaperEvalResponse, PaperSnapshot } from '../../shared/ipc';
+import {
+  DEFAULT_PAPER_BALANCE, currencyForCode,
+  type ClosePositionRequest, type ModifyOrderRequest, type OrderSide, type PaperCurrency, type PaperFillEvent,
+  type PaperState, type PendingOrderType, type PlaceOrderRequest, type ResetAccountRequest, type SizeUnit,
+  type UpdateBracketsRequest,
 } from '../../shared/paper';
+import {
+  cancelOrder as cancelBookOrder, closePosition as closeBookPosition, createBook,
+  evaluateBars as evaluateBookBars, modifyOrder as modifyBookOrder, placeOrder as placeBookOrder,
+  updateBrackets as updateBookBrackets,
+} from '../../shared/trading/engine';
+import { legacyFillEventsFromResult, legacyStateFromBooks, legacyStateToBook } from '../../shared/trading/legacy-state';
+import { planLiveEvaluation, seenKey, type LiveView } from '../../shared/trading/live';
+import { fromMinor, toMinor } from '../../shared/trading/money';
+import { getFeeSchedule, legacyFeeSchedule } from '../../shared/trading/rulebook';
+import type { EngineResult, FeeSchedule, OhlcBar, TradingBook } from '../../shared/trading/types';
+import type { CreatePaperBookInput, PaperBookSettingsPatch, TradingBookInfo } from '../../shared/trading/views';
 import { api } from '../api';
 import { errorText, fmtPrice } from '../format';
 import { readStorage, writeStorage } from '../storage';
@@ -66,6 +75,40 @@ export function formatFillNotice(ev: PaperFillEvent, currency: PaperCurrency): s
 
 const viewSeenAt = (v: LiveView): number => seenKey(v.code, v.bars[v.bars.length - 1].t, v.live, Date.now());
 
+/** A fresh v2 in-memory replay book. IDR replay allows same-bar exits like the old sandbox; fees follow the live book. */
+function makeReplayBook(currency: PaperCurrency, startingBalance?: number, feeSchedule?: FeeSchedule): TradingBook {
+  const balance = startingBalance ?? DEFAULT_PAPER_BALANCE[currency];
+  return createBook(
+    {
+      id: `replay-${currency}`,
+      name: `Replay ${currency}`,
+      kind: 'replay',
+      currency,
+      startingCashMinor: Math.round(balance * 10 ** (currency === 'USD' ? 2 : 0)),
+      startingBalance: balance,
+      allowShort: currency !== 'IDR',
+      settlementPolicy: currency === 'IDR' ? 'day-trade' : 'instant',
+      feeSchedule: feeSchedule ?? (currency === 'IDR' ? getFeeSchedule('idx-online-standard') : getFeeSchedule('none')),
+      createdAt: 0,
+    },
+    { nowMs: 0 },
+  );
+}
+
+function defaultReplayBooks(liveBooks?: Record<PaperCurrency, TradingBookInfo>): Record<PaperCurrency, TradingBook> {
+  return {
+    IDR: makeReplayBook('IDR', undefined, liveBooks?.IDR?.feeSchedule),
+    USD: makeReplayBook('USD', undefined, liveBooks?.USD?.feeSchedule),
+  };
+}
+
+/** Placeholder live state shown for the first frame before paperGetState() answers. */
+function emptyLiveState(): PaperState {
+  const idr = createBook({ id: 'empty-IDR', name: 'Paper IDR', kind: 'paper', currency: 'IDR', startingCashMinor: toMinor(DEFAULT_PAPER_BALANCE.IDR, 'IDR'), startingBalance: DEFAULT_PAPER_BALANCE.IDR });
+  const usd = createBook({ id: 'empty-USD', name: 'Paper USD', kind: 'paper', currency: 'USD', startingCashMinor: toMinor(DEFAULT_PAPER_BALANCE.USD, 'USD'), startingBalance: DEFAULT_PAPER_BALANCE.USD, allowShort: true });
+  return legacyStateFromBooks(idr, usd);
+}
+
 export type PaperController = {
   /** Whether the chart's paper-trading quick-order card & controls are enabled. */
   enabled: boolean;
@@ -80,6 +123,9 @@ export type PaperController = {
   state: PaperState;
   /** Stored latest closes from SQLite, merged with live chart marks by the caller. */
   storedMarks: Record<string, number>;
+  /** v2 book metadata (fees, settlement policy, summary) per wallet currency. */
+  books?: Record<PaperCurrency, TradingBookInfo>;
+  archivedCounts?: Record<PaperCurrency, number>;
   /** Total open positions + pending orders in the active wallet. */
   activeCount: number;
   /** Per-market quick-order sizing preferences. */
@@ -98,6 +144,11 @@ export type PaperController = {
   modifyOrder(req: ModifyOrderRequest & { currentPrice?: number }): Promise<void>;
   cancelOrder(id: string): Promise<void>;
   resetAccount(req: ResetAccountRequest): Promise<void>;
+  /** v2 live-book settings; no-ops while a sandboxed replay wallet is active. */
+  updateBookSettings(patch: PaperBookSettingsPatch): Promise<void>;
+  createBook(input: CreatePaperBookInput): Promise<void>;
+  activateBook(id: string): Promise<void>;
+  archiveBook(id: string): Promise<void>;
   /** Live-mode evaluation of what a pane shows, live quote included; called whenever that changes. */
   evaluateLiveBars(view: LiveView): void;
   /** Replay-mode helpers called by useBarReplay. */
@@ -109,16 +160,24 @@ export type PaperController = {
 export function usePaperTrading(syncVersion: string): PaperController {
   const [enabled, setEnabledState] = useState(() => readStorage(PAPER_ENABLED_KEY) === 'on');
   const [drawerOpen, setDrawerOpenState] = useState(() => readStorage(PAPER_DRAWER_KEY) === 'on');
-  const [liveState, setLiveState] = useState<PaperState>(() => createEmptyPaperState());
+  const [liveState, setLiveState] = useState<PaperState>(() => emptyLiveState());
   const [storedMarks, setStoredMarks] = useState<Record<string, number>>({});
-  const [replayState, setReplayState] = useState<PaperState | null>(null);
+  const [books, setBooks] = useState<Record<PaperCurrency, TradingBookInfo> | undefined>(undefined);
+  const [archivedCounts, setArchivedCounts] = useState<Record<PaperCurrency, number> | undefined>(undefined);
+  const [replayBooks, setReplayBooks] = useState<Record<PaperCurrency, TradingBook> | null>(null);
   const [sizePrefs, setSizePrefs] = useState<OrderSizePrefs>(() => loadSizePrefs());
   const [notice, setNotice] = useState<{ kind: 'info' | 'error'; text: string } | null>(null);
 
   const liveRef = useRef(liveState);
   liveRef.current = liveState;
-  const replayRef = useRef(replayState);
-  replayRef.current = replayState;
+  const booksRef = useRef(books);
+  booksRef.current = books;
+  const replayRef = useRef<Record<PaperCurrency, TradingBook> | null>(replayBooks);
+  replayRef.current = replayBooks;
+  const replayState = useMemo<PaperState | null>(
+    () => (replayBooks === null ? null : legacyStateFromBooks(replayBooks.IDR, replayBooks.USD)),
+    [replayBooks],
+  );
   /** What each ticker's chart last showed, so an order or bracket is stamped with the time of the price it was made at. */
   const seenRef = useRef(new Map<string, LiveView>());
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -169,21 +228,27 @@ export function usePaperTrading(syncVersion: string): PaperController {
     });
   }, []);
 
+  const applySnapshot = useCallback((snap: PaperSnapshot) => {
+    setLiveState(snap.state);
+    setStoredMarks(snap.markPrices);
+    if (snap.books !== undefined) setBooks(snap.books);
+    if (snap.archivedCounts !== undefined) setArchivedCounts(snap.archivedCounts);
+  }, []);
+
   // Load persisted live paper state on mount and whenever a sync updates stored data.
   useEffect(() => {
     let alive = true;
     api.paperGetState().then(
       snap => {
         if (!alive) return;
-        setLiveState(snap.state);
-        setStoredMarks(snap.markPrices);
+        applySnapshot(snap);
       },
       () => {
         // Ignore if database isn't ready yet during startup
       },
     );
     return () => { alive = false; };
-  }, [syncVersion]);
+  }, [syncVersion, applySnapshot]);
 
   /** The `seenAt` of a live request on `code`; none when no chart has shown it. */
   const seenAtOf = useCallback((code: string | undefined): { seenAt?: number } => {
@@ -191,19 +256,37 @@ export function usePaperTrading(syncVersion: string): PaperController {
     return view === undefined ? {} : { seenAt: viewSeenAt(view) };
   }, []);
 
+  const commitReplay = useCallback((next: Record<PaperCurrency, TradingBook> | null) => {
+    replayRef.current = next;
+    setReplayBooks(next);
+  }, []);
+
+  const runReplay = useCallback(<T,>(book: TradingBook, fn: (b: TradingBook) => EngineResult<T>): EngineResult<T> | null => {
+    const cur = replayRef.current;
+    if (cur === null) return null;
+    const result = fn(book);
+    if (result.book !== book) commitReplay({ ...cur, [book.currency]: result.book });
+    return result;
+  }, [commitReplay]);
+
   const placeOrderAction = useCallback(async (req: PlaceOrderRequest) => {
     try {
-      if (replayRef.current !== null) {
-        setReplayState(prev => (prev ? placeOrder(prev, req) : prev));
+      const replay = replayRef.current;
+      if (replay !== null) {
+        const currency = currencyForCode(req.code);
+        runReplay(replay[currency], b => placeBookOrder(b, {
+          code: req.code, side: req.side, orderType: req.orderType, qty: req.qty, price: req.price,
+          currentPrice: req.currentPrice, barTime: req.barTime, seenAt: req.seenAt,
+          sl: req.sl ?? null, tp: req.tp ?? null,
+        }, { nowMs: Date.now() }));
         return;
       }
       const snap = await api.paperPlaceOrder({ ...req, ...seenAtOf(req.code) });
-      setLiveState(snap.state);
-      setStoredMarks(snap.markPrices);
+      applySnapshot(snap);
     } catch (e) {
       showNotice('error', errorText(e));
     }
-  }, [showNotice]);
+  }, [showNotice, applySnapshot, runReplay]);
 
   const placeQuickPending = useCallback(async (params: {
     code: string; side: OrderSide; orderType: PendingOrderType; qty: number; price: number; currentPrice: number; barTime: number;
@@ -221,81 +304,145 @@ export function usePaperTrading(syncVersion: string): PaperController {
 
   const updateBracketsAction = useCallback(async (req: UpdateBracketsRequest & { currentPrice?: number }) => {
     try {
-      if (replayRef.current !== null) {
-        setReplayState(prev => (prev ? updateBrackets(prev, req, req.currentPrice) : prev));
+      const replay = replayRef.current;
+      if (replay !== null) {
+        const currency = currencyForCode(req.code);
+        runReplay(replay[currency], b => updateBookBrackets(b, {
+          code: req.code, sl: req.sl, tp: req.tp, seenAt: req.seenAt,
+        }, req.currentPrice, { nowMs: Date.now() }));
         return;
       }
       const snap = await api.paperUpdateBrackets({ ...req, ...seenAtOf(req.code) });
-      setLiveState(snap.state);
-      setStoredMarks(snap.markPrices);
+      applySnapshot(snap);
     } catch (e) {
       showNotice('error', errorText(e));
     }
-  }, [showNotice]);
+  }, [showNotice, applySnapshot, runReplay]);
 
   const closePositionAction = useCallback(async (req: ClosePositionRequest) => {
     try {
-      if (replayRef.current !== null) {
-        setReplayState(prev => (prev ? closePosition(prev, req) : prev));
+      const replay = replayRef.current;
+      if (replay !== null) {
+        const currency = currencyForCode(req.code);
+        runReplay(replay[currency], b => closeBookPosition(b, {
+          code: req.code, price: req.price, barTime: req.barTime, qty: req.qty,
+        }, { nowMs: Date.now() }));
         return;
       }
       const snap = await api.paperClosePosition(req);
-      setLiveState(snap.state);
-      setStoredMarks(snap.markPrices);
+      applySnapshot(snap);
     } catch (e) {
       showNotice('error', errorText(e));
     }
-  }, [showNotice]);
+  }, [showNotice, applySnapshot, runReplay]);
 
   const modifyOrderAction = useCallback(async (req: ModifyOrderRequest & { currentPrice?: number }) => {
     try {
-      if (replayRef.current !== null) {
-        setReplayState(prev => (prev ? modifyPendingOrder(prev, req, req.currentPrice) : prev));
+      const replay = replayRef.current;
+      if (replay !== null) {
+        const book = replay.IDR.orders.some(o => o.id === req.id) ? replay.IDR
+          : replay.USD.orders.some(o => o.id === req.id) ? replay.USD : null;
+        if (book === null) throw new Error('Pending order not found');
+        runReplay(book, b => modifyBookOrder(b, {
+          id: req.id, price: req.price, qty: req.qty, sl: req.sl, tp: req.tp, seenAt: req.seenAt,
+        }, req.currentPrice, { nowMs: Date.now() }));
         return;
       }
       const snap = await api.paperModifyOrder({ ...req, ...seenAtOf(liveRef.current.orders.find(o => o.id === req.id)?.code) });
-      setLiveState(snap.state);
-      setStoredMarks(snap.markPrices);
+      applySnapshot(snap);
     } catch (e) {
       showNotice('error', errorText(e));
     }
-  }, [showNotice]);
+  }, [showNotice, applySnapshot, runReplay]);
 
   const cancelOrderAction = useCallback(async (id: string) => {
     try {
-      if (replayRef.current !== null) {
-        setReplayState(prev => (prev ? cancelPendingOrder(prev, id) : prev));
+      const replay = replayRef.current;
+      if (replay !== null) {
+        const book = replay.IDR.orders.some(o => o.id === id) ? replay.IDR
+          : replay.USD.orders.some(o => o.id === id) ? replay.USD : null;
+        if (book === null) throw new Error('Pending order not found');
+        runReplay(book, b => cancelBookOrder(b, id, { nowMs: Date.now() }));
         return;
       }
       const snap = await api.paperCancelOrder(id);
-      setLiveState(snap.state);
-      setStoredMarks(snap.markPrices);
+      applySnapshot(snap);
     } catch (e) {
       showNotice('error', errorText(e));
     }
-  }, [showNotice]);
+  }, [showNotice, applySnapshot, runReplay]);
 
   const resetAccountAction = useCallback(async (req: ResetAccountRequest) => {
     try {
-      if (replayRef.current !== null) {
-        setReplayState(prev => (prev ? resetAccount(prev, req) : prev));
+      const replay = replayRef.current;
+      if (replay !== null) {
+        const prev = replay[req.currency];
+        const feeSchedule = req.feePreset !== undefined
+          ? getFeeSchedule(req.feePreset, { buyBps: req.buyBps ?? req.feeBps, sellBps: req.sellBps ?? req.feeBps, feeBps: req.feeBps })
+          : req.feeBps !== undefined
+            ? legacyFeeSchedule(req.feeBps)
+            : prev.feeSchedule;
+        const starting = req.startingBalance ?? fromMinor(prev.startingCashMinor, req.currency);
+        commitReplay({ ...replay, [req.currency]: makeReplayBook(req.currency, starting, feeSchedule) });
         return;
       }
       const snap = await api.paperResetAccount(req);
-      setLiveState(snap.state);
-      setStoredMarks(snap.markPrices);
-      showNotice('info', `${req.currency} paper account reset.`);
+      applySnapshot(snap);
+      showNotice('info', `${req.currency} book archived and a new one started.`);
     } catch (e) {
       showNotice('error', errorText(e));
     }
-  }, [showNotice]);
+  }, [showNotice, applySnapshot, commitReplay]);
+
+  const updateBookSettingsAction = useCallback(async (patch: PaperBookSettingsPatch) => {
+    if (replayRef.current !== null) return;
+    try {
+      const snap = await api.paperUpdateBookSettings(patch);
+      applySnapshot(snap);
+      showNotice('info', 'Book settings saved.');
+    } catch (e) {
+      showNotice('error', errorText(e));
+    }
+  }, [showNotice, applySnapshot]);
+
+  const createBookAction = useCallback(async (input: CreatePaperBookInput) => {
+    if (replayRef.current !== null) return;
+    try {
+      const snap = await api.paperCreateBook(input);
+      applySnapshot(snap);
+      showNotice('info', 'New paper book created.');
+    } catch (e) {
+      showNotice('error', errorText(e));
+    }
+  }, [showNotice, applySnapshot]);
+
+  const activateBookAction = useCallback(async (id: string) => {
+    if (replayRef.current !== null) return;
+    try {
+      const snap = await api.paperActivateBook(id);
+      applySnapshot(snap);
+      showNotice('info', 'Paper book activated.');
+    } catch (e) {
+      showNotice('error', errorText(e));
+    }
+  }, [showNotice, applySnapshot]);
+
+  const archiveBookAction = useCallback(async (id: string) => {
+    if (replayRef.current !== null) return;
+    try {
+      const snap = await api.paperArchiveBook(id);
+      applySnapshot(snap);
+      showNotice('info', 'Paper book archived.');
+    } catch (e) {
+      showNotice('error', errorText(e));
+    }
+  }, [showNotice, applySnapshot]);
 
   const takeEvaluation = useCallback((res: PaperEvalResponse) => {
-    setLiveState(res.state);
-    setStoredMarks(res.markPrices);
+    applySnapshot(res);
     const ev = res.events[res.events.length - 1];
     if (ev !== undefined) showNotice('info', formatFillNotice(ev, marketOf(ev.code) === 'IDX' ? 'IDR' : 'USD'));
-  }, [showNotice]);
+  }, [showNotice, applySnapshot]);
 
   // Fills the main process made from live quotes, of tickers no chart shows too.
   useEffect(() => api.onPaper(takeEvaluation), [takeEvaluation]);
@@ -308,7 +455,8 @@ export function usePaperTrading(syncVersion: string): PaperController {
     const at = viewSeenAt(view);
     if (held === undefined || laterKey(at, viewSeenAt(held)) === at) seenRef.current.set(upper, view);
     // Runs on every quote, so the main process is asked only when its stored state would change.
-    const req = planLiveEvaluation(liveRef.current, view, Date.now());
+    const previewBook = legacyStateToBook(liveRef.current, currencyForCode(upper));
+    const req = planLiveEvaluation(previewBook, view, Date.now());
     if (req === null) return;
     api.paperEvaluateTicker(req).then(takeEvaluation, () => {
       // Ignore transient eval failures
@@ -316,45 +464,35 @@ export function usePaperTrading(syncVersion: string): PaperController {
   }, [takeEvaluation]);
 
   const startReplayWallet = useCallback((initialBalance?: Partial<Record<PaperCurrency, number>>) => {
-    const fresh = createEmptyPaperState();
-    if (initialBalance?.IDR) {
-      fresh.accounts.IDR.startingBalance = initialBalance.IDR;
-      fresh.accounts.IDR.balance = initialBalance.IDR;
-    }
-    if (initialBalance?.USD) {
-      fresh.accounts.USD.startingBalance = initialBalance.USD;
-      fresh.accounts.USD.balance = initialBalance.USD;
-    }
-    // Preserve live wallet fee setting for realism in replay.
-    fresh.accounts.IDR.feeBps = liveRef.current.accounts.IDR.feeBps;
-    fresh.accounts.USD.feeBps = liveRef.current.accounts.USD.feeBps;
-    replayRef.current = fresh;
-    setReplayState(fresh);
-  }, []);
+    const liveBooks = booksRef.current;
+    const fresh: Record<PaperCurrency, TradingBook> = {
+      IDR: makeReplayBook('IDR', initialBalance?.IDR, liveBooks?.IDR?.feeSchedule),
+      USD: makeReplayBook('USD', initialBalance?.USD, liveBooks?.USD?.feeSchedule),
+    };
+    commitReplay(fresh);
+  }, [commitReplay]);
 
   const evaluateReplayBar = useCallback((code: string, bar: OhlcBar): PaperFillEvent[] => {
     const cur = replayRef.current;
     if (!cur) return [];
-    const { state: next, events } = evaluateBars(cur, code, [bar]);
-    if (next !== cur) {
-      replayRef.current = next;
-      setReplayState(next);
-    }
+    const currency = currencyForCode(code);
+    const result = runReplay(cur[currency], b => evaluateBookBars(b, code, [bar], { nowMs: Date.now() }));
+    if (!result) return [];
+    const events = legacyFillEventsFromResult(result.book, result.fills);
     if (events.length > 0) {
-      const currency: PaperCurrency = marketOf(code) === 'IDX' ? 'IDR' : 'USD';
       showNotice('info', formatFillNotice(events[events.length - 1], currency));
     }
     return events;
-  }, [showNotice]);
+  }, [showNotice, runReplay]);
 
   const endReplayWallet = useCallback((): PaperState => {
-    const snap = replayRef.current ?? createEmptyPaperState();
-    replayRef.current = null;
-    setReplayState(null);
-    return snap;
-  }, []);
+    const cur = replayRef.current;
+    commitReplay(null);
+    const booksEnd = cur ?? defaultReplayBooks(booksRef.current);
+    return legacyStateFromBooks(booksEnd.IDR, booksEnd.USD);
+  }, [commitReplay]);
 
-  const isReplay = replayState !== null;
+  const isReplay = replayBooks !== null;
   const activeState = replayState ?? liveState;
   const activeCount = useMemo(() => activePaperCount(activeState), [activeState]);
 
@@ -367,6 +505,8 @@ export function usePaperTrading(syncVersion: string): PaperController {
     isReplay,
     state: activeState,
     storedMarks,
+    books: isReplay ? undefined : books,
+    archivedCounts: isReplay ? undefined : archivedCounts,
     activeCount,
     sizePrefs,
     setSizePref,
@@ -379,6 +519,10 @@ export function usePaperTrading(syncVersion: string): PaperController {
     modifyOrder: modifyOrderAction,
     cancelOrder: cancelOrderAction,
     resetAccount: resetAccountAction,
+    updateBookSettings: updateBookSettingsAction,
+    createBook: createBookAction,
+    activateBook: activateBookAction,
+    archiveBook: archiveBookAction,
     evaluateLiveBars,
     startReplayWallet,
     evaluateReplayBar,

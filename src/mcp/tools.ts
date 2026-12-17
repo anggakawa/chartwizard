@@ -8,12 +8,14 @@ import { MARKETS, type Market } from '../shared/markets';
 import { SCANNER_BIASES, SCANNER_KINDS, SCANNER_STATUSES } from '../shared/scanner-filter';
 import { METRIC_KEYS, parseRule, type ScreenFilter } from '../shared/screener';
 import { MAX_COST, MAX_HOLD, PCT_MAX, PCT_MIN } from '../shared/strategy';
+import { JOURNAL_TIMEFRAMES, type JournalTimeframe } from '../shared/trading/journal-types';
 
 /** The tools, in the order `tools/list` shows them. */
 export type ToolName =
   | 'get_status' | 'list_tickers' | 'get_watchlist' | 'list_indicators' | 'get_chart_data'
   | 'get_chart_image' | 'scan_patterns' | 'list_screens' | 'run_screen' | 'get_sectors'
-  | 'get_engine_settings' | 'set_engine_settings' | 'get_backtest' | 'run_strategy' | 'get_broker_flow';
+  | 'get_engine_settings' | 'set_engine_settings' | 'get_backtest' | 'run_strategy' | 'get_broker_flow'
+  | 'get_journal_summary' | 'search_trades' | 'get_trade_context' | 'compare_cohorts' | 'get_review';
 
 /** A tool as `tools/list` shows it: its name, what it returns and when to use it, and the arguments it takes. */
 export type ToolDef = { name: ToolName; description: string; input: z.ZodObject };
@@ -76,6 +78,13 @@ const exitRule = <L extends string>(level: L) => {
   const message = `must be null, {type:"percent",pct} or {type:"${level}"}`;
   return z.union([z.null(), percentRule, z.object({ type: z.literal(level) })], { error: message }).default(null);
 };
+
+// Journal tools: read-only and free, over the user's paper books.
+const journalBook = z.string({ error: 'must be a book id' }).min(1, 'must be a book id').max(64, 'must be a book id').optional()
+  .describe('A paper book id (get_journal_summary\'s book.id); left out, the first active IDR book, else the first active, else the first archived');
+const journalTimeframe = (fallback: JournalTimeframe) => z.enum(JOURNAL_TIMEFRAMES, { error: `must be one of ${JOURNAL_TIMEFRAMES.join(', ')}` })
+  .default(fallback).describe(`How far back to look (default ${fallback}): all, today, 30d, 90d or ytd`);
+const COHORT_DIMENSIONS = ['setup', 'symbol', 'side', 'exit-reason', 'mistake', 'emotion', 'weekday'] as const;
 
 const SCHEMAS = {
   get_status: z.object({}),
@@ -159,6 +168,40 @@ const SCHEMAS = {
       .describe('A broker code as IDX writes it (YP, BK, CC): what it is leaving, what it is entering and which of those are still held back'),
     limit,
   }).refine(v => v.stock === undefined || v.broker === undefined, { error: 'give stock or broker, not both' }),
+  get_journal_summary: z.object({
+    bookId: journalBook,
+    timeframe: journalTimeframe('all'),
+  }),
+  search_trades: z.object({
+    bookId: journalBook,
+    timeframe: journalTimeframe('all'),
+    query: z.string({ error: 'must be text' }).max(80, 'must be at most 80 characters').optional()
+      .describe('Case-insensitive text matched in the code, setup, thesis, notes, tags, mistakes and emotions'),
+    side: z.enum(['all', 'long', 'short'], { error: 'must be all, long or short' }).default('all'),
+    result: z.enum(['all', 'wins', 'losses'], { error: 'must be all, wins or losses' }).default('all')
+      .describe('all, wins (net P&L above zero) or losses (net P&L below zero)'),
+    review: z.enum(['all', 'reviewed', 'unreviewed'], { error: 'must be all, reviewed or unreviewed' }).default('all'),
+    setup: z.string({ error: 'must be a setup name' }).max(80, 'must be at most 80 characters').optional()
+      .describe('One setup name, matched exactly ignoring case'),
+    mistake: z.string({ error: 'must be a mistake tag' }).max(40, 'must be at most 40 characters').optional()
+      .describe('One mistake tag, matched exactly ignoring case'),
+    limit: int(1, 200, 50).describe('The most rows to return (default 50, at most 200)'),
+  }),
+  get_trade_context: z.object({
+    bookId: journalBook,
+    tradeId: z.string({ error: 'must be a trade id' }).min(1, 'must be a trade id').max(128, 'must be a trade id')
+      .describe('A trade id from search_trades or get_review'),
+  }),
+  compare_cohorts: z.object({
+    bookId: journalBook,
+    timeframe: journalTimeframe('all'),
+    dimension: z.enum(COHORT_DIMENSIONS, { error: `must be one of ${COHORT_DIMENSIONS.join(', ')}` })
+      .describe('What to group the closed trades by: setup, symbol, side, exit-reason, mistake, emotion or weekday'),
+  }),
+  get_review: z.object({
+    bookId: journalBook,
+    timeframe: journalTimeframe('30d'),
+  }),
 } satisfies Record<ToolName, z.ZodObject>;
 
 /** What each tool takes once `parseArgs` has checked it and applied the defaults. */
@@ -208,9 +251,20 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     + 'those are still held back (price flat or falling below its averages), who is on the other side, whether it bought before or after the stock\'s best '
     + 'day, and what to watch for. Money is whole rupiah; returns and ratios are fractions. A net is zero-sum: one broker\'s net buying is another\'s net '
     + 'selling, never new money; a broker code pools many clients; this describes what was traded and forecasts nothing.',
+  get_journal_summary: 'The user\'s personal paper-trading journal for one book (default: first active IDR book): the book\'s identity and status, trade and open counts, '
+    + 'realized and open P&L, return percent, the KPI for the timeframe, open positions, and the top five setup, mistake and exit-reason breakdowns. Read-only and free; '
+    + 'values are in the book currency (major units). Not investment advice.',
+  search_trades: 'Searches the closed trades of one paper book (default: first active IDR book) within a timeframe, by side, win/loss, review status, '
+    + 'exact setup or mistake tag, and free text across code, setup, thesis, notes, tags, mistakes and emotions. Returns compact rows and how many matched. Read-only and free.',
+  get_trade_context: 'One closed trade in full from the user\'s paper journal, with its metadata and playbook checklist snapshot. Give bookId to look in one book, '
+    + 'or leave it out to search every paper book. Read-only: metadata edits need the user\'s explicit confirmation in the app.',
+  compare_cohorts: 'Compares closed trades of one paper book (default: first active IDR book) by setup, symbol, side, exit-reason, mistake, emotion or weekday: '
+    + 'trades, net P&L, win rate and average R per group, with smallSample true under 20 trades. Read-only and free; groups with fewer than 20 trades are not an edge.',
+  get_review: 'A review sheet for one paper book (default timeframe 30d): KPI, top mistake leaks (impact is the loss when the group lost money), top setups, '
+    + 'and the newest unreviewed trades to review. Built only from the user\'s own journal records; not investment advice. Read-only and free.',
 };
 
-/** The fifteen tools, in the spec's order. */
+/** The twenty tools, in the spec's order. */
 export const TOOLS: readonly ToolDef[] = (Object.keys(DESCRIPTIONS) as ToolName[]).map(name => ({
   name, description: DESCRIPTIONS[name], input: SCHEMAS[name],
 }));
