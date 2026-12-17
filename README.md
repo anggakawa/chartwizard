@@ -57,6 +57,7 @@ Everything lives in `%APPDATA%\idx-chart` (named after the app's old name, IDX C
 and licence):
 
 - `market.sqlite`: prices, tickers, settings and the pattern cache;
+- `journal.sqlite`: paper-trading books, closed trades, Journal reviews, playbooks and checklists;
 - `logs\`: the app's log files;
 - `backups\`: a daily copy of the database, keeping the 3 newest.
 
@@ -69,6 +70,30 @@ shares × the day's average traded price).
 
 **Settings → Database → Back up…** saves a copy of the database wherever you choose. **Restore…** replaces the database
 with a backup you pick; the app restarts to do it.
+
+## Paper trading and Journal
+
+Paper trading is free. Each wallet (IDR or USD) has its own paper book with a starting balance, fee schedule, board rules and
+day-trade setting, and a book can be archived to keep its history read-only. Orders fill against the chart's price with the
+book's fees, partial closes keep the realised P&L on the open trade, and stops, targets and pending orders follow the live
+price when a live feed is on.
+
+The **Journal** tab reads those paper books: KPIs, an equity curve, a calendar heatmap of daily P&L, behaviour breakdowns and
+the closed trades, filtered by timeframe (**All**, **Today**, **30D**, **90D**, **YTD**) and by ticker, side, result or
+review status. Opening a trade shows its review — setup, thesis, notes, tags, mistakes, emotions, confidence, plan
+adherence, process grade and review status — saved beside the trade.
+
+- **Playbooks:** versioned checklists; picking a playbook on a trade snapshots its checklist for that review, so later edits
+  leave old reviews as they were.
+- **Leak Ledger:** mistakes ranked by their P&L impact.
+- **What-If Rule Lab:** replays the closed trades under a maximum trades per day, a daily loss limit in R, or by skipping
+  chosen mistake tags, and compares the result with the baseline. It simulates past trades; it is not a prediction.
+- **Weekly Review:** the last 7 days: trades, P&L, win rate, average R, best and worst trade, top leak and a suggested
+  experiment.
+- **Suggestions:** local rule-based hints from the trade's own data (such as `intraday` or `no stop`) that you apply and save
+  yourself. Nothing leaves your PC.
+- **Share:** export the filtered trades as CSV, or copy a Markdown report at Public (anonymous), Coach (with notes) or Full
+  (everything) detail.
 
 ## Arthara (extra data)
 
@@ -126,7 +151,7 @@ config to copy:
 Both run the app's own `Chartwizard.exe` as the connector, so nothing else needs installing. Turning the switch off closes
 the connection; the agent's next call says Chartwizard isn't open or access is off.
 
-The fifteen tools:
+The twenty tools:
 
 - `get_status`: the latest data date, live bars, the last sync, the app version, and rescan and backtest progress.
 - `list_tickers`: tickers with name and last bar date, matched on code or name.
@@ -145,6 +170,13 @@ The fifteen tools:
   average win and loss, profit factor, expectancy and how the trades ended.
 - `get_broker_flow`: who is buying and selling on IDX from Arthara's broker summary: the market list, one stock's sellers and
   buyers and where they moved, or one broker's report (what it is leaving and entering, and which entries are still held back).
+- `get_journal_summary`: a paper book's KPI, open positions and top setups, mistakes and exit reasons for a timeframe.
+- `search_trades`: a paper book's closed trades, filtered by ticker, side, win/loss, review status, setup, mistake and timeframe.
+- `get_trade_context`: one trade with its review metadata and playbook checklist snapshot.
+- `compare_cohorts`: a paper book's closed trades grouped by setup, symbol, side, exit reason, mistake, emotion or weekday.
+- `get_review`: a paper book's review sheet: leaks, setup stats, unreviewed count and review queue.
+
+The five Journal tools are read-only and free (no Pro licence needed); metadata edits stay in the app.
 
 What an agent reads is sent to that agent's AI provider.
 
