@@ -2,6 +2,7 @@
 import { isCode } from './codes';
 import { marketOf, type Market } from './markets';
 import type { LimitLockReason } from './idx-rules';
+import type { FeePresetKind } from './trading/types';
 
 /** The two virtual wallet currencies: IDR for IDX, USD for US and Crypto. */
 export type PaperCurrency = 'IDR' | 'USD';
@@ -197,6 +198,11 @@ export type ResetAccountRequest = {
   sellFeeBps?: number;
   idxLongOnly?: boolean;
   respectLimits?: boolean;
+  /** New v2 book options; legacy callers may keep sending only startingBalance/feeBps. */
+  feePreset?: FeePresetKind;
+  buyBps?: number;
+  sellBps?: number;
+  dayTrade?: boolean;
 };
 
 export type EvaluateBarsRequest = {
@@ -331,6 +337,16 @@ export function parseResetAccountRequest(raw: unknown): ResetAccountRequest {
   if (!isOptionalFeeBps(r.sellFeeBps)) throw new Error(`Fee must be between 0 and ${(MAX_FEE_BPS / 100).toFixed(1)}%`);
   if (r.idxLongOnly !== undefined && typeof r.idxLongOnly !== 'boolean') throw new Error('IDX long-only flag must be true or false');
   if (r.respectLimits !== undefined && typeof r.respectLimits !== 'boolean') throw new Error('Limit-lock flag must be true or false');
+  const presets: readonly FeePresetKind[] = ['idx-online-standard', 'idx-component', 'custom-bps', 'legacy-bps', 'none'];
+  if (r.feePreset !== undefined && (typeof r.feePreset !== 'string' || !(presets as readonly string[]).includes(r.feePreset))) {
+    throw new Error('Unknown fee preset');
+  }
+  for (const key of ['buyBps', 'sellBps'] as const) {
+    if (!isOptionalFeeBps(r[key])) {
+      throw new Error(`Fee must be between 0 and ${(MAX_FEE_BPS / 100).toFixed(1)}%`);
+    }
+  }
+  if (r.dayTrade !== undefined && typeof r.dayTrade !== 'boolean') throw new Error('Day trade must be true or false');
   return {
     currency: r.currency,
     ...(r.startingBalance !== undefined ? { startingBalance: r.startingBalance } : {}),
@@ -338,6 +354,10 @@ export function parseResetAccountRequest(raw: unknown): ResetAccountRequest {
     ...(r.sellFeeBps !== undefined ? { sellFeeBps: r.sellFeeBps } : {}),
     ...(r.idxLongOnly !== undefined ? { idxLongOnly: r.idxLongOnly } : {}),
     ...(r.respectLimits !== undefined ? { respectLimits: r.respectLimits } : {}),
+    ...(r.feePreset !== undefined ? { feePreset: r.feePreset as FeePresetKind } : {}),
+    ...(r.buyBps !== undefined ? { buyBps: r.buyBps as number } : {}),
+    ...(r.sellBps !== undefined ? { sellBps: r.sellBps as number } : {}),
+    ...(r.dayTrade !== undefined ? { dayTrade: r.dayTrade } : {}),
   };
 }
 

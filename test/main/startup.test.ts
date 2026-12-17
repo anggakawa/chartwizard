@@ -18,7 +18,7 @@ it('user data defaults to %APPDATA%/idx-chart and can be overridden', () => {
   expect(resolveUserData({ IDX_CHART_USER_DATA: '' }, 'C:\\x')).toBe(join('C:\\x', 'idx-chart'));
 });
 it('appPaths places the database, logs and backups under user data', () => {
-  expect(appPaths('U')).toEqual({ dbFile: join('U', 'market.sqlite'), backtestFile: join('U', 'backtest.sqlite'), artharaFile: join('U', 'arthara.sqlite'), orderflowFile: join('U', 'orderflow.sqlite'), logDir: join('U', 'logs'), backupDir: join('U', 'backups') });
+  expect(appPaths('U')).toEqual({ dbFile: join('U', 'market.sqlite'), backtestFile: join('U', 'backtest.sqlite'), artharaFile: join('U', 'arthara.sqlite'), orderflowFile: join('U', 'orderflow.sqlite'), journalFile: join('U', 'journal.sqlite'), logDir: join('U', 'logs'), backupDir: join('U', 'backups') });
 });
 it('sameFile compares volume and file id, so a hard link counts; a file that is not there is compared by path, ignoring case', () => {
   const dir = mkdtempSync(join(tmpdir(), 'idxc-same-'));

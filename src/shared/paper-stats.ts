@@ -1,7 +1,7 @@
 // Portfolio metrics, trade statistics and CSV export for paper trading. Pure.
 import { barLabel } from './bar-time';
 import type { PaperAccount, PaperCurrency, PaperPosition, PaperState, PaperTrade } from './paper';
-import { unrealizedPnl } from './paper-engine';
+import { unrealizedPnl } from './trading/math';
 
 /** Built-in quick setup tags shown in the order ticket and summary breakdown. */
 export const SETUP_TAG_PRESETS = ['Breakout', 'Pullback', 'S/R Bounce', 'Divergence', 'Pattern', 'Scalp'] as const;

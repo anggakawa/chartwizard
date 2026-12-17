@@ -3,8 +3,9 @@
 import { laterKey, minuteKey } from '../../shared/bar-time';
 import { WIB_OFFSET_S, isSessionQuote, type LiveTickerQuote } from '../../shared/live-feed';
 import { marketOf } from '../../shared/markets';
-import type { EvaluateBarsRequest, PaperState } from '../../shared/paper';
-import { planLiveEvaluation, type LiveView, type OhlcBar } from '../../shared/paper-eval';
+import type { EvaluateBarsRequest } from '../../shared/paper';
+import { planLiveEvaluation, type LiveView } from '../../shared/trading/live';
+import type { OhlcBar, TradingBook } from '../../shared/trading/types';
 import type { PaperEvalResponse } from './service';
 
 export type PaperWatch = {
@@ -34,7 +35,8 @@ function viewOf(q: LiveTickerQuote): LiveView {
 }
 
 export function createPaperWatch(d: {
-  read: () => PaperState;
+  /** The active IDR paper book; live quotes here only watch IDX tickers. */
+  read: () => TradingBook;
   /** Evaluates against the stored portfolio and stores the result. */
   evaluate: (req: EvaluateBarsRequest) => PaperEvalResponse;
   /** Asks the add-on's stream for these tickers; called only when the list changes. */
@@ -45,14 +47,15 @@ export function createPaperWatch(d: {
   warn: (m: string) => void;
 }): PaperWatch {
   /** The stored portfolio as last read, so quotes that change nothing never touch the database. */
-  let state: PaperState | null = null;
+  let state: TradingBook | null = null;
   let codes: string[] = [];
   /** The session date of each ticker's latest quote. */
   const quoted = new Map<string, number>();
 
-  function take(next: PaperState): void {
+  function take(next: TradingBook): void {
     state = next;
-    const found = [...new Set([...next.positions, ...next.orders].map(x => x.code))].filter(c => marketOf(c) === 'IDX').sort();
+    const openOrders = next.orders.filter(o => o.status === 'open');
+    const found = [...new Set([...next.positions, ...openOrders].map(x => x.code))].filter(c => marketOf(c) === 'IDX').sort();
     if (found.join() === codes.join()) return;
     codes = found;
     d.want(found);
@@ -80,7 +83,7 @@ export function createPaperWatch(d: {
         if (req === null) continue;
         guarded(`checking ${q.code}`, () => {
           const r = d.evaluate(req);
-          take(r.state);
+          take(d.read());
           if (r.events.length > 0) d.push(r);
         });
       }

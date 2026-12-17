@@ -60,8 +60,15 @@ test('places a market buy, adds SL/TP brackets, persists across reload, and clos
   await expect(win.getByTestId('paper-sl-pill')).toBeVisible();
   await expect(win.getByTestId('paper-tp-pill')).toBeVisible();
 
-  // Open the Order Panel, close position from the on-chart pill and confirm it lands in History.
+  // New IDR books start strict cash T+2: same-day close needs the visible Day trade toggle in book settings.
   await win.getByTestId('toggle-paper-trading').click();
+  await expect(win.getByTestId('paper-book-policy')).toContainText('IDX Cash T+2');
+  await win.getByTestId('paper-account-settings').click();
+  await win.getByTestId('paper-day-trade').check();
+  await win.getByTestId('paper-save-settings').click();
+  await expect(win.getByTestId('paper-book-policy')).toContainText('Day trade');
+
+  // Close the position from the on-chart pill and confirm it lands in History.
   await win.getByTestId('paper-close-position').click();
   await expect(win.getByTestId('paper-position-pill')).toBeHidden();
   await win.getByTestId('paper-order-panel').getByRole('tab', { name: /^History/ }).click();

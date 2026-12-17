@@ -1,4 +1,4 @@
-// The fifteen MCP tools, answered from the app's own IPC handlers and the pure shared code (and, for `run_strategy`, from the
+// The twenty MCP tools, answered from the app's own IPC handlers and the pure shared code (and, for `run_strategy`, from the
 // worker on the agents' own lane). Every tool only reads, except `set_engine_settings`, which saves the engine thresholds as the
 // Settings tab does. No `electron` import: it runs under vitest.
 import { DEFAULTS } from '../../engine';
@@ -12,6 +12,7 @@ import { filterUnit, metricKeysFor, metricMeta } from '../../renderer/screener/m
 import { DEFAULT_COLUMNS_BY_MARKET, presetsFor } from '../../renderer/screener/presets';
 import { summaryLines, triggerText } from '../../renderer/rotation/view';
 import { orderedColumns, runScreen } from '../../renderer/screener/screen';
+import { dayOf } from '../../shared/bar-time';
 import { FEW_SIGNALS } from '../../shared/backtest';
 import { isHeldBack, type BrokerNet, type Move, type RotationUnavailable, type StockBrokerFlow, type StockState } from '../../shared/broker-rotation';
 import type { IdxInvoke } from '../../shared/ipc';
@@ -19,6 +20,9 @@ import type { Market } from '../../shared/markets';
 import { DEFAULT_MIN_AVG_VALUE, DEFAULT_SCANNER_FILTER, filterScanner, SCANNER_BIASES, SCANNER_KINDS, SCANNER_STATUSES } from '../../shared/scanner-filter';
 import { isRatioRule, parseRule, screenMarket, type MetricKey, type Screen, type ScreenFilter } from '../../shared/screener';
 import { parseStrategyRequest, type StrategyNumbers, type StrategyRequest, type StrategyResult } from '../../shared/strategy';
+import type {
+  JournalBookDetail, JournalBookSummary, JournalBreakdownRow, JournalKpi, JournalOpenPosition, JournalTimeframe, JournalTradeRow,
+} from '../../shared/trading/journal-types';
 import type { PatternHit } from '../../shared/types';
 import { validateOverrides, WHOLE_NUMBERS } from '../engine-settings';
 import { ProRequiredError, requirePro } from '../license/gate';
@@ -36,7 +40,7 @@ export type RenderJob = { window: ChartWindow; indicators: ResolvedIndicator[]; 
  */
 export type McpServiceDeps = {
   handlers: Pick<IdxInvoke, 'getStatus' | 'listTickers' | 'getSettings' | 'loadChart' | 'listScanner' | 'getSavedScreens' | 'listScreener' | 'listSectors' | 'getBacktestStats' | 'setEngineOverrides'
-    | 'getBrokerRotation' | 'getRotationStock' | 'getRotationBroker'>;
+    | 'getBrokerRotation' | 'getRotationStock' | 'getRotationBroker' | 'journalGetBooks' | 'journalGetBook'>;
   isPro: () => boolean;
   /** Optional policy hook (Add-on Registry `canMcpReadSource`): returns false when partner terms restrict MCP AI-agent reads. */
   canReadSource?: (addonId: string) => boolean;
@@ -79,6 +83,60 @@ const strategyNumbers = (n: StrategyNumbers) => ({
 });
 const snapshotOf = (s: { date: number; count: number; error: string | null } | null) => (s ? { date: ymdToIso(s.date), count: s.count, error: s.error } : null);
 
+// --- Journal tools (read-only, free) ---------------------------------------
+const JOURNAL_BOOK_SCAN_LIMIT = 50;
+const SUMMARY_NOTE = 'Personal paper-trading journal, not investment advice. Values are in the book currency (major units).';
+const TRADE_CONTEXT_NOTE = 'Read-only journal record; metadata edits require explicit user confirmation in the app.';
+const COHORT_NOTE = 'Groups with fewer than 20 trades are small samples; do not treat them as an edge.';
+const REVIEW_NOTE = 'Built only from the user\'s own journal records; not investment advice.';
+
+const bookSummaryView = (b: JournalBookSummary) => ({
+  id: b.id, name: b.name, currency: b.currency, status: b.status, tradeCount: b.tradeCount, openCount: b.openCount,
+  realizedPnl: round4(b.realizedPnl), openPnl: round4(b.openPnl), returnPct: round4(b.returnPct),
+  rulebookVersion: b.rulebookVersion, settlementPolicy: b.settlementPolicy,
+});
+
+const kpiView = (k: JournalKpi) => ({
+  realizedPnl: round4(k.realizedPnl), openPnl: round4(k.openPnl), netPnl: round4(k.netPnl), equity: round4(k.equity),
+  grossPnl: round4(k.grossPnl), fees: round4(k.fees), tradeCount: k.tradeCount, winCount: k.winCount, lossCount: k.lossCount,
+  winRate: round4(k.winRate), profitFactor: round4(k.profitFactor), avgWin: round4(k.avgWin), avgLoss: round4(k.avgLoss),
+  expectancy: round4(k.expectancy), avgR: round4(k.avgR), expectancyR: round4(k.expectancyR),
+  maxDrawdownPct: round4(k.maxDrawdownPct), avgHoldingDays: round4(k.avgHoldingDays),
+});
+
+const breakdownView = (r: JournalBreakdownRow) => ({
+  key: r.key, label: r.label, trades: r.trades, netPnl: round4(r.netPnl), winRate: round4(r.winRate),
+  expectancy: round4(r.expectancy), avgR: round4(r.avgR),
+});
+
+const openPositionView = (p: JournalOpenPosition) => ({
+  tradeId: p.tradeId, code: p.code, side: p.side, qty: round4(p.qty), avgEntry: round4(p.avgEntry), mark: round4(p.mark),
+  unrealizedPnl: round4(p.unrealizedPnl), unrealizedPct: round4(p.unrealizedPct), sl: round4(p.sl), tp: round4(p.tp), openedAt: p.openedAt,
+});
+
+/** A closed trade as agents read it in lists and queues: exit date as an ISO day, numbers to four decimals. */
+const compactTrade = (t: JournalTradeRow) => ({
+  id: t.id,
+  date: t.exitTime === null ? null : ymdToIso(dayOf(t.exitTime)),
+  code: t.code, side: t.side, qty: round4(t.qty), avgEntry: round4(t.avgEntry), avgExit: round4(t.avgExit),
+  netPnl: round4(t.netPnl), fees: round4(t.fees), rMultiple: round4(t.rMultiple), holdingDays: round4(t.holdingDays),
+  exitReason: t.exitReason, setup: t.meta.setup, tags: t.meta.tags, mistakes: t.meta.mistakes, reviewStatus: t.meta.reviewStatus,
+});
+
+const tradeMatchesQuery = (t: JournalTradeRow, q: string): boolean => {
+  const hay = [t.code, t.meta.setup ?? '', t.meta.thesis, t.meta.notes, ...t.meta.tags, ...t.meta.mistakes, ...t.meta.emotions]
+    .join('\n').toLowerCase();
+  return hay.includes(q);
+};
+
+/** The default journal book: the first active IDR book, else the first active, else the first archived. */
+function defaultJournalBookId(books: readonly JournalBookSummary[]): string {
+  const active = books.filter(b => b.status === 'active');
+  const chosen = active.find(b => b.currency === 'IDR') ?? active[0] ?? books.find(b => b.status === 'archived');
+  if (chosen === undefined) throw new McpError('no_data', 'No paper books are available. Place a paper trade first.');
+  return chosen.id;
+}
+
 /** Creates the service over the app's handlers. */
 export function createMcpService(d: McpServiceDeps): McpService {
   const h = d.handlers;
@@ -99,6 +157,40 @@ export function createMcpService(d: McpServiceDeps): McpService {
     const screen = presetsFor(market).find(p => p.id === id) ?? (await savedIn(market)).find(s => s.id === id);
     if (!screen) throw new McpError('invalid_input', `Unknown screen '${id}' in market ${market}. Use list_screens with market ${market}.`);
     return screen;
+  }
+
+  /** A paper book's detail from the journal handlers, picking the default book when `bookId` is left out. */
+  async function loadJournalBook(bookId: string | undefined, timeframe: JournalTimeframe): Promise<JournalBookDetail> {
+    const id = bookId ?? defaultJournalBookId(await h.journalGetBooks());
+    try {
+      return await h.journalGetBook({ bookId: id, timeframe });
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      if (/not found/i.test(message)) throw new McpError('invalid_input', `Unknown journal book '${id}'.`);
+      throw new McpError('invalid_input', message);
+    }
+  }
+
+  /** A closed trade's full detail and its book, searching every paper book when `bookId` is left out. */
+  async function findJournalTrade(bookId: string | undefined, tradeId: string): Promise<{ detail: JournalBookDetail; trade: JournalTradeRow }> {
+    if (bookId !== undefined) {
+      const detail = await loadJournalBook(bookId, 'all');
+      const trade = detail.analytics.trades.find(t => t.id === tradeId);
+      if (!trade) throw new McpError('no_data', `Trade '${tradeId}' was not found in any paper book.`);
+      return { detail, trade };
+    }
+    const books = await h.journalGetBooks();
+    for (const book of books.slice(0, JOURNAL_BOOK_SCAN_LIMIT)) {
+      let detail: JournalBookDetail;
+      try {
+        detail = await h.journalGetBook({ bookId: book.id, timeframe: 'all' });
+      } catch {
+        continue;
+      }
+      const trade = detail.analytics.trades.find(t => t.id === tradeId);
+      if (trade) return { detail, trade };
+    }
+    throw new McpError('no_data', `Trade '${tradeId}' was not found in any paper book.`);
   }
 
   const tools: { [N in ToolName]: (a: ToolArgs[N]) => Promise<WireResult> } = {
@@ -307,6 +399,96 @@ export function createMcpService(d: McpServiceDeps): McpService {
           broker: b.broker, name: b.name, gross5: b.gross5, net5: b.net5, leaving: b.exits, entering: b.entries, heldBack: b.held,
           largestSells: b.topSells, largestBuys: b.topBuys,
         })),
+      });
+    },
+
+    async get_journal_summary(a) {
+      const d = await loadJournalBook(a.bookId, a.timeframe);
+      const an = d.analytics;
+      return json({
+        book: bookSummaryView(d.book),
+        timeframe: an.timeframe,
+        asOfDate: iso(d.asOfDate),
+        kpi: kpiView(an.kpi),
+        openPositions: an.openPositions.map(openPositionView),
+        top: {
+          bySetup: an.bySetup.slice(0, 5).map(breakdownView),
+          byMistake: an.byMistake.slice(0, 5).map(breakdownView),
+          byExitReason: an.byExitReason.slice(0, 5).map(breakdownView),
+        },
+        note: SUMMARY_NOTE,
+      });
+    },
+
+    async search_trades(a) {
+      const d = await loadJournalBook(a.bookId, a.timeframe);
+      const q = a.query?.trim().toLowerCase() ?? '';
+      const setup = a.setup?.trim().toLowerCase();
+      const mistake = a.mistake?.trim().toLowerCase();
+      const rows = d.analytics.trades.filter(t => {
+        if (a.side !== 'all' && t.side !== a.side) return false;
+        if (a.result === 'wins' && !(t.netPnl > 0)) return false;
+        if (a.result === 'losses' && !(t.netPnl < 0)) return false;
+        if (a.review === 'reviewed' && t.meta.reviewStatus !== 'reviewed') return false;
+        if (a.review === 'unreviewed' && t.meta.reviewStatus === 'reviewed') return false;
+        if (setup !== undefined && (t.meta.setup === null || t.meta.setup.toLowerCase() !== setup)) return false;
+        if (mistake !== undefined && !t.meta.mistakes.some(m => m.toLowerCase() === mistake)) return false;
+        if (q !== '' && !tradeMatchesQuery(t, q)) return false;
+        return true;
+      });
+      return json({
+        bookId: d.book.id, currency: d.book.currency, timeframe: d.analytics.timeframe,
+        matched: rows.length, total: d.analytics.trades.length,
+        rows: rows.slice(0, a.limit).map(compactTrade),
+      });
+    },
+
+    async get_trade_context(a) {
+      const { detail, trade } = await findJournalTrade(a.bookId, a.tradeId);
+      const b = detail.book;
+      return json({
+        book: { id: b.id, name: b.name, currency: b.currency, status: b.status },
+        trade,
+        meta: trade.meta,
+        checklist: detail.checklists?.[trade.id] ?? detail.checklists?.[a.tradeId] ?? null,
+        note: TRADE_CONTEXT_NOTE,
+      });
+    },
+
+    async compare_cohorts(a) {
+      const d = await loadJournalBook(a.bookId, a.timeframe);
+      const an = d.analytics;
+      const groups = {
+        setup: an.bySetup, symbol: an.bySymbol, side: an.bySide, 'exit-reason': an.byExitReason,
+        mistake: an.byMistake, emotion: an.byEmotion, weekday: an.byWeekday,
+      }[a.dimension];
+      return json({
+        bookId: d.book.id, currency: d.book.currency, timeframe: an.timeframe, dimension: a.dimension,
+        groups: groups.map(r => ({
+          key: r.key, label: r.label, trades: r.trades, netPnl: round4(r.netPnl), winRate: round4(r.winRate), avgR: round4(r.avgR),
+          smallSample: r.trades < 20,
+        })),
+        note: COHORT_NOTE,
+      });
+    },
+
+    async get_review(a) {
+      const d = await loadJournalBook(a.bookId, a.timeframe);
+      const an = d.analytics;
+      const unreviewed = an.trades.filter(t => t.meta.reviewStatus !== 'reviewed');
+      return json({
+        book: bookSummaryView(d.book),
+        timeframe: an.timeframe,
+        asOfDate: iso(d.asOfDate),
+        kpi: kpiView(an.kpi),
+        leaks: an.byMistake.slice(0, 5).map(r => ({
+          label: r.label, trades: r.trades, netPnl: round4(r.netPnl), avgR: round4(r.avgR),
+          impact: round4(r.netPnl < 0 ? Math.max(0, -r.netPnl) : 0),
+        })),
+        setups: an.bySetup.slice(0, 5).map(breakdownView),
+        unreviewedCount: unreviewed.length,
+        reviewQueue: unreviewed.slice(0, 10).map(compactTrade),
+        note: REVIEW_NOTE,
       });
     },
 

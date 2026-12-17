@@ -1,9 +1,12 @@
 // Interactive on-chart pills for open positions, draggable SL/TP brackets, draggable pending Limit/Stop orders,
 // and the price-axis `+` quick-order button. Synced imperatively to PaperTradePrimitive for 60fps zero-rerender feel.
 import { useEffect, useRef, useState, type PointerEvent, type RefObject } from 'react';
-import { defaultBracketPrice, projectedPnl, unrealizedPnl, validateBrackets, validatePendingPrice } from '../../shared/paper-engine';
+import { dayOf } from '../../shared/bar-time';
 import { snapToIdxTick } from '../../shared/idx-rules';
 import { marketOf } from '../../shared/markets';
+import { validateBrackets, validatePendingPrice } from '../../shared/paper-engine';
+import { idxDateOfEpochMs } from '../../shared/trading/calendar';
+import { defaultBracketPrice, projectedPnl, snapBracketPrice, unrealizedPnl } from '../../shared/trading/math';
 import {
   fmtPaperQty, fmtPillPnl, fmtSignedPct, paperCurrencyOf, resolveOrderSize,
 } from '../../shared/paper-sizing';
@@ -345,8 +348,11 @@ export function PaperOverlay({
     if (!position) return;
     const refPrice = markPrice ?? position.avgEntry;
     if (d.target.isNew && !d.moved) {
-      const rawSuggested = defaultBracketPrice(position.side, d.target.kind, refPrice);
-      const suggested = snapDragPrice(rawSuggested, d.target);
+      const ruleDate = barTime !== null ? dayOf(barTime) : idxDateOfEpochMs(Date.now());
+      const suggested = snapBracketPrice(
+        code, position.side, d.target.kind,
+        defaultBracketPrice(position.side, d.target.kind, refPrice), refPrice, ruleDate,
+      );
       if (d.target.kind === 'sl') onUpdateBrackets(suggested, position.tp);
       else onUpdateBrackets(position.sl, suggested);
       return;

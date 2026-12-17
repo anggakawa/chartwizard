@@ -66,6 +66,8 @@ import type { WorkerClient } from './worker-client';
 
 export type ControllerDeps = {
   db: Db;
+  /** Trading journal database; when present its daily backup runs beside the market and order-flow backups. */
+  journal?: Db | null;
   log: Log & { setSecrets(secrets: readonly string[]): void };
   safe: SafeStorageLike;
   makeProvider: (id: ProviderId, token: string) => DataProvider;
@@ -1069,7 +1071,7 @@ export function createController(d: ControllerDeps): Controller {
     if (r.status === 'ok' || r.status === 'partial') {
       // Evaluate any open live paper positions / pending orders against newly synced bars before the daily backup.
       try {
-        const fills = evaluateOpenPaperTickers(db, d.now().getTime());
+        const fills = evaluateOpenPaperTickers(db, d.now().getTime(), d.journal);
         d.paperSwept?.();
         if (fills.length > 0) log.info(`paper trading: ${fills.length} triggered fill(s) after sync`);
       } catch (e) {
@@ -1083,6 +1085,11 @@ export function createController(d: ControllerDeps): Controller {
         d.orderflow?.of.open
           ? dailyBackup(d.orderflow.of, d.backupDir, d.now(), 'orderflow').catch((e: unknown) => {
             log.warn('daily backup of the order flow failed', e);
+          })
+          : Promise.resolve(),
+        d.journal?.open
+          ? dailyBackup(d.journal, d.backupDir, d.now(), 'journal').catch((e: unknown) => {
+            log.warn('daily backup of the trading journal failed', e);
           })
           : Promise.resolve(),
       ]);

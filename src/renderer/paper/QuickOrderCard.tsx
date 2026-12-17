@@ -5,7 +5,7 @@ import { useMemo, useState } from 'react';
 import {
   fmtPaperMoney, fmtPaperQtyLong, paperCurrencyOf, resolveOrderSize, unitOptionsForMarket,
 } from '../../shared/paper-sizing';
-import { unrealizedPnl } from '../../shared/paper-engine';
+import { unrealizedPnl } from '../../shared/trading/math';
 import { marketOf } from '../../shared/markets';
 import type { OrderSide, PaperPosition, SizeUnit } from '../../shared/paper';
 import { snapPriceForMarket, type ModeEvaluation, type TradeMode } from '../../shared/signal-check';
@@ -67,7 +67,11 @@ export function QuickOrderCard({
     if (!autoBracket || !setupEval?.plan || price === null || price <= 0) return undefined;
     const plan = setupEval.plan;
     if (plan.side === side) {
-      return { sl: plan.sl, tp: plan.tp1 };
+      const sl = snapPriceForMarket(plan.sl, code, side === 'buy' ? 'floor' : 'ceil');
+      const tp = snapPriceForMarket(plan.tp1, code, side === 'buy' ? 'ceil' : 'floor');
+      return side === 'buy'
+        ? { sl: sl < price ? sl : null, tp: tp > price ? tp : null }
+        : { sl: sl > price ? sl : null, tp: tp < price ? tp : null };
     }
     // Mirror the mode's risk/reward distance cleanly when taking the opposite side.
     const risk = Math.abs(plan.entry - plan.sl);

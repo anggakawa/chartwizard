@@ -74,7 +74,7 @@ describe('the tool list', () => {
     const { client } = await setup({ open: false });
     const { tools } = await client.listTools();
     expect(tools.map(t => t.name)).toEqual(TOOLS.map(t => t.name));
-    expect(tools).toHaveLength(15);
+    expect(tools).toHaveLength(20);
     for (const t of tools) expect(t.description).toBeTruthy();
   });
 
@@ -246,7 +246,7 @@ describe('the connection', () => {
 const built = join(process.cwd(), 'out', 'main', 'mcp-bridge.js');
 
 describe('the built bridge', () => {
-  it.skipIf(!existsSync(built))('lists fifteen tools and says the app is not open', async () => {
+  it.skipIf(!existsSync(built))('lists twenty tools and says the app is not open', async () => {
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [built],
@@ -256,7 +256,7 @@ describe('the built bridge', () => {
     const client = new Client({ name: 'test', version: '1' });
     clients.push(client);
     await client.connect(transport);
-    expect((await client.listTools()).tools).toHaveLength(15);
+    expect((await client.listTools()).tools).toHaveLength(20);
     const r = await client.callTool({ name: 'get_status', arguments: {} });
     expect(r.isError).toBe(true);
     expect(textOf(r)).toBe(MESSAGES.not_running);

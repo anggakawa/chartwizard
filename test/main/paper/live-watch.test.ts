@@ -2,7 +2,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { openDb, type Db } from '../../../src/main/db/open';
 import { createPaperWatch, type PaperWatch } from '../../../src/main/paper/live-watch';
-import { evaluatePaperTicker, getPaperSnapshot, placePaperOrder, updatePaperBrackets, type PaperEvalResponse } from '../../../src/main/paper/service';
+import { evaluatePaperTicker, getActivePaperBook, getPaperSnapshot, placePaperOrder, updatePaperBrackets, type PaperEvalResponse } from '../../../src/main/paper/service';
 import type { LiveMinuteBar, LiveTickerQuote } from '../../../src/shared/live-feed';
 
 const DAY = 20261215;
@@ -27,7 +27,7 @@ beforeEach(() => {
   reads = 0;
   evaluations = 0;
   watch = createPaperWatch({
-    read: () => { reads++; return getPaperSnapshot(db, nowMs).state; },
+    read: () => { reads++; return getActivePaperBook(db, 'IDR', nowMs); },
     evaluate: req => { evaluations++; return evaluatePaperTicker(db, req, nowMs); },
     want: codes => { wanted.push(codes); },
     push: r => { pushed.push(r); },
@@ -53,7 +53,9 @@ it('wants the IDX tickers with an open position or order, and says so only when 
   watch.changed();
   expect(wanted).toEqual([]);
   buy();
-  buy({ code: 'AAPL.US' });
+  // A US position is valid in the USD book but never added to the IDX live stream watch.
+  placePaperOrder(db, { code: 'AAPL.US', side: 'buy', orderType: 'market', qty: 5, price: 148, currentPrice: 148, barTime: key(905) }, nowMs);
+  watch.changed();
   placePaperOrder(db, { code: 'TLKM', side: 'buy', orderType: 'limit', qty: 100, price: 2900, currentPrice: 3000, barTime: key(905) }, nowMs);
   watch.changed();
   watch.changed();
@@ -134,7 +136,7 @@ it('dates a level set while the ticker streams at now, so what the price did bef
 it('keeps going when an evaluation fails', () => {
   const warn = vi.fn();
   const broken = createPaperWatch({
-    read: () => getPaperSnapshot(db, nowMs).state, evaluate: () => { throw new Error('locked'); }, want: () => {}, push: r => { pushed.push(r); }, now: () => nowMs, warn,
+    read: () => getActivePaperBook(db, 'IDR', nowMs), evaluate: () => { throw new Error('locked'); }, want: () => {}, push: r => { pushed.push(r); }, now: () => nowMs, warn,
   });
   buy();
   broken.changed();

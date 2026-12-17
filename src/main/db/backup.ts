@@ -7,13 +7,18 @@ import type { Db } from './open';
 
 export const KEEP_BACKUPS = 3;
 
-/** The daily backups of one database: `market` for market.sqlite, `orderflow` for orderflow.sqlite. */
-export type BackupKind = 'market' | 'orderflow';
+/** The daily backups of one database: `market` for market.sqlite, `orderflow` for orderflow.sqlite, `journal` for journal.sqlite. */
+export type BackupKind = 'market' | 'orderflow' | 'journal';
 const backupName = (kind: BackupKind): RegExp => new RegExp(`^${kind}-\\d{8}\\.sqlite$`);
 
 /** The file a manual backup of the market database carries the order flow in: `x.sqlite` gives `x-orderflow.sqlite`. */
 export function orderflowSibling(file: string): string {
   return /\.sqlite$/i.test(file) ? file.replace(/\.sqlite$/i, '-orderflow.sqlite') : `${file}-orderflow.sqlite`;
+}
+
+/** The file a manual backup of the market database carries the trading journal in: `x.sqlite` gives `x-journal.sqlite`. */
+export function journalSibling(file: string): string {
+  return /\.sqlite$/i.test(file) ? file.replace(/\.sqlite$/i, '-journal.sqlite') : `${file}-journal.sqlite`;
 }
 
 /**

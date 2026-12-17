@@ -25,12 +25,14 @@ import { readLiveBridgeConfig } from './live-bridge/settings';
 import { createBookWatch } from './book/book-watch';
 import { storeBookMinutes } from './db/orderflow';
 import { createPaperWatch } from './paper/live-watch';
-import { evaluatePaperTicker, getPaperSnapshot } from './paper/service';
+import { evaluatePaperTicker, getActivePaperBook, getPaperSnapshot } from './paper/service';
 import { createArtharaClient } from './arthara/client';
 import { openOrderflowSafely } from './orderflow/open';
 import { createController, logSecrets } from './controller';
 import { openArtharaDb } from './db/arthara';
-import { dailyBackup, newestGoodBackup, orderflowSibling, restoreBackup } from './db/backup';
+import { dailyBackup, journalSibling, newestGoodBackup, orderflowSibling, restoreBackup } from './db/backup';
+import { openJournalDb } from './db/journal';
+import { prepareJournalFile } from './db/journal-recovery';
 import { checkDbFile, openDb, type Db } from './db/open';
 import { getSetting, setSetting } from './db/settings';
 import { createChartRenderer } from './electron/chart-renderer';
@@ -108,6 +110,18 @@ async function askDamaged(detail: string, fix: string): Promise<boolean> {
   return response === 0;
 }
 
+/** Restores the journal sibling of a market backup when that automatic-recovery backup carries one. */
+function restoreJournalSibling(backupFile: string, paths: AppPaths, logger: Logger): void {
+  const side = journalSibling(backupFile);
+  if (!existsSync(side) || sameFile(side, paths.journalFile)) return;
+  try {
+    restoreBackup(side, paths.journalFile);
+    logger.info(`restored the trading journal from ${side}`);
+  } catch (e) {
+    logger.warn('the trading journal of the backup could not be restored; the stored journal is kept', e);
+  }
+}
+
 /**
  * Gets the database file ready to open, before anything has opened it. Returns the health check's result, or null when
  * the user chose to quit. A throw (a restore that fails, a locked file) reaches the fatal handler and changes nothing.
@@ -135,6 +149,20 @@ async function prepareDbFile(paths: AppPaths, logger: Logger): Promise<DbCheck |
           logger.warn('the order flow of the backup could not be restored; the stored order flow is kept', e);
         }
       }
+      // The trading journal travels beside the market backup. Without one, the stored journal stays as it is.
+      const journalSide = journalSibling(restoreFrom);
+      if (existsSync(journalSide)) {
+        if (sameFile(journalSide, paths.journalFile)) {
+          logger.warn(`skipped the journal restore from ${journalSide}: it is the journal file itself`);
+        } else {
+          try {
+            await retryWhileBusy(() => restoreBackup(journalSide, paths.journalFile), ms => delay(ms));
+            logger.info(`restored the trading journal from ${journalSide}`);
+          } catch (e) {
+            logger.warn('the trading journal of the backup could not be restored; the stored journal is kept', e);
+          }
+        }
+      }
     }
   }
   const check = checkDbFile(paths.dbFile);
@@ -150,6 +178,7 @@ async function prepareDbFile(paths: AppPaths, logger: Logger): Promise<DbCheck |
     if (h.action === 'restore') {
       logger.error(`database check: corrupt; newest good backup ${basename(h.backup)}`);
       restoreBackup(h.backup, paths.dbFile);
+      restoreJournalSibling(h.backup, paths, logger);
       logger.info(`restored the database from ${h.backup}`);
       return check;
     }
@@ -164,6 +193,7 @@ async function prepareDbFile(paths: AppPaths, logger: Logger): Promise<DbCheck |
       logger.error(`database check: corrupt; newest good backup ${basename(a.backup)}`);
       if (!(await askDamaged(`Restore the backup ${basename(a.backup)}?`, 'Restore backup'))) return null;
       restoreBackup(a.backup, paths.dbFile);
+      restoreJournalSibling(a.backup, paths, logger);
       logger.info(`restored the database from ${a.backup}`);
       return check;
     case 'offer-reset': {
@@ -200,9 +230,20 @@ async function main(paths: AppPaths): Promise<void> {
     return;
   }
 
+  prepareJournalFile(paths, logger);
   // Opened, and so migrated, here, before anything can spawn the worker: the worker's own openDb relies on main having
   // migrated the schema already. safeStorage is used only now that the app is ready.
   const db = openDb(paths.dbFile);
+  // The trading journal is financial history: a file that cannot open stops startup rather than silently running with an
+  // in-memory or empty book. It is opened and migrated here, before handlers or the paper watch can use it.
+  const journalDb = openJournalDb(paths.journalFile);
+  const closeJournal = (): void => {
+    try {
+      journalDb.close();
+    } catch (e) {
+      logger.warn('closing the trading journal failed', e);
+    }
+  };
   // Broker summary and exact flow live in their own file; only main writes it (the worker reads it). A file that cannot open costs
   // Arthara, never the app.
   let ax: Db | null = null;
@@ -503,6 +544,7 @@ async function main(paths: AppPaths): Promise<void> {
   const proResearchInstalled = (): boolean => addonRegistry.getInstance(ADDON_IDS.proResearch) !== null;
   const ctrl = createController({
     db,
+    journal: journalDb,
     log: logger,
     safe: safeStorage,
     makeProvider: (id, _t) => {
@@ -577,8 +619,8 @@ async function main(paths: AppPaths): Promise<void> {
   // Open paper positions and orders, checked against every live quote of their tickers; the add-on's stream carries those
   // tickers for it (`setWatch`), and the local live feed sends what it has.
   const paperWatch = createPaperWatch({
-    read: () => getPaperSnapshot(db).state,
-    evaluate: req => evaluatePaperTicker(db, req),
+    read: () => getActivePaperBook(db, 'IDR', Date.now(), journalDb),
+    evaluate: req => evaluatePaperTicker(db, req, Date.now(), journalDb),
     want: codes => addonStream.setWatch(codes),
     push: r => {
       for (const e of r.events) {
@@ -724,6 +766,7 @@ async function main(paths: AppPaths): Promise<void> {
   // Built once: the window's IPC and the MCP tools answer from the same handlers.
   const handlers = createHandlers({
     db,
+    journalDb,
     ax,
     of,
     ctrl,
@@ -761,6 +804,7 @@ async function main(paths: AppPaths): Promise<void> {
       chartRenderer.dispose();
       closeArthara();
       closeOrderflow();
+      closeJournal();
       try {
         db.close();
       } catch (e) {
@@ -867,6 +911,13 @@ async function main(paths: AppPaths): Promise<void> {
           logger.warn('daily backup of the order flow failed', e);
         }
       }
+      if (journalDb.open) {
+        try {
+          await dailyBackup(journalDb, paths.backupDir, new Date(), 'journal');
+        } catch (e) {
+          logger.warn('daily backup of the trading journal failed', e);
+        }
+      }
     })();
   };
   const startBackgroundWork = (): void => {
@@ -927,6 +978,7 @@ async function main(paths: AppPaths): Promise<void> {
     // The Arthara file first: once it is closed the controller starts no run or evening check.
     closeArthara();
     closeOrderflow();
+    closeJournal();
     db.close();
   });
 }

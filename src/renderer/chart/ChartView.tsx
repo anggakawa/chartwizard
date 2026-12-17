@@ -6,7 +6,7 @@ import {
 } from 'lightweight-charts';
 import type { IChartApi, IPriceLine, ISeriesApi, ISeriesMarkersPluginApi, SeriesMarker, Time } from 'lightweight-charts';
 import type { Bar, PatternHit } from '../../engine/index';
-import { unrealizedPnl } from '../../shared/paper-engine';
+import { unrealizedPnl } from '../../shared/trading/math';
 import { chartTime } from '../../shared/bar-time';
 import { isIntradayTf } from '../../shared/intraday';
 import type { ChartPayload, ChartTf } from '../../shared/ipc';

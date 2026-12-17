@@ -1,14 +1,20 @@
 // Vela-style right-side Order Panel: account snapshot, inline Market/Limit/Stop ticket with
 // IDR/Lots/% equity/Risk sizing, SL/TP quick shortcuts, and card-based Positions/Orders/History tabs.
 import { useEffect, useMemo, useState } from 'react';
-import { effectiveSellFeeBps, unrealizedPnl, validateBrackets, validatePendingPrice } from '../../shared/paper-engine';
+import { validateBrackets } from '../../shared/paper-engine';
+import { prefillPendingPrice, snapBracketPrice, unrealizedPnl } from '../../shared/trading/math';
 import {
   fmtPaperMoney, fmtPaperQtyLong, fmtSignedPct, paperCurrencyOf, resolveOrderSize, roundQtyForMarket,
 } from '../../shared/paper-sizing';
 import { accountSummary, MISTAKE_TAG_PRESETS, SETUP_TAG_PRESETS, tradesToCsv } from '../../shared/paper-stats';
-import { barLabel } from '../../shared/bar-time';
+import { idxDateOfEpochMs } from '../../shared/trading/calendar';
+import { feeQuote, fromMinor } from '../../shared/trading/money';
+import { getFeeSchedule } from '../../shared/trading/rulebook';
+import type { FeePresetKind } from '../../shared/trading/types';
+import type { PaperBookSettingsPatch, TradingBookInfo } from '../../shared/trading/views';
+import { barLabel, dayOf } from '../../shared/bar-time';
 import { bareCode, marketOf } from '../../shared/markets';
-import { IDX_FEE_PRESETS, findIdxFeePreset, snapToIdxTick, type TickSnapMode } from '../../shared/idx-rules';
+import { snapToIdxTick, type TickSnapMode } from '../../shared/idx-rules';
 import {
   DEFAULT_PAPER_BALANCE, IDX_LOT_SIZE, MAX_TRADE_TAG_LEN, MAX_TRADE_TAGS, PAPER_CURRENCIES,
   type OrderSide, type OrderType, type PaperCurrency, type PaperState, type PaperTrade, type PlaceOrderRequest, type ResetAccountRequest,
@@ -23,12 +29,21 @@ type PanelTab = 'order' | 'positions' | 'orders' | 'history';
 type QtyMode = 'notional' | 'qty' | 'pct' | 'risk';
 type BracketMode = 'price' | 'pct';
 
+const FEE_PRESET_OPTIONS: readonly { id: FeePresetKind; label: string }[] = [
+  { id: 'idx-online-standard', label: 'IDX Online Standard · 0.15% / 0.25%' },
+  { id: 'idx-component', label: 'IDX Component · broker + levies' },
+  { id: 'custom-bps', label: 'Custom buy / sell bps' },
+  { id: 'none', label: 'No fees' },
+];
+
 type Props = {
   code: string;
   currentPrice: number | null;
   barTime: number | null;
   state: PaperState;
   markPrices: ReadonlyMap<string, number>;
+  books?: Record<PaperCurrency, TradingBookInfo>;
+  archivedCounts?: Record<PaperCurrency, number>;
   isReplay: boolean;
   /** Blind Drill mode: masks ticker codes and dates in the order panel. */
   hideSymbol?: boolean;
@@ -49,6 +64,7 @@ type Props = {
   onResetAccount(req: ResetAccountRequest): void;
   onUpdateTradeJournal?(tradeId: string, patch: { tags?: string[]; note?: string }): Promise<void>;
   onFocusTrade?(trade: PaperTrade): void;
+  onUpdateBookSettings(patch: PaperBookSettingsPatch): Promise<void> | void;
   onClosePanel(): void;
 };
 
@@ -66,10 +82,10 @@ function fmtCommas(raw: string): string {
 }
 
 export function OrderPanel({
-  code, currentPrice, barTime, state, markPrices, isReplay, hideSymbol = false, adjusted = false,
+  code, currentPrice, barTime, state, markPrices, books, archivedCounts, isReplay, hideSymbol = false,
   showChartWidget, showTradeMarkers = true, onShowTradeMarkersChange, tradeMode = 'scalp', setupPlan = null, draft = null,
   onShowChartWidgetChange, onPlaceOrder, onOpenTicker,
-  onClosePosition, onUpdateBracket, onCancelOrder, onResetAccount, onUpdateTradeJournal, onFocusTrade, onClosePanel,
+  onClosePosition, onUpdateBracket, onCancelOrder, onResetAccount, onUpdateTradeJournal, onFocusTrade, onUpdateBookSettings, onClosePanel,
 }: Props) {
   const market = marketOf(code);
   const tickerCurrency = paperCurrencyOf(code);
@@ -94,44 +110,18 @@ export function OrderPanel({
   const [tagsOpen, setTagsOpen] = useState(true);
   const [customTag, setCustomTag] = useState('');
 
-  // Account settings popover
+  // Account settings popover (v2 book settings + archive/new-book reset)
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [startBalStr, setStartBalStr] = useState('');
-  const [buyFeePctStr, setBuyFeePctStr] = useState('');
-  const [sellFeePctStr, setSellFeePctStr] = useState('');
-  const [longOnlyDraft, setLongOnlyDraft] = useState(true);
-  const [respectLimitsDraft, setRespectLimitsDraft] = useState(true);
+  const [feePreset, setFeePreset] = useState<FeePresetKind>('idx-online-standard');
+  const [buyBpsStr, setBuyBpsStr] = useState('15');
+  const [sellBpsStr, setSellBpsStr] = useState('25');
+  const [dayTrade, setDayTrade] = useState(false);
 
   // Inline SL/TP editing in Positions tab
   const [editingBracket, setEditingBracket] = useState<{ code: string; which: 'sl' | 'tp'; value: string } | null>(null);
   // Inline journal editing on closed trades in History.
   const [editingTrade, setEditingTrade] = useState<{ id: string; tags: string[]; note: string; custom: string } | null>(null);
-
-  /** Snaps an IDX price to a tick only when the snapped price still passes the caller's validity constraint. */
-  function snapPriceMode(raw: number, mode: TickSnapMode, valid: (v: number) => boolean): number {
-    const fallback = Number(raw.toPrecision(6));
-    if (market !== 'IDX') return fallback;
-    const snapped = snapToIdxTick(raw, mode);
-    return valid(snapped) ? snapped : fallback;
-  }
-
-  function snapPendingSuggestion(raw: number, s: OrderSide, t: OrderType): number {
-    if (market !== 'IDX') return Number(raw.toPrecision(6));
-    const pendingType = t === 'limit' ? 'limit' : 'stop';
-    const mode: TickSnapMode = t === 'limit' ? (s === 'buy' ? 'floor' : 'ceil') : (s === 'buy' ? 'ceil' : 'floor');
-    let snapped = snapToIdxTick(raw, mode);
-    const check = (v: number): boolean => {
-      try {
-        validatePendingPrice(s, pendingType, v, currentPrice && currentPrice > 0 ? currentPrice : raw);
-        return true;
-      } catch {
-        return false;
-      }
-    };
-    if (!check(snapped)) snapped = snapToIdxTick(raw, 'nearest');
-    if (!check(snapped)) return Number(raw.toPrecision(6));
-    return snapped;
-  }
 
   function snapBracket(raw: number, which: 'sl' | 'tp', s: OrderSide, entry: number): number {
     if (market !== 'IDX') return Number(raw.toPrecision(6));
@@ -166,8 +156,10 @@ export function OrderPanel({
     setCustomTag('');
     setEditingTrade(null);
     if (currentPrice !== null) {
-      const mult = orderType === 'limit' ? (side === 'buy' ? 0.98 : 1.02) : (side === 'buy' ? 1.02 : 0.98);
-      setLimitPriceStr(String(snapPendingSuggestion(currentPrice * mult, side, orderType)));
+      setLimitPriceStr(String(prefillPendingPrice(
+        code, side, orderType === 'market' ? 'limit' : orderType, currentPrice,
+        barTime !== null ? dayOf(barTime) : idxDateOfEpochMs(Date.now()),
+      )));
     }
   }, [code]);
 
@@ -189,6 +181,18 @@ export function OrderPanel({
   }, [draft?.seq, code]);
 
   const account = state.accounts[currency];
+  const book = books?.[currency];
+  const archivedCount = archivedCounts?.[currency];
+  const feeSchedule = useMemo(
+    () => book?.feeSchedule ?? (currency === 'IDR' ? getFeeSchedule('idx-online-standard') : getFeeSchedule('none')),
+    [book?.feeSchedule, currency],
+  );
+  // Orders execute in the ticker's currency book regardless of which wallet tab is being viewed.
+  const ticketFeeSchedule = useMemo(
+    () => books?.[tickerCurrency]?.feeSchedule
+      ?? (tickerCurrency === 'IDR' ? getFeeSchedule('idx-online-standard') : getFeeSchedule('none')),
+    [books, tickerCurrency],
+  );
   const summary = useMemo(() => accountSummary(state, currency, markPrices), [state, currency, markPrices]);
   const positions = useMemo(() => state.positions.filter(p => p.currency === currency), [state.positions, currency]);
   const orders = useMemo(() => state.orders.filter(o => o.currency === currency), [state.orders, currency]);
@@ -223,27 +227,31 @@ export function OrderPanel({
 
   const execPrice = orderType === 'market' ? (currentPrice ?? 0) : Number(limitPriceStr.replace(/,/g, ''));
   const dir = side === 'buy' ? 1 : -1;
+  const ruleDate = barTime !== null ? dayOf(barTime) : idxDateOfEpochMs(Date.now());
+  const bracketSide = side === 'buy' ? 'long' : 'short';
 
-  // Resolve SL and TP prices from either direct price or % offset.
+  // Resolve SL and TP prices from either direct price or % offset, snapped to the IDX tick grid.
   const slPrice = useMemo(() => {
     const raw = slInput.trim().replace(/,/g, '');
     if (raw === '') return null;
     const v = Number(raw);
     if (!Number.isFinite(v) || v <= 0) return NaN;
-    if (bracketMode === 'price') return v;
+    if (bracketMode === 'price') return snapBracketPrice(code, bracketSide, 'sl', v, execPrice > 0 ? execPrice : v, ruleDate);
     if (execPrice <= 0) return NaN;
-    return snapBracket(execPrice * (1 - dir * (v / 100)), 'sl', side, execPrice);
-  }, [slInput, bracketMode, execPrice, dir, side, market]);
+    const pct = Number((execPrice * (1 - dir * (v / 100))).toPrecision(6));
+    return snapBracketPrice(code, bracketSide, 'sl', pct, execPrice, ruleDate);
+  }, [slInput, bracketMode, execPrice, dir, code, bracketSide, ruleDate]);
 
   const tpPrice = useMemo(() => {
     const raw = tpInput.trim().replace(/,/g, '');
     if (raw === '') return null;
     const v = Number(raw);
     if (!Number.isFinite(v) || v <= 0) return NaN;
-    if (bracketMode === 'price') return v;
+    if (bracketMode === 'price') return snapBracketPrice(code, bracketSide, 'tp', v, execPrice > 0 ? execPrice : v, ruleDate);
     if (execPrice <= 0) return NaN;
-    return snapBracket(execPrice * (1 + dir * (v / 100)), 'tp', side, execPrice);
-  }, [tpInput, bracketMode, execPrice, dir, side, market]);
+    const pct = Number((execPrice * (1 + dir * (v / 100))).toPrecision(6));
+    return snapBracketPrice(code, bracketSide, 'tp', pct, execPrice, ruleDate);
+  }, [tpInput, bracketMode, execPrice, dir, code, bracketSide, ruleDate]);
 
   // Resolve quantity from the 4 sizing modes (`notional`, `qty`, `pct`, `risk`).
   const walletEquity = accountSummary(state, tickerCurrency, markPrices).equity;
@@ -308,8 +316,9 @@ export function OrderPanel({
   function switchOrderType(t: OrderType) {
     setOrderType(t);
     if (currentPrice !== null && t !== 'market') {
-      const mult = t === 'limit' ? (side === 'buy' ? 0.98 : 1.02) : (side === 'buy' ? 1.02 : 0.98);
-      setLimitPriceStr(String(snapPendingSuggestion(currentPrice * mult, side, t)));
+      setLimitPriceStr(String(prefillPendingPrice(
+        code, side, t, currentPrice, barTime !== null ? dayOf(barTime) : idxDateOfEpochMs(Date.now()),
+      )));
     }
   }
 
@@ -317,8 +326,9 @@ export function OrderPanel({
     if (s === 'sell' && idxLongOnlyOn && heldLongQty <= 0) return;
     setSide(s);
     if (currentPrice !== null && orderType !== 'market') {
-      const mult = orderType === 'limit' ? (s === 'buy' ? 0.98 : 1.02) : (s === 'buy' ? 1.02 : 0.98);
-      setLimitPriceStr(String(snapPendingSuggestion(currentPrice * mult, s, orderType)));
+      setLimitPriceStr(String(prefillPendingPrice(
+        code, s, orderType, currentPrice, barTime !== null ? dayOf(barTime) : idxDateOfEpochMs(Date.now()),
+      )));
     }
   }
 
@@ -338,9 +348,9 @@ export function OrderPanel({
     }
     if (execPrice <= 0) return;
     const raw = which === 'sl'
-      ? execPrice * (1 - dir * (pct / 100))
-      : execPrice * (1 + dir * (pct / 100));
-    const px = snapBracket(raw, which, side, execPrice);
+      ? Number((execPrice * (1 - dir * (pct / 100))).toPrecision(6))
+      : Number((execPrice * (1 + dir * (pct / 100))).toPrecision(6));
+    const px = snapBracketPrice(code, bracketSide, which, raw, execPrice, ruleDate);
     if (which === 'sl') setSlInput(String(px));
     else setTpInput(String(px));
   }
@@ -380,22 +390,43 @@ export function OrderPanel({
 
   function openSettings() {
     setStartBalStr(String(account.startingBalance));
-    setBuyFeePctStr((account.feeBps / 100).toFixed(2));
-    setSellFeePctStr((effectiveSellFeeBps(account) / 100).toFixed(2));
-    setLongOnlyDraft(account.idxLongOnly ?? currency === 'IDR');
-    setRespectLimitsDraft(account.respectLimits ?? currency === 'IDR');
+    setFeePreset(feeSchedule.id);
+    setBuyBpsStr(String(feeSchedule.buyBps));
+    setSellBpsStr(String(feeSchedule.sellBps));
+    setDayTrade(book?.settlementPolicy === 'day-trade');
     setSettingsOpen(s => !s);
+  }
+
+  const customBuyBps = Number(buyBpsStr);
+  const customSellBps = Number(sellBpsStr);
+  const settingsInvalid = feePreset === 'custom-bps' && (
+    !Number.isFinite(customBuyBps) || !Number.isFinite(customSellBps) || customBuyBps < 0 || customSellBps < 0
+    || customBuyBps > 500 || customSellBps > 500
+  );
+
+  function saveSettings(e: React.FormEvent) {
+    e.preventDefault();
+    if (settingsInvalid) return;
+    void onUpdateBookSettings({
+      currency,
+      feePreset,
+      ...(feePreset === 'custom-bps' || feePreset === 'legacy-bps' ? { buyBps: customBuyBps, sellBps: customSellBps } : {}),
+      ...(currency === 'IDR' ? { dayTrade } : {}),
+    });
+    setSettingsOpen(false);
   }
 
   function applyReset(e: React.FormEvent) {
     e.preventDefault();
+    if (settingsInvalid) return;
     const bal = Number(startBalStr.replace(/,/g, ''));
     const startingBalance = Number.isFinite(bal) && bal > 0 ? bal : DEFAULT_PAPER_BALANCE[currency];
-    const feeBps = pctToBps(buyFeePctStr, account.feeBps);
-    const sellFeeBps = pctToBps(sellFeePctStr, effectiveSellFeeBps(account));
     onResetAccount({
-      currency, startingBalance, feeBps, sellFeeBps,
-      idxLongOnly: longOnlyDraft, respectLimits: respectLimitsDraft,
+      currency,
+      startingBalance,
+      feePreset,
+      ...(feePreset === 'custom-bps' || feePreset === 'legacy-bps' ? { buyBps: customBuyBps, sellBps: customSellBps } : {}),
+      ...(currency === 'IDR' ? { dayTrade } : {}),
     });
     setSettingsOpen(false);
   }
@@ -447,6 +478,11 @@ export function OrderPanel({
         : [{ label: '0.5%', value: '0.5' }, { label: '1%', value: '1' }, { label: '2%', value: '2' }, { label: '3%', value: '3' }];
 
   const eqPct = resolved.ok && walletEquity > 0 ? (resolved.notional / walletEquity) * 100 : 0;
+  const estimatedFee = useMemo(() => {
+    if (!resolved.ok || execPrice <= 0) return null;
+    const quote = feeQuote({ code, side, qty: resolved.qty, price: execPrice, feeSchedule: ticketFeeSchedule, currency: tickerCurrency });
+    return { ...quote, totalMajor: fromMinor(quote.total, tickerCurrency) };
+  }, [resolved, execPrice, ticketFeeSchedule, side, code, tickerCurrency]);
   const riskMoney = resolved.ok && slPrice !== null && Number.isFinite(slPrice)
     ? Math.abs(execPrice - slPrice) * resolved.qty : null;
   const rewardMoney = resolved.ok && tpPrice !== null && Number.isFinite(tpPrice)
@@ -478,58 +514,68 @@ export function OrderPanel({
               <GearIcon size={14} />
             </button>
             {settingsOpen && (
-              <form className="op-settings-pop" data-testid="paper-settings-pop" onSubmit={applyReset}>
-                <div className="paper-settings-title">{currency} Paper Wallet</div>
+              <form className="op-settings-pop" data-testid="paper-settings-pop" onSubmit={saveSettings}>
+                <div className="paper-settings-title">{book?.name ?? `${currency} Paper Book`}</div>
                 <label>
-                  <span>Starting Balance ({currency})</span>
-                  <input type="number" step="any" min="1" data-testid="paper-start-balance" value={startBalStr} onChange={e => setStartBalStr(e.target.value)} />
+                  <span>Fee schedule</span>
+                  <select
+                    data-testid="paper-fee-preset"
+                    value={feePreset}
+                    onChange={e => setFeePreset(e.target.value as FeePresetKind)}
+                  >
+                    {FEE_PRESET_OPTIONS.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
+                    {feePreset === 'legacy-bps' && <option value="legacy-bps">Legacy commission</option>}
+                  </select>
                 </label>
-                {currency === 'IDR' && (
-                  <label>
-                    <span>Broker preset</span>
-                    <select
-                      data-testid="paper-broker-preset"
-                      value={IDX_FEE_PRESETS.find(p => p.buyBps === pctToBps(buyFeePctStr, -1) && p.sellBps === pctToBps(sellFeePctStr, -1))?.id ?? 'custom'}
-                      onChange={e => {
-                        const preset = findIdxFeePreset(e.target.value);
-                        if (!preset) return;
-                        setBuyFeePctStr((preset.buyBps / 100).toFixed(2));
-                        setSellFeePctStr((preset.sellBps / 100).toFixed(2));
-                      }}
-                    >
-                      {IDX_FEE_PRESETS.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
-                      <option value="custom">Custom</option>
-                    </select>
-                  </label>
-                )}
-                <div className="op-settings-fee-row">
-                  <label>
-                    <span>Buy fee (%)</span>
-                    <input type="number" step="0.01" min="0" max="5" data-testid="paper-buy-fee" value={buyFeePctStr} onChange={e => setBuyFeePctStr(e.target.value)} />
-                  </label>
-                  <label>
-                    <span>Sell fee (%)</span>
-                    <input type="number" step="0.01" min="0" max="5" data-testid="paper-sell-fee" value={sellFeePctStr} onChange={e => setSellFeePctStr(e.target.value)} />
-                  </label>
-                </div>
-                {currency === 'IDR' && (
-                  <div className="op-settings-checks">
-                    <label className="op-settings-check">
-                      <input type="checkbox" data-testid="paper-long-only" checked={longOnlyDraft} onChange={e => setLongOnlyDraft(e.target.checked)} />
-                      <span>IDX long-only (no short selling)</span>
+                {feePreset === 'custom-bps' && (
+                  <div className="op-settings-grid">
+                    <label>
+                      <span>Buy (bps)</span>
+                      <input type="number" step="0.01" min="0" max="500" value={buyBpsStr} onChange={e => setBuyBpsStr(e.target.value)} />
                     </label>
-                    <label className="op-settings-check">
-                      <input type="checkbox" data-testid="paper-respect-limits" checked={respectLimitsDraft} onChange={e => setRespectLimitsDraft(e.target.checked)} />
-                      <span>Respect ARA/ARB &amp; 0-vol limits</span>
+                    <label>
+                      <span>Sell (bps)</span>
+                      <input type="number" step="0.01" min="0" max="500" value={sellBpsStr} onChange={e => setSellBpsStr(e.target.value)} />
                     </label>
                   </div>
                 )}
-                <div className="paper-settings-warn">
-                  Resets {currency} balance, open positions, orders and history.
-                </div>
+                {currency === 'IDR' && (
+                  <label className="op-toggle-row">
+                    <input
+                      type="checkbox"
+                      data-testid="paper-day-trade"
+                      checked={dayTrade}
+                      onChange={e => setDayTrade(e.target.checked)}
+                    />
+                    <span>
+                      <b>Day trade</b>
+                      <small>{dayTrade ? 'Same-day exits and unsettled proceeds allowed.' : 'Strict cash T+2: same-day sell disabled.'}</small>
+                    </span>
+                  </label>
+                )}
+                {book !== undefined && (
+                  <div className="op-settings-meta">
+                    {book.name} · rulebook {book.rulebookVersion}
+                    {(archivedCount !== undefined && archivedCount > 0) ? ` · ${archivedCount} archived` : ''}
+                  </div>
+                )}
+                {settingsInvalid && <div className="paper-settings-warn">Fees must be between 0 and 500 bps.</div>}
                 <div className="paper-settings-btns">
                   <button type="button" onClick={() => setSettingsOpen(false)}>Cancel</button>
-                  <button type="submit" className="btn-primary" data-testid="paper-reset-confirm">Reset {currency}</button>
+                  <button type="submit" className="btn-primary" data-testid="paper-save-settings" disabled={settingsInvalid}>Save settings</button>
+                </div>
+                <div className="op-settings-divider" />
+                <label>
+                  <span>Starting balance for a new book ({currency})</span>
+                  <input type="number" step="any" min="1" value={startBalStr} onChange={e => setStartBalStr(e.target.value)} />
+                </label>
+                <div className="paper-settings-warn">
+                  Starts a new {currency} book with the fee and day-trade settings above. The current book is archived; its history is kept.
+                </div>
+                <div className="paper-settings-btns">
+                  <button type="button" className="btn-primary" data-testid="paper-reset-confirm" onClick={applyReset}>
+                    Archive &amp; new {currency} book
+                  </button>
                 </div>
               </form>
             )}
@@ -546,6 +592,16 @@ export function OrderPanel({
           <span className={`op-mode-tag${isReplay ? ' is-replay' : ''}`}>{isReplay ? 'Replay' : 'Paper'}</span>
           <span className="op-mode-sub">{isReplay ? 'Sandboxed replay wallet' : 'Simulated, not real money'}</span>
         </div>
+        {!isReplay && book !== undefined && (
+          <div className="op-policy-line" data-testid="paper-book-policy">
+            {book.settlementPolicy === 'day-trade'
+              ? 'Day trade · same-day exits enabled'
+              : book.settlementPolicy === 'cash-t2'
+                ? 'IDX Cash T+2 · strict settlement'
+                : 'Instant settlement'}
+            {' · '}{book.feeSchedule.label}
+          </div>
+        )}
         <div className="op-account-grid">
           <div className="op-stat">
             <span>Balance</span>
@@ -567,6 +623,11 @@ export function OrderPanel({
         <div className="op-margin-line">
           Exposure {fmtPaperMoney(marginUsed, currency)} of {fmtPaperMoney(summary.equity, currency)}
         </div>
+        {!isReplay && book !== undefined && (
+          <div className="op-margin-line" data-testid="paper-cash-line">
+            Settled {fmtPaperMoney(book.summary.settledBalance, currency)} · Available {fmtPaperMoney(book.summary.availableCash, currency)}
+          </div>
+        )}
       </div>
 
       {/* Inner navigation tabs */}
@@ -675,6 +736,17 @@ export function OrderPanel({
               {resolved.ok && (
                 <div className="op-calc-line">
                   Order value ≈ {fmtPaperMoney(resolved.notional, tickerCurrency)} · {eqPct.toFixed(1)}% of equity · {fmtPaperQtyLong(resolved.qty, code)}
+                </div>
+              )}
+              {estimatedFee !== null && (
+                <div className="op-fee-line" data-testid="paper-fee-estimate">
+                  Est. fee {fmtPaperMoney(estimatedFee.totalMajor, tickerCurrency)} · {ticketFeeSchedule.label}
+                  {ticketFeeSchedule.statutory && (
+                    <span className="op-fee-breakdown">
+                      {' '}(broker {fmtPaperMoney(fromMinor(estimatedFee.broker, tickerCurrency), tickerCurrency)}
+                      {' + '}levy/tax {fmtPaperMoney(fromMinor(estimatedFee.total - estimatedFee.broker, tickerCurrency), tickerCurrency)})
+                    </span>
+                  )}
                 </div>
               )}
             </div>

@@ -21,6 +21,12 @@ import { emptyHistory, METRIC_KEYS, type Metrics, type Screen, type ScreenerPayl
 import type { AppStatus, ChartPayload, ScannerRow, SettingsView } from '../../../src/shared/ipc';
 import type { SectorPayload } from '../../../src/shared/sectors';
 import type { PatternHit } from '../../../src/shared/types';
+import type {
+  JournalBookAnalytics, JournalBookDetail, JournalBookSummary, JournalBreakdownRow, JournalKpi, JournalOpenPosition,
+  JournalTimeframe, JournalTradeRow, TradeMetadata,
+} from '../../../src/shared/trading/journal-types';
+import { DEFAULT_TRADE_METADATA } from '../../../src/shared/trading/journal-meta';
+import type { TradeChecklist } from '../../../src/shared/trading/journal-v2-types';
 import { synth } from '../../helpers/synth';
 
 const bars = synth([100, 399]);
@@ -141,6 +147,129 @@ const flowBroker: RotationBrokerPayload = {
   names: { XL: 'Stockbit', KZ: 'CLSA' },
 };
 
+// --- Journal fixtures: three paper books (active USD first, then active IDR, then archived IDR), one IDR book with trades.
+const tradeMeta = (over: Partial<TradeMetadata> = {}): TradeMetadata => ({
+  ...DEFAULT_TRADE_METADATA(over.bookId ?? 'book-idr', over.tradeId ?? 't1'), ...over,
+});
+
+type TradeOver = Omit<Partial<JournalTradeRow>, 'meta'> & { meta?: Partial<TradeMetadata> };
+
+function tradeRow(over: TradeOver = {}): JournalTradeRow {
+  const id = over.id ?? 't1';
+  const bookId = over.bookId ?? 'book-idr';
+  const { meta: metaOver, ...rest } = over;
+  return {
+    id, bookId, currency: 'IDR', code: 'BBCA', side: 'long', qty: 100, closedQty: 100,
+    avgEntry: 1000, avgExit: 1100, entryTime: 20260901, exitTime: 20260910, holdingDays: 9,
+    grossPnl: 10000, fees: 20, netPnl: 9980, returnPct: 10, rMultiple: 2.5, mae: -100, mfe: 200,
+    exitReason: 'tp', ...rest,
+    meta: { ...tradeMeta({ tradeId: id, bookId }), ...(metaOver ?? {}) },
+  };
+}
+
+const breakdown = (key: string, label: string, trades: number, netPnl: number, winRate: number | null, expectancy: number | null, avgR: number | null): JournalBreakdownRow =>
+  ({ key, label, trades, netPnl, winRate, expectancy, avgR });
+
+const journalKpi: JournalKpi = {
+  realizedPnl: 8479.62346, openPnl: 100.8642, netPnl: 8580.48766, equity: 108580.48766,
+  grossPnl: 8600.62346, fees: 120.98764, tradeCount: 3, winCount: 2, lossCount: 1,
+  winRate: 66.666666, profitFactor: 4.391246, avgWin: 5490.06173, avgLoss: -2500.5,
+  expectancy: 2826.54116, avgR: 1.234567, expectancyR: 1.234567, maxDrawdownPct: 2.345678, avgHoldingDays: 7.123456,
+};
+
+const idrBook: JournalBookSummary = {
+  id: 'book-idr', name: 'IDR Paper', currency: 'IDR', kind: 'paper', status: 'active', archivedAt: null, createdAt: 1,
+  tradeCount: 3, openCount: 1, realizedPnl: 8479.62346, openPnl: 100.8642, returnPct: 12.802468,
+  feeScheduleLabel: 'IDX online', rulebookVersion: 'idx-2026-12-17', board: 'main', settlementPolicy: 'cash-t2',
+  startingBalance: 100000,
+};
+const usdBook: JournalBookSummary = {
+  ...idrBook, id: 'book-usd', name: 'US Paper', currency: 'USD', tradeCount: 0, openCount: 0,
+  realizedPnl: 12.34567, openPnl: 0, returnPct: 0.123456, feeScheduleLabel: 'US', settlementPolicy: 'instant',
+};
+const archivedBook: JournalBookSummary = {
+  ...idrBook, id: 'book-old', name: 'Old Paper', status: 'archived', archivedAt: 123, tradeCount: 0, openCount: 0,
+  realizedPnl: 0, openPnl: 0, returnPct: 0,
+};
+
+const idrTrades: JournalTradeRow[] = [
+  tradeRow({
+    id: 't3', code: 'TLKM', side: 'long', netPnl: 1000, exitTime: 20260925, exitReason: 'manual',
+    meta: { setup: 'breakout', thesis: 'Earnings gap', notes: '', tags: ['momentum', 'earnings'], mistakes: ['early exit'], emotions: ['confident'], reviewStatus: 'unreviewed' },
+  }),
+  tradeRow({
+    id: 't2', code: 'BBRI', side: 'short', qty: 200, avgEntry: 2000, avgExit: 2050, netPnl: -2500.5, exitTime: 20260920, exitReason: 'sl',
+    holdingDays: 3, rMultiple: -1.1,
+    meta: {
+      setup: 'Breakdown', thesis: 'Failed retest', notes: 'Chased the open', tags: ['reversal'], mistakes: ['no stop', 'fomo'], emotions: ['fearful'], reviewStatus: 'unreviewed',
+    },
+  }),
+  tradeRow({
+    id: 't1', code: 'BBCA', side: 'long', qty: 100, avgEntry: 1000.12344, avgExit: 1100.98764, fees: 20.00001, netPnl: 9980.12346,
+    exitTime: 20260910, exitReason: 'tp', holdingDays: 9, rMultiple: 2.512346,
+    meta: {
+      setup: 'Breakout', thesis: 'Strong base breakout', notes: 'Waited for volume', tags: ['momentum'], mistakes: ['early exit'], emotions: ['calm'],
+      reviewStatus: 'reviewed', reviewedAt: 999,
+    },
+  }),
+];
+
+const openPosition: JournalOpenPosition = {
+  tradeId: 'open-1', code: 'BBCA', side: 'long', qty: 100, avgEntry: 9000.12344, mark: 9100.98764,
+  unrealizedPnl: 100.8642, unrealizedPct: 1.120713, sl: 8800, tp: null, openedAt: 1700000000000,
+};
+
+const idrAnalytics: JournalBookAnalytics = {
+  timeframe: 'all', fromDate: null, toDate: 20261027, kpi: journalKpi, trades: idrTrades, openPositions: [openPosition],
+  equityCurve: [], calendar: [],
+  bySymbol: [breakdown('BBCA', 'BBCA', 25, 111.11111, 55.55556, 3.7, 0.98764)],
+  bySide: [breakdown('long', 'Long', 20, 500.25, 50, 25, 0.5)],
+  byExitReason: [
+    breakdown('tp', 'Take profit', 2, 1000, 100, 500, 1.5),
+    breakdown('sl', 'Stop loss', 1, -500, 0, -500, -1),
+  ],
+  bySetup: [
+    breakdown('breakout', 'Breakout', 25, 5000.123456, 60.12346, 200.004938, 1.234567),
+    breakdown('breakdown', 'Breakdown', 5, -1250.5, 20, -250.1, -0.512346),
+    breakdown('pullback', 'Pullback', 12, 800, 50, 66.666666, 0.5),
+    breakdown('gap', 'Gap', 3, 150, 66.666666, 50, 0.25),
+    breakdown('range', 'Range', 2, 10, 50, 5, 0.1),
+    breakdown('other', 'Other', 1, 1, 100, 1, 0.05),
+  ],
+  byMistake: [
+    breakdown('no stop', 'No stop', 25, -4000.5, 20, -160.02, -1.234567),
+    breakdown('fomo', 'FOMO', 8, -1250.25, 25, -156.28, -0.8),
+    breakdown('early exit', 'Early exit', 12, 300.75, 60, 25.06, 0.45),
+    breakdown('chased entry', 'Chased entry', 4, -100, 25, -25, -0.3),
+    breakdown('oversized', 'Oversized', 2, 0, 50, 0, 0),
+    breakdown('other', 'Other', 1, 5, 100, 5, 0.1),
+  ],
+  byEmotion: [breakdown('calm', 'Calm', 5, 120, 60, 24, 0.6)],
+  byWeekday: [breakdown('Mon', 'Monday', 30, -50.5, 40, -1.683333, -0.1)],
+};
+
+const tradeChecklist: TradeChecklist = {
+  tradeId: 't1', bookId: 'book-idr', playbookId: 'pb-1', playbookVersion: 2,
+  items: [{ id: 'ci-1', label: 'Trend aligned', checked: true }], updatedAt: 456,
+};
+
+const bookDetails: Record<string, JournalBookDetail> = {
+  'book-idr': { book: idrBook, analytics: idrAnalytics, asOfDate: 20261027, checklists: { t1: tradeChecklist } },
+  'book-usd': {
+    book: usdBook,
+    analytics: { ...idrAnalytics, kpi: { ...journalKpi, tradeCount: 0, winCount: 0, lossCount: 0 }, trades: [], openPositions: [], bySetup: [], byMistake: [], byExitReason: [], bySymbol: [], bySide: [], byEmotion: [], byWeekday: [] },
+    asOfDate: 20261027, checklists: {},
+  },
+  'book-old': { book: archivedBook, analytics: { ...idrAnalytics, trades: [], openPositions: [], bySetup: [], byMistake: [], byExitReason: [], bySymbol: [], bySide: [], byEmotion: [], byWeekday: [] }, asOfDate: 20261027, checklists: {} },
+};
+const journalBooks: JournalBookSummary[] = [usdBook, idrBook, archivedBook];
+
+const journalHandler = async (req: { bookId: string; timeframe?: JournalTimeframe }): Promise<JournalBookDetail> => {
+  const detail = bookDetails[req.bookId];
+  if (!detail) throw new Error('Journal book not found');
+  return { ...detail, analytics: { ...detail.analytics, timeframe: req.timeframe ?? 'all' } };
+};
+
 type Over = { pro?: boolean; status?: AppStatus; chart?: ChartPayload; render?: McpServiceDeps['render']; flow?: RotationUnavailable };
 function setup(over: Over = {}) {
   const handlers = {
@@ -161,6 +290,8 @@ function setup(over: Over = {}) {
     getBrokerRotation: vi.fn(async (): Promise<BrokerRotationOverview> => over.flow ?? flowOverview),
     getRotationStock: vi.fn(async (code: string): Promise<RotationStockPayload> => over.flow ?? (code === 'BRPT' ? flowStock : { state: 'unknown' })),
     getRotationBroker: vi.fn(async (broker: string): Promise<RotationBrokerPayload> => over.flow ?? (broker === 'YP' ? flowBroker : { state: 'unknown' })),
+    journalGetBooks: vi.fn(async (): Promise<JournalBookSummary[]> => journalBooks),
+    journalGetBook: vi.fn(journalHandler),
   };
   const render = vi.fn<(job: RenderJob) => Promise<string>>(over.render ?? (async () => 'PNGDATA'));
   const runStrategy = vi.fn(async (_r: StrategyRequest): Promise<StrategyResult | null> => strategyResult);
@@ -180,6 +311,7 @@ const SAMPLE: Record<ToolName, unknown> = {
   get_status: {}, list_tickers: {}, get_watchlist: {}, list_indicators: {}, get_chart_data: { code: 'BBCA', tf: 'D' },
   get_chart_image: { code: 'BBCA', tf: 'D' }, scan_patterns: { tf: 'D' }, list_screens: {}, run_screen: { screen: 'top-gainers' }, get_sectors: {},
   get_engine_settings: {}, set_engine_settings: { overrides: {} }, get_backtest: {}, run_strategy: {}, get_broker_flow: {},
+  get_journal_summary: {}, search_trades: {}, get_trade_context: { tradeId: 't1' }, compare_cohorts: { dimension: 'setup' }, get_review: {},
 };
 
 describe('the gates', () => {
@@ -231,6 +363,13 @@ describe('the gates', () => {
     const { service } = setup({ status: status({ latestDate: null }) });
     for (const name of ['get_status', 'list_tickers', 'get_watchlist', 'list_indicators', 'list_screens', 'get_engine_settings', 'set_engine_settings'] as const) {
       await expect(service.call(name, SAMPLE[name])).resolves.toBeDefined();
+    }
+  });
+
+  it('answers the journal tools before any sync and without Pro', async () => {
+    const { service } = setup({ pro: false, status: status({ latestDate: null }) });
+    for (const name of ['get_journal_summary', 'search_trades', 'get_trade_context', 'compare_cohorts', 'get_review'] as const) {
+      await expect(service.call(name, SAMPLE[name]), name).resolves.toBeDefined();
     }
   });
 
@@ -668,6 +807,316 @@ describe('get_broker_flow', () => {
     expect([stock.code, stock.message]).toEqual(['no_data', 'ZZZZ is not among the stocks read: it traded under Rp 2 bn over the 5 sessions, or its broker rows do not cover the whole window.']);
     const broker = await rejection(service.call('get_broker_flow', { broker: 'QQ' }));
     expect([broker.code, broker.message]).toEqual(['no_data', 'QQ has no broker rows in these sessions.']);
+  });
+});
+
+describe('journal tools', () => {
+  const summaryBook = {
+    id: 'book-idr', name: 'IDR Paper', currency: 'IDR', status: 'active', tradeCount: 3, openCount: 1,
+    realizedPnl: 8479.6235, openPnl: 100.8642, returnPct: 12.8025,
+    rulebookVersion: 'idx-2026-12-17', settlementPolicy: 'cash-t2',
+  };
+  const summaryKpi = {
+    realizedPnl: 8479.6235, openPnl: 100.8642, netPnl: 8580.4877, equity: 108580.4877,
+    grossPnl: 8600.6235, fees: 120.9876, tradeCount: 3, winCount: 2, lossCount: 1,
+    winRate: 66.6667, profitFactor: 4.3912, avgWin: 5490.0617, avgLoss: -2500.5,
+    expectancy: 2826.5412, avgR: 1.2346, expectancyR: 1.2346, maxDrawdownPct: 2.3457, avgHoldingDays: 7.1235,
+  };
+
+  describe('get_journal_summary', () => {
+    it('picks the first active IDR book by default and returns the summary, KPI, positions and top breakdowns', async () => {
+      const { service, handlers } = setup();
+      const out = json(await service.call('get_journal_summary', {}));
+      expect(handlers.journalGetBooks).toHaveBeenCalledTimes(1);
+      expect(handlers.journalGetBook).toHaveBeenCalledWith({ bookId: 'book-idr', timeframe: 'all' });
+      expect(out).toEqual({
+        book: summaryBook,
+        timeframe: 'all',
+        asOfDate: '2026-10-27',
+        kpi: summaryKpi,
+        openPositions: [{
+          tradeId: 'open-1', code: 'BBCA', side: 'long', qty: 100, avgEntry: 9000.1234, mark: 9100.9876,
+          unrealizedPnl: 100.8642, unrealizedPct: 1.1207, sl: 8800, tp: null, openedAt: 1700000000000,
+        }],
+        top: {
+          bySetup: [
+            { key: 'breakout', label: 'Breakout', trades: 25, netPnl: 5000.1235, winRate: 60.1235, expectancy: 200.0049, avgR: 1.2346 },
+            { key: 'breakdown', label: 'Breakdown', trades: 5, netPnl: -1250.5, winRate: 20, expectancy: -250.1, avgR: -0.5123 },
+            { key: 'pullback', label: 'Pullback', trades: 12, netPnl: 800, winRate: 50, expectancy: 66.6667, avgR: 0.5 },
+            { key: 'gap', label: 'Gap', trades: 3, netPnl: 150, winRate: 66.6667, expectancy: 50, avgR: 0.25 },
+            { key: 'range', label: 'Range', trades: 2, netPnl: 10, winRate: 50, expectancy: 5, avgR: 0.1 },
+          ],
+          byMistake: [
+            { key: 'no stop', label: 'No stop', trades: 25, netPnl: -4000.5, winRate: 20, expectancy: -160.02, avgR: -1.2346 },
+            { key: 'fomo', label: 'FOMO', trades: 8, netPnl: -1250.25, winRate: 25, expectancy: -156.28, avgR: -0.8 },
+            { key: 'early exit', label: 'Early exit', trades: 12, netPnl: 300.75, winRate: 60, expectancy: 25.06, avgR: 0.45 },
+            { key: 'chased entry', label: 'Chased entry', trades: 4, netPnl: -100, winRate: 25, expectancy: -25, avgR: -0.3 },
+            { key: 'oversized', label: 'Oversized', trades: 2, netPnl: 0, winRate: 50, expectancy: 0, avgR: 0 },
+          ],
+          byExitReason: [
+            { key: 'tp', label: 'Take profit', trades: 2, netPnl: 1000, winRate: 100, expectancy: 500, avgR: 1.5 },
+            { key: 'sl', label: 'Stop loss', trades: 1, netPnl: -500, winRate: 0, expectancy: -500, avgR: -1 },
+          ],
+        },
+        note: 'Personal paper-trading journal, not investment advice. Values are in the book currency (major units).',
+      });
+    });
+
+    it('falls back from no active IDR book to the first active, then the first archived', async () => {
+      const first = setup();
+      first.handlers.journalGetBooks.mockResolvedValue([usdBook, archivedBook]);
+      const usd = json(await first.service.call('get_journal_summary', {}));
+      expect(first.handlers.journalGetBook).toHaveBeenCalledWith({ bookId: 'book-usd', timeframe: 'all' });
+      expect(usd.book).toMatchObject({ id: 'book-usd', currency: 'USD' });
+      expect(usd.timeframe).toBe('all');
+
+      const second = setup();
+      second.handlers.journalGetBooks.mockResolvedValue([archivedBook]);
+      const archived = json(await second.service.call('get_journal_summary', {}));
+      expect(second.handlers.journalGetBook).toHaveBeenCalledWith({ bookId: 'book-old', timeframe: 'all' });
+      expect(archived.book).toMatchObject({ id: 'book-old', status: 'archived' });
+    });
+
+    it('is no_data when there are no paper books', async () => {
+      const { service, handlers } = setup();
+      handlers.journalGetBooks.mockResolvedValue([]);
+      const e = await rejection(service.call('get_journal_summary', {}));
+      expect(e.code).toBe('no_data');
+      expect(e.message).toBe('No paper books are available. Place a paper trade first.');
+      expect(handlers.journalGetBook).not.toHaveBeenCalled();
+    });
+
+    it('uses the book and timeframe asked for, keeping the book\'s currency', async () => {
+      const { service, handlers } = setup();
+      const out = json(await service.call('get_journal_summary', { bookId: 'book-usd', timeframe: '90d' }));
+      expect(handlers.journalGetBooks).not.toHaveBeenCalled();
+      expect(handlers.journalGetBook).toHaveBeenCalledWith({ bookId: 'book-usd', timeframe: '90d' });
+      expect(out).toMatchObject({ book: { id: 'book-usd', currency: 'USD' }, timeframe: '90d' });
+    });
+
+    it('is invalid_input for an unknown book, wrapping the handler error', async () => {
+      const { service, handlers } = setup();
+      const e = await rejection(service.call('get_journal_summary', { bookId: 'missing' }));
+      expect(e.code).toBe('invalid_input');
+      expect(e.message).toBe("Unknown journal book 'missing'.");
+      handlers.journalGetBook.mockRejectedValueOnce(new Error('disk unreadable'));
+      const wrapped = await rejection(service.call('get_journal_summary', { bookId: 'book-idr' }));
+      expect(wrapped.code).toBe('invalid_input');
+      expect(wrapped.message).toBe('disk unreadable');
+    });
+  });
+
+  describe('search_trades', () => {
+    const ids = async (args: object) => json(await setup().service.call('search_trades', args)).rows.map((r: { id: string }) => r.id);
+
+    it('returns every trade in the timeframe with compact rows, matched and total', async () => {
+      const { service, handlers } = setup();
+      const out = json(await service.call('search_trades', {}));
+      expect(handlers.journalGetBook).toHaveBeenCalledWith({ bookId: 'book-idr', timeframe: 'all' });
+      expect(out).toMatchObject({ bookId: 'book-idr', currency: 'IDR', timeframe: 'all', matched: 3, total: 3 });
+      expect(out.rows.map((r: { id: string }) => r.id)).toEqual(['t3', 't2', 't1']);
+      expect(out.rows.find((r: { id: string }) => r.id === 't1')).toEqual({
+        id: 't1', date: '2026-09-10', code: 'BBCA', side: 'long', qty: 100, avgEntry: 1000.1234, avgExit: 1100.9876,
+        netPnl: 9980.1235, fees: 20, rMultiple: 2.5123, holdingDays: 9, exitReason: 'tp', setup: 'Breakout',
+        tags: ['momentum'], mistakes: ['early exit'], reviewStatus: 'reviewed',
+      });
+    });
+
+    it('filters by side, result, review status, exact setup and mistake tag', async () => {
+      const cases: [object, string[]][] = [
+        [{ side: 'long' }, ['t3', 't1']],
+        [{ side: 'short' }, ['t2']],
+        [{ result: 'wins' }, ['t3', 't1']],
+        [{ result: 'losses' }, ['t2']],
+        [{ review: 'reviewed' }, ['t1']],
+        [{ review: 'unreviewed' }, ['t3', 't2']],
+        [{ setup: 'BREAKOUT' }, ['t3', 't1']],
+        [{ setup: 'break' }, []],
+        [{ mistake: 'NO STOP' }, ['t2']],
+        [{ mistake: 'no' }, []],
+        [{ side: 'long', result: 'wins', review: 'unreviewed' }, ['t3']],
+      ];
+      for (const [args, want] of cases) expect(await ids(args), JSON.stringify(args)).toEqual(want);
+    });
+
+    it('matches query text across code, setup, thesis, notes, tags, mistakes and emotions, ignoring case', async () => {
+      const cases: [string, string[]][] = [
+        ['tlkm', ['t3']],
+        ['earnings', ['t3']],
+        ['breakout', ['t3', 't1']],
+        ['retest', ['t2']],
+        ['chased', ['t2']],
+        ['reversal', ['t2']],
+        ['fomo', ['t2']],
+        ['FEARFUL', ['t2']],
+        ['nothing-like-this', []],
+      ];
+      for (const [query, want] of cases) expect(await ids({ query }), query).toEqual(want);
+    });
+
+    it('counts every match but cuts rows to the limit', async () => {
+      const { service } = setup();
+      const out = json(await service.call('search_trades', { limit: 1 }));
+      expect(out).toMatchObject({ matched: 3, total: 3 });
+      expect(out.rows.map((r: { id: string }) => r.id)).toEqual(['t3']);
+    });
+
+    it('uses the book and timeframe asked for and refuses an unknown book', async () => {
+      const { service, handlers } = setup();
+      const out = json(await service.call('search_trades', { bookId: 'book-usd', timeframe: '30d' }));
+      expect(handlers.journalGetBook).toHaveBeenCalledWith({ bookId: 'book-usd', timeframe: '30d' });
+      expect(out).toEqual({ bookId: 'book-usd', currency: 'USD', timeframe: '30d', matched: 0, total: 0, rows: [] });
+      const e = await rejection(service.call('search_trades', { bookId: 'missing' }));
+      expect([e.code, e.message]).toEqual(['invalid_input', "Unknown journal book 'missing'."]);
+    });
+  });
+
+  describe('get_trade_context', () => {
+    it('returns the full trade, its meta, book and checklist for the book asked', async () => {
+      const { service, handlers } = setup();
+      const out = json(await service.call('get_trade_context', { bookId: 'book-idr', tradeId: 't1' }));
+      expect(handlers.journalGetBook).toHaveBeenCalledWith({ bookId: 'book-idr', timeframe: 'all' });
+      const t1 = idrTrades.find(t => t.id === 't1')!;
+      expect(out).toEqual({
+        book: { id: 'book-idr', name: 'IDR Paper', currency: 'IDR', status: 'active' },
+        trade: t1,
+        meta: t1.meta,
+        checklist: tradeChecklist,
+        note: 'Read-only journal record; metadata edits require explicit user confirmation in the app.',
+      });
+    });
+
+    it('searches every paper book when bookId is left out, and answers null for a trade without a checklist', async () => {
+      const { service, handlers } = setup();
+      const out = json(await service.call('get_trade_context', { tradeId: 't2' }));
+      expect(handlers.journalGetBook.mock.calls.map(c => c[0])).toEqual([
+        { bookId: 'book-usd', timeframe: 'all' }, { bookId: 'book-idr', timeframe: 'all' },
+      ]);
+      expect(out.book).toEqual({ id: 'book-idr', name: 'IDR Paper', currency: 'IDR', status: 'active' });
+      expect(out.trade.id).toBe('t2');
+      expect(out.meta).toEqual(out.trade.meta);
+      expect(out.checklist).toBeNull();
+    });
+
+    it('is no_data when the trade is not in any book or not in the book asked', async () => {
+      const any = setup();
+      const e = await rejection(any.service.call('get_trade_context', { tradeId: 'nope' }));
+      expect(e.code).toBe('no_data');
+      expect(e.message).toBe("Trade 'nope' was not found in any paper book.");
+      expect(any.handlers.journalGetBook).toHaveBeenCalledTimes(3);
+
+      const one = setup();
+      const e2 = await rejection(one.service.call('get_trade_context', { bookId: 'book-idr', tradeId: 'nope' }));
+      expect(e2.code).toBe('no_data');
+      expect(e2.message).toBe("Trade 'nope' was not found in any paper book.");
+      expect(one.handlers.journalGetBook).toHaveBeenCalledTimes(1);
+    });
+
+    it('is invalid_input for an explicit unknown book', async () => {
+      const { service } = setup();
+      const e = await rejection(service.call('get_trade_context', { bookId: 'missing', tradeId: 't1' }));
+      expect([e.code, e.message]).toEqual(['invalid_input', "Unknown journal book 'missing'."]);
+    });
+  });
+
+  describe('compare_cohorts', () => {
+    it('maps each dimension to its analytics groups, rounds fractions and marks small samples', async () => {
+      const expected: Record<string, { key: string; label: string; trades: number; netPnl: number; winRate: number | null; avgR: number | null; smallSample: boolean }> = {
+        setup: { key: 'breakout', label: 'Breakout', trades: 25, netPnl: 5000.1235, winRate: 60.1235, avgR: 1.2346, smallSample: false },
+        symbol: { key: 'BBCA', label: 'BBCA', trades: 25, netPnl: 111.1111, winRate: 55.5556, avgR: 0.9876, smallSample: false },
+        side: { key: 'long', label: 'Long', trades: 20, netPnl: 500.25, winRate: 50, avgR: 0.5, smallSample: false },
+        'exit-reason': { key: 'tp', label: 'Take profit', trades: 2, netPnl: 1000, winRate: 100, avgR: 1.5, smallSample: true },
+        mistake: { key: 'no stop', label: 'No stop', trades: 25, netPnl: -4000.5, winRate: 20, avgR: -1.2346, smallSample: false },
+        emotion: { key: 'calm', label: 'Calm', trades: 5, netPnl: 120, winRate: 60, avgR: 0.6, smallSample: true },
+        weekday: { key: 'Mon', label: 'Monday', trades: 30, netPnl: -50.5, winRate: 40, avgR: -0.1, smallSample: false },
+      };
+      for (const [dimension, first] of Object.entries(expected)) {
+        const { service } = setup();
+        const out = json(await service.call('compare_cohorts', { dimension }));
+        expect(out, dimension).toMatchObject({
+          bookId: 'book-idr', currency: 'IDR', timeframe: 'all', dimension,
+          note: 'Groups with fewer than 20 trades are small samples; do not treat them as an edge.',
+        });
+        expect(out.groups[0], dimension).toEqual(first);
+        expect(out.groups[0], dimension).not.toHaveProperty('expectancy');
+      }
+      const { service } = setup();
+      expect(json(await service.call('compare_cohorts', { dimension: 'setup' })).groups).toHaveLength(6);
+    });
+
+    it('uses the book and timeframe asked for and refuses an unknown book', async () => {
+      const { service, handlers } = setup();
+      const out = json(await service.call('compare_cohorts', { bookId: 'book-usd', timeframe: 'ytd', dimension: 'side' }));
+      expect(handlers.journalGetBook).toHaveBeenCalledWith({ bookId: 'book-usd', timeframe: 'ytd' });
+      expect(out).toEqual({ bookId: 'book-usd', currency: 'USD', timeframe: 'ytd', dimension: 'side', groups: [], note: expect.any(String) });
+      const e = await rejection(service.call('compare_cohorts', { bookId: 'missing', dimension: 'setup' }));
+      expect([e.code, e.message]).toEqual(['invalid_input', "Unknown journal book 'missing'."]);
+    });
+  });
+
+  describe('get_review', () => {
+    it('defaults to 30d and returns the KPI, top mistake leaks, top setups and the unreviewed queue', async () => {
+      const { service, handlers } = setup();
+      const out = json(await service.call('get_review', {}));
+      expect(handlers.journalGetBook).toHaveBeenCalledWith({ bookId: 'book-idr', timeframe: '30d' });
+      expect(out).toMatchObject({
+        book: summaryBook, timeframe: '30d', asOfDate: '2026-10-27', kpi: summaryKpi,
+        unreviewedCount: 2,
+        note: 'Built only from the user\'s own journal records; not investment advice.',
+      });
+      expect(out.leaks).toEqual([
+        { label: 'No stop', trades: 25, netPnl: -4000.5, avgR: -1.2346, impact: 4000.5 },
+        { label: 'FOMO', trades: 8, netPnl: -1250.25, avgR: -0.8, impact: 1250.25 },
+        { label: 'Early exit', trades: 12, netPnl: 300.75, avgR: 0.45, impact: 0 },
+        { label: 'Chased entry', trades: 4, netPnl: -100, avgR: -0.3, impact: 100 },
+        { label: 'Oversized', trades: 2, netPnl: 0, avgR: 0, impact: 0 },
+      ]);
+      expect(out.setups).toHaveLength(5);
+      expect(out.setups[0]).toEqual({ key: 'breakout', label: 'Breakout', trades: 25, netPnl: 5000.1235, winRate: 60.1235, expectancy: 200.0049, avgR: 1.2346 });
+      expect(out.setups.at(-1).key).toBe('range');
+      expect(out.reviewQueue.map((r: { id: string }) => r.id)).toEqual(['t3', 't2']);
+      expect(out.reviewQueue[0]).toEqual({
+        id: 't3', date: '2026-09-25', code: 'TLKM', side: 'long', qty: 100, avgEntry: 1000, avgExit: 1100, netPnl: 1000, fees: 20,
+        rMultiple: 2.5, holdingDays: 9, exitReason: 'manual', setup: 'breakout', tags: ['momentum', 'earnings'], mistakes: ['early exit'], reviewStatus: 'unreviewed',
+      });
+    });
+
+    it('caps the queue at 10 newest unreviewed trades but counts them all', async () => {
+      const { service, handlers } = setup();
+      const many = [
+        tradeRow({ id: 'r', exitTime: 20261001, meta: { reviewStatus: 'reviewed' } }),
+        ...Array.from({ length: 12 }, (_, i) => tradeRow({ id: `u${i}`, exitTime: 20260930 - i, meta: { reviewStatus: 'unreviewed' } })),
+      ];
+      handlers.journalGetBook.mockResolvedValue({
+        ...bookDetails['book-idr'],
+        analytics: { ...idrAnalytics, trades: many },
+      });
+      const out = json(await service.call('get_review', { timeframe: 'all' }));
+      expect(out.unreviewedCount).toBe(12);
+      expect(out.reviewQueue.map((r: { id: string }) => r.id)).toEqual(['u0', 'u1', 'u2', 'u3', 'u4', 'u5', 'u6', 'u7', 'u8', 'u9']);
+    });
+
+    it('uses the book and timeframe asked for and refuses an unknown book', async () => {
+      const { service, handlers } = setup();
+      const out = json(await service.call('get_review', { bookId: 'book-usd', timeframe: 'all' }));
+      expect(handlers.journalGetBook).toHaveBeenCalledWith({ bookId: 'book-usd', timeframe: 'all' });
+      expect(out).toMatchObject({ book: { id: 'book-usd', currency: 'USD' }, timeframe: 'all', leaks: [], setups: [], unreviewedCount: 0, reviewQueue: [] });
+      const e = await rejection(service.call('get_review', { bookId: 'missing' }));
+      expect([e.code, e.message]).toEqual(['invalid_input', "Unknown journal book 'missing'."]);
+    });
+  });
+
+  it('is read-only: the journal tools only read books and details and never call a handler that changes state', async () => {
+    const { service, handlers } = setup();
+    for (const name of ['get_journal_summary', 'search_trades', 'get_trade_context', 'compare_cohorts', 'get_review'] as const) {
+      await service.call(name, SAMPLE[name]);
+    }
+    expect(handlers.journalGetBooks).toHaveBeenCalled();
+    expect(handlers.journalGetBook).toHaveBeenCalled();
+    for (const [name, fn] of Object.entries(handlers)) {
+      if (name === 'journalGetBooks' || name === 'journalGetBook') continue;
+      expect(fn, name).not.toHaveBeenCalled();
+    }
   });
 });
 

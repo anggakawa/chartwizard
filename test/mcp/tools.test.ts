@@ -7,6 +7,7 @@ const NAMES: ToolName[] = [
   'get_status', 'list_tickers', 'get_watchlist', 'list_indicators', 'get_chart_data',
   'get_chart_image', 'scan_patterns', 'list_screens', 'run_screen', 'get_sectors',
   'get_engine_settings', 'set_engine_settings', 'get_backtest', 'run_strategy', 'get_broker_flow',
+  'get_journal_summary', 'search_trades', 'get_trade_context', 'compare_cohorts', 'get_review',
 ];
 
 const refusal = (name: ToolName, args: unknown): string => {
@@ -16,7 +17,7 @@ const refusal = (name: ToolName, args: unknown): string => {
 };
 
 describe('MCP tool definitions', () => {
-  it('lists the fifteen tools in the spec order', () => {
+  it('lists the twenty tools in the spec order', () => {
     expect(TOOLS.map(t => t.name)).toEqual(NAMES);
     for (const t of TOOLS) expect(t.description.length).toBeGreaterThan(20);
   });
@@ -243,6 +244,55 @@ describe('MCP tool definitions', () => {
     expect(TOOLS.find(t => t.name === 'run_strategy')!.description).toBe(
       'Backtests the stored pattern signals as trades under exit rules, on IDX daily bars: entry at the next day\'s open, exit by a stop, a target, a trailing stop or after maxHold bars, optionally less a round-trip cost. Read-only and takes seconds; call it several times to compare rules. Stops and targets fill at their level or at the open after a gap, a bar touching both counts as the stop, there is no slippage, and bearish trades are shorts that IDX does not offer; every signal is its own trade, so the numbers are not a portfolio return. Baseline: a random IDX stock-day held 20 bars as a long is up 42.9% of the time with a median of −1.3%, so judge a win rate against that, not against 50%.',
     );
+  });
+
+  it('applies the journal defaults and checks the book, timeframe and dimension fields', () => {
+    expect(parseArgs('get_journal_summary', {})).toEqual({ ok: true, value: { timeframe: 'all' } });
+    expect(parseArgs('get_journal_summary', { bookId: 'book-1', timeframe: '90d' })).toEqual({ ok: true, value: { bookId: 'book-1', timeframe: '90d' } });
+    expect(parseArgs('get_journal_summary', { timeframe: 'today' })).toEqual({ ok: true, value: { timeframe: 'today' } });
+    expect(parseArgs('compare_cohorts', { dimension: 'setup' })).toEqual({ ok: true, value: { timeframe: 'all', dimension: 'setup' } });
+    expect(parseArgs('get_review', {})).toEqual({ ok: true, value: { timeframe: '30d' } });
+    expect(parseArgs('get_review', { bookId: 'b', timeframe: 'all' })).toEqual({ ok: true, value: { bookId: 'b', timeframe: 'all' } });
+
+    const tf = 'timeframe must be one of all, today, 30d, 90d, ytd';
+    for (const name of ['get_journal_summary', 'search_trades', 'compare_cohorts', 'get_review'] as const) {
+      const args = name === 'compare_cohorts' ? { timeframe: '1y', dimension: 'setup' } : { timeframe: '1y' };
+      expect(refusal(name, args), name).toBe(tf);
+    }
+    for (const bookId of ['', 'x'.repeat(65), 7]) {
+      expect(refusal('get_journal_summary', { bookId }), String(bookId)).toBe('bookId must be a book id');
+    }
+    for (const dimension of ['setup', 'symbol', 'side', 'exit-reason', 'mistake', 'emotion', 'weekday']) {
+      expect(parseArgs('compare_cohorts', { dimension }).ok, dimension).toBe(true);
+    }
+    expect(refusal('compare_cohorts', {})).toBe('dimension must be one of setup, symbol, side, exit-reason, mistake, emotion, weekday');
+    expect(refusal('compare_cohorts', { dimension: 'hour' })).toBe('dimension must be one of setup, symbol, side, exit-reason, mistake, emotion, weekday');
+  });
+
+  it('applies the search_trades defaults and checks every filter bound', () => {
+    expect(parseArgs('search_trades', {})).toEqual({
+      ok: true, value: { timeframe: 'all', side: 'all', result: 'all', review: 'all', limit: 50 },
+    });
+    expect(parseArgs('search_trades', {
+      bookId: 'b', timeframe: 'ytd', query: 'bca', side: 'short', result: 'wins', review: 'reviewed', setup: 'breakout', mistake: 'fomo', limit: 200,
+    }).ok).toBe(true);
+    expect(refusal('search_trades', { limit: 0 })).toBe('limit must be 1–200');
+    expect(refusal('search_trades', { limit: 201 })).toBe('limit must be 1–200');
+    expect(refusal('search_trades', { limit: 1.5 })).toBe('limit must be 1–200');
+    expect(refusal('search_trades', { query: 'x'.repeat(81) })).toBe('query must be at most 80 characters');
+    expect(refusal('search_trades', { setup: 'x'.repeat(81) })).toBe('setup must be at most 80 characters');
+    expect(refusal('search_trades', { mistake: 'x'.repeat(41) })).toBe('mistake must be at most 40 characters');
+    expect(refusal('search_trades', { side: 'both' })).toBe('side must be all, long or short');
+    expect(refusal('search_trades', { result: 'breakeven' })).toBe('result must be all, wins or losses');
+    expect(refusal('search_trades', { review: 'pending' })).toBe('review must be all, reviewed or unreviewed');
+  });
+
+  it('requires a trade id for get_trade_context', () => {
+    expect(parseArgs('get_trade_context', { tradeId: 't-1' })).toEqual({ ok: true, value: { tradeId: 't-1' } });
+    expect(parseArgs('get_trade_context', { bookId: 'b', tradeId: 't-1' })).toEqual({ ok: true, value: { bookId: 'b', tradeId: 't-1' } });
+    expect(refusal('get_trade_context', {})).toBe('tradeId must be a trade id');
+    expect(refusal('get_trade_context', { tradeId: '' })).toBe('tradeId must be a trade id');
+    expect(refusal('get_trade_context', { tradeId: 'x'.repeat(129) })).toBe('tradeId must be a trade id');
   });
 
   it('refuses arguments that are not an object', () => {

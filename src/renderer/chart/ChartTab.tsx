@@ -11,6 +11,8 @@ import { bareCode, MARKET_LABEL, marketOf } from '../../shared/markets';
 import { IDX_LOT_SIZE, type OrderSide, type PaperOrder, type PaperPosition, type PaperTrade, type PendingOrderType } from '../../shared/paper';
 import { accountSummary } from '../../shared/paper-stats';
 import { paperCurrencyOf, resolveOrderSize, roundQtyForMarket } from '../../shared/paper-sizing';
+import { dayOf } from '../../shared/bar-time';
+import { snapBracketPrice, snapPendingPrice } from '../../shared/trading/math';
 import { providerInfo } from '../../shared/providers';
 import { analyzeSignalSetup, type TradeMode, type TradePlan } from '../../shared/signal-check';
 import { BACKTEST_HIT_GONE, HIT_CHANGED, INTRADAY_LOCKED_TITLE, INTRADAY_PROVIDER_TITLE } from '../copy';
@@ -422,7 +424,16 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
     onDrawingsChange: (list: Drawing[]) => paneMetaRef.current.setDrawings(paneMetaRef.current.codes[i], list),
     onPaperUpdateBrackets: (sl: number | null, tp: number | null) => {
       const m = paneMetaRef.current;
-      void m.paper.updateBrackets({ code: m.codes[i], sl, tp, currentPrice: m.lasts[i]?.c });
+      const last = m.lasts[i];
+      const pos = m.paper.state.positions.find(p => p.code === m.codes[i]);
+      let snappedSl = sl;
+      let snappedTp = tp;
+      if (last && pos) {
+        const ruleDate = dayOf(last.t);
+        if (sl !== null) snappedSl = snapBracketPrice(m.codes[i], pos.side, 'sl', sl, last.c, ruleDate);
+        if (tp !== null) snappedTp = snapBracketPrice(m.codes[i], pos.side, 'tp', tp, last.c, ruleDate);
+      }
+      void m.paper.updateBrackets({ code: m.codes[i], sl: snappedSl, tp: snappedTp, currentPrice: last?.c });
     },
     onPaperClosePosition: () => {
       const m = paneMetaRef.current;
@@ -432,15 +443,22 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
     },
     onPaperModifyOrder: (id: string, px: number) => {
       const m = paneMetaRef.current;
-      void m.paper.modifyOrder({ id, price: px, currentPrice: m.lasts[i]?.c });
+      const last = m.lasts[i];
+      if (!last) return;
+      const order = m.paper.state.orders.find(o => o.id === id);
+      const snapped = order === undefined
+        ? px
+        : snapPendingPrice(m.codes[i], order.side, order.orderType, px, last.c, dayOf(last.t));
+      void m.paper.modifyOrder({ id, price: snapped, currentPrice: last.c });
     },
     onPaperCancelOrder: (id: string) => { void paneMetaRef.current.paper.cancelOrder(id); },
     onPaperQuickPending: (side: OrderSide, orderType: PendingOrderType, qty: number, px: number) => {
       const m = paneMetaRef.current;
       const last = m.lasts[i];
       if (!last) return;
+      const snapped = snapPendingPrice(m.codes[i], side, orderType, px, last.c, dayOf(last.t));
       void m.paper.placeQuickPending({
-        code: m.codes[i], side, orderType, qty, price: px, currentPrice: last.c, barTime: last.t,
+        code: m.codes[i], side, orderType, qty, price: snapped, currentPrice: last.c, barTime: last.t,
       });
     },
   })), []);
@@ -816,6 +834,8 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
       if (fallback.ok) qty = fallback.qty;
     }
     if (qty <= 0) return;
+    const posSide = plan.side === 'buy' ? 'long' : 'short';
+    const ruleDate = dayOf(activeLastBar.t);
     void paper.placeOrder({
       code,
       side: plan.side,
@@ -824,8 +844,8 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
       price: activeLastBar.c,
       currentPrice: activeLastBar.c,
       barTime: activeLastBar.t,
-      sl: plan.sl,
-      tp: plan.tp1,
+      sl: snapBracketPrice(code, posSide, 'sl', plan.sl, activeLastBar.c, ruleDate),
+      tp: snapBracketPrice(code, posSide, 'tp', plan.tp1, activeLastBar.c, ruleDate),
     });
   }, [activeLastBar, activeEquity, activeMarket, activePref.amount, activePref.unit, code, paper]);
 
@@ -1277,6 +1297,8 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
             barTime={activeLastBar?.t ?? null}
             state={paper.state}
             markPrices={markPrices}
+            books={paper.books}
+            archivedCounts={paper.archivedCounts}
             isReplay={paper.isReplay}
             hideSymbol={replay.phase !== 'off' && replay.hideSymbol}
             adjusted={payload?.adjusted ?? adjusted}
@@ -1298,10 +1320,14 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
             onUpdateBracket={(c, which, val) => {
               const pos = paper.state.positions.find(x => x.code === c);
               if (!pos) return;
+              const barT = (c === code ? activeLastBar?.t : undefined)
+                ?? pos.lastEvalBarTime;
+              const ref = markPrices.get(c) ?? pos.avgEntry;
+              const snapped = val === null ? null : snapBracketPrice(c, pos.side, which, val, ref, dayOf(barT));
               void paper.updateBrackets({
                 code: c,
-                sl: which === 'sl' ? val : pos.sl,
-                tp: which === 'tp' ? val : pos.tp,
+                sl: which === 'sl' ? snapped : pos.sl,
+                tp: which === 'tp' ? snapped : pos.tp,
                 currentPrice: markPrices.get(c),
               });
             }}
@@ -1309,6 +1335,7 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
             onResetAccount={req => { void paper.resetAccount(req); }}
             onUpdateTradeJournal={paper.updateTradeJournal}
             onFocusTrade={focusTradeOnChart}
+            onUpdateBookSettings={patch => paper.updateBookSettings(patch)}
             onClosePanel={() => setRightPanel(null)}
           />
         )}

@@ -16,6 +16,9 @@ import {
   parseClosePositionRequest, parseEvaluateBarsRequest, parseModifyOrderRequest, parsePlaceOrderRequest,
   parseResetAccountRequest, parseTradeJournalPatch, parseUpdateBracketsRequest,
 } from '../../shared/paper';
+import { parseCreatePaperBookInput, parsePaperBookSettingsPatch } from '../../shared/trading/parse';
+import { normalizeTradeMetadataPatch } from '../../shared/trading/journal-meta';
+import { JOURNAL_TIMEFRAMES, type JournalTimeframe } from '../../shared/trading/journal-types';
 import { parseStrategyRequest } from '../../shared/strategy';
 import { dayOf, laterKey } from '../../shared/bar-time';
 import { isCode } from '../../shared/codes';
@@ -54,7 +57,7 @@ import type { AddonInstaller } from '../addons/installer';
 import type { AddonRegistry } from '../addons/registry';
 import type { AccountService } from '../auth/service';
 import type { Controller } from '../controller';
-import { backupTo, orderflowSibling } from '../db/backup';
+import { backupTo, journalSibling, orderflowSibling } from '../db/backup';
 import type { Bar } from '../../shared/types';
 import { brokerNameMap, CLASSIFICATION_STAMP, coverageStamp, getStamp, listBrokerMetrics } from '../db/arthara';
 import {
@@ -84,10 +87,21 @@ import { sameFile } from '../paths';
 import { acceptedNotices } from '../provider-settings';
 import { loadToken, maskToken, type SafeStorageLike } from '../secrets';
 import {
-  cancelPaperOrder, closePaperPosition, evaluatePaperTicker, getPaperSnapshot, modifyPaperOrder,
-  placePaperOrder, resetPaperAccount, updatePaperBrackets, updatePaperTradeJournal,
+  activatePaperBook, archivePaperBook, cancelPaperOrder, closePaperPosition, createPaperBook, evaluatePaperTicker,
+  getPaperSnapshot, modifyPaperOrder, placePaperOrder, resetPaperAccount, updatePaperBookSettings, updatePaperBrackets,
+  updatePaperTradeJournal,
 } from '../paper/service';
 import { deleteReplaySession, listReplaySessions, loadReplaySession, saveReplaySession } from '../paper/replay-sessions';
+import { journalDbFor } from '../trading/context';
+import {
+  archiveJournalPlaybook,
+  getJournalBook,
+  listJournalBooks,
+  listJournalPlaybooks,
+  saveJournalPlaybook,
+  saveJournalTradeChecklist,
+  updateJournalTradeMeta,
+} from '../trading/journal-service';
 import { KEYS } from '../settings-keys';
 import type { PaperWatch } from '../paper/live-watch';
 import type { LiveBridgeServer } from '../live-bridge/server';
@@ -108,6 +122,8 @@ export type Dialogs = {
 };
 export type HandlerDeps = {
   db: Db;
+  /** Trading journal database; absent in minimal tests, which resolve the sibling journal lazily. */
+  journalDb?: Db | null;
   /** The Arthara database; null when the app runs without Arthara, which leaves `SettingsView.arthara` null. */
   ax: Db | null;
   /** The order-flow database; null or absent when the app runs without it, which leaves `SettingsView.orderflow` null. */
@@ -584,6 +600,11 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
     return r;
   }
 
+  /** Trading environment for the Journal handlers: the market DB plus its explicit or lazily attached journal. */
+  function journalEnv() {
+    return { marketDb: db, journalDb: journalDbFor(db, d.journalDb) };
+  }
+
   /** A paper request dated by the live quote when one streams: a chart not showing the ticker knows only an older price. */
   function liveSeen<T extends { seenAt?: number }>(code: string | undefined, req: T): T {
     const at = code === undefined ? undefined : d.paperWatch?.seenAt(code);
@@ -873,11 +894,19 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
     async backupDb() {
       const file = await d.dialogs.saveFile(`chartwizard-backup-${wibDate(d.now())}.sqlite`, SQLITE_FILTER);
       if (file === null) return null;
-      // A backup must never be written over the live database.
-      if (isOpenDbFile(db, file)) throw new Error('Choose a different file than the open database');
+      // A backup must never be written over the live market or journal database, including the journal sibling path.
+      if (
+        isOpenDbFile(db, file)
+        || (d.journalDb !== undefined && d.journalDb !== null
+          && (isOpenDbFile(d.journalDb, file) || isOpenDbFile(d.journalDb, journalSibling(file))))
+      ) throw new Error('Choose a different file than the open database');
       await backupTo(db, file);
       // The order flow goes with it, in a file beside it: it is the one dataset that cannot be downloaded again.
       if (of !== null && of.open) await backupTo(of, orderflowSibling(file));
+      // The trading journal goes beside the market backup too; the next start restores it when present.
+      if (d.journalDb !== undefined && d.journalDb !== null && d.journalDb.open) {
+        await backupTo(d.journalDb, journalSibling(file));
+      }
       return file;
     },
 
@@ -1206,50 +1235,129 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
     },
 
     async paperGetState() {
-      return getPaperSnapshot(db, d.now().getTime());
+      return getPaperSnapshot(db, d.now().getTime(), d.journalDb);
     },
 
     async paperPlaceOrder(raw) {
       const req = parsePlaceOrderRequest(raw);
-      return paperChanged(placePaperOrder(db, liveSeen(req.code, req), d.now().getTime()));
+      return paperChanged(placePaperOrder(db, liveSeen(req.code, req), d.now().getTime(), d.journalDb));
     },
 
     async paperUpdateBrackets(raw) {
       const req = parseUpdateBracketsRequest(raw);
       const cp = typeof raw === 'object' && raw !== null && 'currentPrice' in raw ? (raw as { currentPrice?: unknown }).currentPrice : undefined;
       const currentPrice = typeof cp === 'number' && Number.isFinite(cp) && cp > 0 ? cp : undefined;
-      return paperChanged(updatePaperBrackets(db, liveSeen(req.code, req), currentPrice, d.now().getTime()));
+      return paperChanged(updatePaperBrackets(db, liveSeen(req.code, req), currentPrice, d.now().getTime(), d.journalDb));
     },
 
     async paperClosePosition(raw) {
-      return paperChanged(closePaperPosition(db, parseClosePositionRequest(raw), d.now().getTime()));
+      return paperChanged(closePaperPosition(db, parseClosePositionRequest(raw), d.now().getTime(), d.journalDb));
     },
 
     async paperModifyOrder(raw) {
       const req = parseModifyOrderRequest(raw);
       const cp = typeof raw === 'object' && raw !== null && 'currentPrice' in raw ? (raw as { currentPrice?: unknown }).currentPrice : undefined;
       const currentPrice = typeof cp === 'number' && Number.isFinite(cp) && cp > 0 ? cp : undefined;
-      const code = getPaperSnapshot(db, d.now().getTime()).state.orders.find(o => o.id === req.id)?.code;
-      return paperChanged(modifyPaperOrder(db, liveSeen(code, req), currentPrice, d.now().getTime()));
+      const code = getPaperSnapshot(db, d.now().getTime(), d.journalDb).state.orders.find(o => o.id === req.id)?.code;
+      return paperChanged(modifyPaperOrder(db, liveSeen(code, req), currentPrice, d.now().getTime(), d.journalDb));
     },
 
     async paperCancelOrder(id) {
       if (typeof id !== 'string' || id.trim() === '') throw new Error('Order ID is required');
-      return paperChanged(cancelPaperOrder(db, id, d.now().getTime()));
+      return paperChanged(cancelPaperOrder(db, id, d.now().getTime(), d.journalDb));
     },
 
     async paperResetAccount(raw) {
-      return paperChanged(resetPaperAccount(db, parseResetAccountRequest(raw), d.now().getTime()));
+      return paperChanged(resetPaperAccount(db, parseResetAccountRequest(raw), d.now().getTime(), d.journalDb));
     },
 
     async paperEvaluateTicker(raw) {
-      return paperChanged(evaluatePaperTicker(db, parseEvaluateBarsRequest(raw), d.now().getTime()));
+      return paperChanged(evaluatePaperTicker(db, parseEvaluateBarsRequest(raw), d.now().getTime(), d.journalDb));
+    },
+
+    async paperUpdateBookSettings(raw) {
+      const patch = parsePaperBookSettingsPatch(raw);
+      return paperChanged(updatePaperBookSettings(db, patch, d.now().getTime(), d.journalDb));
+    },
+
+    async paperCreateBook(raw) {
+      const input = parseCreatePaperBookInput(raw);
+      return paperChanged(createPaperBook(db, input, d.now().getTime(), d.journalDb));
+    },
+
+    async paperActivateBook(id) {
+      if (typeof id !== 'string' || id.trim() === '') throw new Error('Book ID is required');
+      return paperChanged(activatePaperBook(db, id.trim(), d.now().getTime(), d.journalDb));
+    },
+
+    async paperArchiveBook(id) {
+      if (typeof id !== 'string' || id.trim() === '') throw new Error('Book ID is required');
+      return paperChanged(archivePaperBook(db, id.trim(), d.now().getTime(), d.journalDb));
+    },
+
+    async journalGetBooks() {
+      return listJournalBooks(journalEnv(), d.now().getTime());
+    },
+
+    async journalGetBook(raw) {
+      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('Invalid journal request');
+      const r = raw as unknown as Record<string, unknown>;
+      if (typeof r.bookId !== 'string' || r.bookId.trim() === '') throw new Error('Book ID is required');
+      let timeframe: JournalTimeframe | undefined;
+      if (r.timeframe !== undefined) {
+        if (typeof r.timeframe !== 'string' || !(JOURNAL_TIMEFRAMES as readonly string[]).includes(r.timeframe)) {
+          throw new Error('Invalid journal timeframe');
+        }
+        timeframe = r.timeframe as JournalTimeframe;
+      }
+      return getJournalBook(journalEnv(), { bookId: r.bookId.trim(), timeframe }, d.now().getTime());
+    },
+
+    async journalUpdateTradeMeta(raw) {
+      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('Invalid journal request');
+      const r = raw as unknown as Record<string, unknown>;
+      if (typeof r.bookId !== 'string' || r.bookId.trim() === '') throw new Error('Book ID is required');
+      if (typeof r.tradeId !== 'string' || r.tradeId.trim() === '') throw new Error('Trade ID is required');
+      const patch = normalizeTradeMetadataPatch(r.patch);
+      return updateJournalTradeMeta(
+        journalEnv(),
+        { bookId: r.bookId.trim(), tradeId: r.tradeId.trim(), patch },
+        d.now().getTime(),
+      );
+    },
+
+    async journalListPlaybooks(raw) {
+      let includeArchived = false;
+      if (raw !== undefined) {
+        if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('Invalid playbook request');
+        const r = raw as unknown as Record<string, unknown>;
+        if (r.includeArchived !== undefined) {
+          if (typeof r.includeArchived !== 'boolean') throw new Error('includeArchived must be true or false');
+          includeArchived = r.includeArchived;
+        }
+      }
+      return listJournalPlaybooks(journalEnv(), includeArchived);
+    },
+
+    async journalSavePlaybook(raw) {
+      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('Invalid playbook request');
+      return saveJournalPlaybook(journalEnv(), raw, d.now().getTime());
+    },
+
+    async journalArchivePlaybook(id) {
+      if (typeof id !== 'string' || id.trim() === '') throw new Error('Playbook ID is required');
+      return archiveJournalPlaybook(journalEnv(), id.trim(), d.now().getTime());
+    },
+
+    async journalSaveTradeChecklist(raw) {
+      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('Invalid checklist request');
+      return saveJournalTradeChecklist(journalEnv(), raw, d.now().getTime());
     },
 
     async paperUpdateTradeJournal(tradeId, rawPatch) {
       if (typeof tradeId !== 'string' || tradeId.trim() === '') throw new Error('Trade ID is required');
       const patch = parseTradeJournalPatch(rawPatch);
-      return paperChanged(updatePaperTradeJournal(db, tradeId, patch, d.now().getTime()));
+      return paperChanged(updatePaperTradeJournal(db, tradeId, patch, d.now().getTime(), d.journalDb));
     },
 
     async paperListReplaySessions(rawCode) {

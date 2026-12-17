@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { KEEP_BACKUPS, backupTo, dailyBackup, listBackups, newestGoodBackup, restoreBackup } from '../../../src/main/db/backup';
+import { KEEP_BACKUPS, backupTo, dailyBackup, journalSibling, listBackups, newestGoodBackup, restoreBackup } from '../../../src/main/db/backup';
+import { openJournalDb } from '../../../src/main/db/journal';
 import { storeFlowDay } from '../../../src/main/db/foreign-flow';
 import { checkDbFile, openDb } from '../../../src/main/db/open';
 import type { Db } from '../../../src/main/db/open';
@@ -27,6 +28,24 @@ afterEach(() => {
 
 const GARBAGE = 'garbage '.repeat(500);
 const name = (day: string): string => `market-${day.replaceAll('-', '')}.sqlite`;
+
+describe('journal backup', () => {
+  it('names the journal sibling beside a manual backup and backs up journal.sqlite in its own daily files', async () => {
+    expect(journalSibling(join('dir', 'chartwizard-backup-20261012.sqlite'))).toBe(join('dir', 'chartwizard-backup-20261012-journal.sqlite'));
+    const dir = tmp();
+    const jdb = openJournalDb(join(dir, 'journal.sqlite'));
+    jdb.prepare(`INSERT INTO trading_books (id, name, kind, currency, status, version, state_json, created_at, updated_at, archived_at)
+      VALUES ('b1', 'Paper IDR', 'paper', 'IDR', 'active', 0, '{}', 1, 1, NULL)`).run();
+    const dest = join(dir, 'manual.sqlite');
+    await backupTo(jdb, dest);
+    await dailyBackup(jdb, join(dir, 'backups'), new Date('2026-10-12T03:00:00Z'), 'journal');
+    expect(listBackups(join(dir, 'backups'), 'journal').map(f => basename(f))).toEqual(['journal-20261012.sqlite']);
+    jdb.close();
+    const copy = openJournalDb(dest);
+    expect(copy.prepare('SELECT name FROM trading_books WHERE id = ?').pluck().get('b1')).toBe('Paper IDR');
+    copy.close();
+  });
+});
 
 describe('backupTo', () => {
   it('copies committed rows that still sit in the WAL, with the database open', async () => {

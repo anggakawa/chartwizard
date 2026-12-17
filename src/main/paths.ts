@@ -11,12 +11,13 @@ export function resolveUserData(env: Record<string, string | undefined>, appData
   return override ? resolve(override) : join(appData, 'idx-chart');
 }
 
-export function appPaths(userData: string): { dbFile: string; backtestFile: string; artharaFile: string; orderflowFile: string; logDir: string; backupDir: string } {
+export function appPaths(userData: string): { dbFile: string; backtestFile: string; artharaFile: string; orderflowFile: string; journalFile: string; logDir: string; backupDir: string } {
   return {
     dbFile: join(userData, 'market.sqlite'),
     backtestFile: join(userData, 'backtest.sqlite'),
     artharaFile: join(userData, 'arthara.sqlite'),
     orderflowFile: join(userData, 'orderflow.sqlite'),
+    journalFile: join(userData, 'journal.sqlite'),
     logDir: join(userData, 'logs'),
     backupDir: join(userData, 'backups'),
   };
