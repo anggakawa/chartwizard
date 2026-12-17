@@ -1,13 +1,16 @@
+import Database from 'better-sqlite3';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { backupTo, restoreBackup } from '../../../src/main/db/backup';
 import { upsertBars } from '../../../src/main/db/bars';
+import { MIGRATIONS } from '../../../src/main/db/migrations';
 import { openDb } from '../../../src/main/db/open';
+import { readPaperState, writePaperState } from '../../../src/main/db/paper';
 import {
   cancelPaperOrder, closePaperPosition, evaluateOpenPaperTickers, getPaperSnapshot, modifyPaperOrder,
-  placePaperOrder, resetPaperAccount, updatePaperBrackets,
+  placePaperOrder, resetPaperAccount, updatePaperBrackets, updatePaperTradeJournal,
 } from '../../../src/main/paper/service';
 
 const dirs: string[] = [];
@@ -116,6 +119,63 @@ describe('paper SQLite persistence & service', () => {
     expect(evaluateOpenPaperTickers(db, 3000)).toHaveLength(0);
     upsertBars(db, [bar(20261103, 8650)]);
     expect(evaluateOpenPaperTickers(db, 4000)).toMatchObject([{ kind: 'sl', price: 8700, barTime: 20261103 }]);
+    db.close();
+  });
+
+  it('migrates a Migration #9 database to #10 without wiping accounts or trades, and round-trips new columns', () => {
+    const dir = tmp();
+    const dbFile = join(dir, 'legacy.sqlite');
+    const legacy = new Database(dbFile);
+    for (const sql of MIGRATIONS.slice(0, 9)) legacy.exec(sql);
+    legacy.pragma('user_version = 9');
+    legacy.prepare(
+      'INSERT INTO paper_accounts (currency, starting_balance, balance, fee_bps, updated_at) VALUES (?, ?, ?, ?, ?)',
+    ).run('IDR', 100_000_000, 99_000_000, 15, 1000);
+    legacy.prepare(
+      `INSERT INTO paper_trades (
+         id, currency, code, side, qty, entry_price, exit_price, entry_time, exit_time,
+         gross_pnl, fees, net_pnl, return_pct, exit_reason
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run('legacy-trade', 'IDR', 'BBCA', 'long', 100, 9000, 9100, 20261101, 20261102, 10_000, 0, 10_000, 1.11, 'manual');
+    legacy.close();
+
+    const db = openDb(dbFile);
+    expect(db.pragma('user_version', { simple: true })).toBe(10);
+    const state = readPaperState(db, 2000);
+    expect(state.accounts.IDR).toMatchObject({ startingBalance: 100_000_000, balance: 99_000_000, feeBps: 15 });
+    expect(state.accounts.IDR.idxLongOnly).toBe(true);
+    expect(state.accounts.IDR.respectLimits).toBe(true);
+    expect(state.accounts.IDR.sellFeeBps).toBeUndefined();
+    expect(state.trades).toHaveLength(1);
+    expect(state.trades[0]).toMatchObject({ id: 'legacy-trade', code: 'BBCA', netPnl: 10_000 });
+
+    // New account flags and trade journal fields round-trip.
+    const next = {
+      ...state,
+      accounts: {
+        ...state.accounts,
+        IDR: { ...state.accounts.IDR, sellFeeBps: 25, idxLongOnly: false, respectLimits: false },
+      },
+      trades: state.trades.map(t => ({ ...t, tags: ['Breakout', 'FOMO'], note: 'legacy review' })),
+    };
+    writePaperState(db, next);
+    const reread = readPaperState(db, 3000);
+    expect(reread.accounts.IDR).toMatchObject({ sellFeeBps: 25, idxLongOnly: false, respectLimits: false });
+    expect(reread.trades[0]).toMatchObject({ tags: ['Breakout', 'FOMO'], note: 'legacy review' });
+    db.close();
+  });
+
+  it('edits closed-trade tags and note through the paper service', () => {
+    const db = openDb(':memory:');
+    placePaperOrder(db, {
+      code: 'BBCA', side: 'buy', orderType: 'market', qty: 1000, price: 9000, currentPrice: 9000, barTime: 20261101,
+    }, 1000);
+    const closed = closePaperPosition(db, { code: 'BBCA', price: 9300, barTime: 20261102 }, 2000);
+    const id = closed.state.trades[0].id;
+    const updated = updatePaperTradeJournal(db, id, { tags: ['Breakout'], note: 'clean setup' }, 3000);
+    expect(updated.state.trades[0]).toMatchObject({ id, tags: ['Breakout'], note: 'clean setup' });
+    expect(getPaperSnapshot(db, 4000).state.trades[0]).toMatchObject({ tags: ['Breakout'], note: 'clean setup' });
+    expect(() => updatePaperTradeJournal(db, 'nope', { note: 'x' }, 5000)).toThrow(/not found/i);
     db.close();
   });
 });

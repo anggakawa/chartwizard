@@ -6,6 +6,7 @@ import {
   placeOrder,
   resetAccount,
   updateBrackets,
+  updateTradeJournal,
 } from '../../shared/paper-engine';
 import { evaluateBars } from '../../shared/paper-eval';
 import type {
@@ -83,6 +84,19 @@ export function cancelPaperOrder(db: Db, id: string, nowMs = Date.now()): PaperS
 export function resetPaperAccount(db: Db, req: ResetAccountRequest, nowMs = Date.now()): PaperSnapshot {
   const cur = readPaperState(db, nowMs);
   const next = resetAccount(cur, req, nowMs);
+  writePaperState(db, next);
+  return snapshot(db, next);
+}
+
+/** Edits tags and/or note on a closed live-paper trade and persists the updated state. */
+export function updatePaperTradeJournal(
+  db: Db,
+  tradeId: string,
+  patch: { tags?: string[]; note?: string },
+  nowMs = Date.now(),
+): PaperSnapshot {
+  const cur = readPaperState(db, nowMs);
+  const next = updateTradeJournal(cur, tradeId, patch);
   writePaperState(db, next);
   return snapshot(db, next);
 }

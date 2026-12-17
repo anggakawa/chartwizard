@@ -23,9 +23,10 @@ import type { Screen, ScreenerPayload } from './screener';
 import type { SectorLevel, SectorMinValue, SectorPayload } from './sectors';
 import type { StrategyRequest, StrategyResult, StrategyTrades } from './strategy';
 import type {
-  ClosePositionRequest, EvaluateBarsRequest, ModifyOrderRequest, PaperFillEvent, PaperState, PlaceOrderRequest,
+  ClosePositionRequest, EvaluateBarsRequest, ModifyOrderRequest, PaperCurrency, PaperFillEvent, PaperState, PlaceOrderRequest,
   ResetAccountRequest, UpdateBracketsRequest,
 } from './paper';
+import type { ReplayEquityPoint } from './paper-stats';
 import type { InstallResult, UpdateStatus } from './update';
 import type { ScannerTrend } from './trend';
 
@@ -174,6 +175,36 @@ export type McpView = { enabled: boolean; lastUsed: number | null; desktopConfig
 /** Live paper-trading portfolio snapshot plus latest stored closes for open positions. */
 export type PaperSnapshot = { state: PaperState; markPrices: Record<string, number> };
 export type PaperEvalResponse = PaperSnapshot & { events: PaperFillEvent[] };
+
+/** A persisted Bar Replay session: the replay wallet, equity curve and playback cursor. */
+export type ReplaySessionRecord = {
+  id: string;
+  name: string;
+  code: string;
+  tf: ChartTf;
+  adjusted: boolean;
+  startTime: number;
+  cutTime: number;
+  barsPlayed: number;
+  hidePatterns: boolean;
+  hideSymbol: boolean;
+  idxLongOnly: boolean;
+  respectLimits: boolean;
+  state: PaperState;
+  equityCurve: ReplayEquityPoint[];
+  createdAt: number;
+  updatedAt: number;
+};
+
+/** Lightweight list row for the Sessions popover. */
+export type ReplaySessionSummaryRow = Pick<
+  ReplaySessionRecord,
+  'id' | 'name' | 'code' | 'tf' | 'startTime' | 'cutTime' | 'barsPlayed' | 'updatedAt'
+> & {
+  tradeCount: number;
+  netReturnPct: number;
+  currency: PaperCurrency;
+};
 
 export interface IdxApi {
   listTickers(): Promise<TickerItem[]>;

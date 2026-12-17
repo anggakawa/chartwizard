@@ -178,6 +178,37 @@ CREATE INDEX IF NOT EXISTS patterns_tf_ver_score ON patterns(tf, engine_version,
 CREATE INDEX IF NOT EXISTS foreign_flow_date ON foreign_flow(date);
 CREATE INDEX IF NOT EXISTS sync_runs_started ON sync_runs(started);
 `,
+  `
+-- Asymmetric sell fee & IDX realism flags on live paper wallets
+ALTER TABLE paper_accounts ADD COLUMN sell_fee_bps INTEGER;
+ALTER TABLE paper_accounts ADD COLUMN idx_long_only INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE paper_accounts ADD COLUMN respect_limits INTEGER NOT NULL DEFAULT 1;
+
+-- Optional setup/mistake tags and note on closed trades
+ALTER TABLE paper_trades ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE paper_trades ADD COLUMN note TEXT NOT NULL DEFAULT '';
+
+-- Persisted Bar Replay sessions (eliminates "session amnesia")
+CREATE TABLE paper_replay_sessions (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  code TEXT NOT NULL,
+  tf TEXT NOT NULL,
+  adjusted INTEGER NOT NULL DEFAULT 1,
+  start_time INTEGER NOT NULL,
+  cut_time INTEGER NOT NULL,
+  bars_played INTEGER NOT NULL DEFAULT 0,
+  hide_patterns INTEGER NOT NULL DEFAULT 0,
+  hide_symbol INTEGER NOT NULL DEFAULT 0,
+  idx_long_only INTEGER NOT NULL DEFAULT 1,
+  respect_limits INTEGER NOT NULL DEFAULT 1,
+  state_json TEXT NOT NULL,
+  equity_curve_json TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX paper_replay_sessions_code_updated ON paper_replay_sessions(code, updated_at DESC);
+`,
 ];
 
 /**

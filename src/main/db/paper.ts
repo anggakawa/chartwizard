@@ -1,4 +1,4 @@
-// SQLite persistence for the live paper-trading portfolio (stored in market.sqlite, Migration #8).
+// SQLite persistence for the live paper-trading portfolio (stored in market.sqlite, Migration #8, extended by #10).
 import {
   DEFAULT_FEE_BPS,
   DEFAULT_PAPER_BALANCE,
@@ -17,7 +17,10 @@ import {
 import { codeBarsSql } from './bars';
 import type { Db } from './open';
 
-type AccountRow = { currency: PaperCurrency; starting_balance: number; balance: number; fee_bps: number; updated_at: number };
+type AccountRow = {
+  currency: PaperCurrency; starting_balance: number; balance: number; fee_bps: number;
+  sell_fee_bps: number | null; idx_long_only: number; respect_limits: number; updated_at: number;
+};
 type PositionRow = {
   id: string; currency: PaperCurrency; code: string; side: PositionSide; qty: number; avg_entry: number;
   sl: number | null; tp: number | null; opened_at: number; last_eval_bar_time: number;
@@ -29,24 +32,39 @@ type OrderRow = {
 type TradeRow = {
   id: string; currency: PaperCurrency; code: string; side: PositionSide; qty: number; entry_price: number;
   exit_price: number; entry_time: number; exit_time: number; gross_pnl: number; fees: number; net_pnl: number;
-  return_pct: number; exit_reason: ExitReason;
+  return_pct: number; exit_reason: ExitReason; tags_json: string | null; note: string | null;
 };
+
+function parseTagsJson(raw: string | null | undefined): string[] {
+  if (typeof raw !== 'string' || raw.trim() === '') return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
+  } catch {
+    return [];
+  }
+}
 
 /** Ensures both virtual currency wallets (`IDR` and `USD`) exist in `paper_accounts`. */
 export function ensurePaperAccounts(db: Db, nowMs = Date.now()): void {
   const ins = db.prepare(
-    `INSERT OR IGNORE INTO paper_accounts (currency, starting_balance, balance, fee_bps, updated_at)
-     VALUES (?, ?, ?, ?, ?)`,
+    `INSERT OR IGNORE INTO paper_accounts (
+       currency, starting_balance, balance, fee_bps, idx_long_only, respect_limits, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
   );
   for (const c of PAPER_CURRENCIES) {
-    ins.run(c, DEFAULT_PAPER_BALANCE[c], DEFAULT_PAPER_BALANCE[c], DEFAULT_FEE_BPS, nowMs);
+    const idxDefault = c === 'IDR' ? 1 : 0;
+    ins.run(c, DEFAULT_PAPER_BALANCE[c], DEFAULT_PAPER_BALANCE[c], DEFAULT_FEE_BPS, idxDefault, idxDefault, nowMs);
   }
 }
 
 /** Reads the complete live paper-trading state from SQLite. */
 export function readPaperState(db: Db, nowMs = Date.now()): PaperState {
   ensurePaperAccounts(db, nowMs);
-  const accRows = db.prepare('SELECT currency, starting_balance, balance, fee_bps, updated_at FROM paper_accounts').all() as AccountRow[];
+  const accRows = db.prepare(
+    `SELECT currency, starting_balance, balance, fee_bps, sell_fee_bps, idx_long_only, respect_limits, updated_at
+     FROM paper_accounts`,
+  ).all() as AccountRow[];
   const accounts = {} as Record<PaperCurrency, PaperAccount>;
   for (const r of accRows) {
     accounts[r.currency] = {
@@ -54,6 +72,9 @@ export function readPaperState(db: Db, nowMs = Date.now()): PaperState {
       startingBalance: r.starting_balance,
       balance: r.balance,
       feeBps: r.fee_bps,
+      ...(r.sell_fee_bps !== null && r.sell_fee_bps !== undefined ? { sellFeeBps: r.sell_fee_bps } : {}),
+      idxLongOnly: r.idx_long_only !== 0,
+      respectLimits: r.respect_limits !== 0,
       updatedAt: r.updated_at,
     };
   }
@@ -92,25 +113,31 @@ export function readPaperState(db: Db, nowMs = Date.now()): PaperState {
 
   const tradeRows = db.prepare(
     `SELECT id, currency, code, side, qty, entry_price, exit_price, entry_time, exit_time,
-            gross_pnl, fees, net_pnl, return_pct, exit_reason
+            gross_pnl, fees, net_pnl, return_pct, exit_reason, tags_json, note
      FROM paper_trades ORDER BY exit_time DESC, rowid DESC LIMIT 2000`,
   ).all() as TradeRow[];
-  const trades: PaperTrade[] = tradeRows.map(r => ({
-    id: r.id,
-    currency: r.currency,
-    code: r.code,
-    side: r.side,
-    qty: r.qty,
-    entryPrice: r.entry_price,
-    exitPrice: r.exit_price,
-    entryTime: r.entry_time,
-    exitTime: r.exit_time,
-    grossPnl: r.gross_pnl,
-    fees: r.fees,
-    netPnl: r.net_pnl,
-    returnPct: r.return_pct,
-    exitReason: r.exit_reason,
-  }));
+  const trades: PaperTrade[] = tradeRows.map(r => {
+    const tags = parseTagsJson(r.tags_json);
+    const note = typeof r.note === 'string' ? r.note : '';
+    return {
+      id: r.id,
+      currency: r.currency,
+      code: r.code,
+      side: r.side,
+      qty: r.qty,
+      entryPrice: r.entry_price,
+      exitPrice: r.exit_price,
+      entryTime: r.entry_time,
+      exitTime: r.exit_time,
+      grossPnl: r.gross_pnl,
+      fees: r.fees,
+      netPnl: r.net_pnl,
+      returnPct: r.return_pct,
+      exitReason: r.exit_reason,
+      ...(tags.length > 0 ? { tags } : {}),
+      ...(note !== '' ? { note } : {}),
+    };
+  });
 
   return { accounts, positions, orders, trades };
 }
@@ -123,22 +150,54 @@ export function readPaperState(db: Db, nowMs = Date.now()): PaperState {
 export function writePaperState(db: Db, state: PaperState): void {
   db.transaction(() => {
     const upsertAcc = db.prepare(
-      `INSERT INTO paper_accounts (currency, starting_balance, balance, fee_bps, updated_at)
-       VALUES (@currency, @startingBalance, @balance, @feeBps, @updatedAt)
+      `INSERT INTO paper_accounts (
+         currency, starting_balance, balance, fee_bps, sell_fee_bps, idx_long_only, respect_limits, updated_at
+       ) VALUES (
+         @currency, @startingBalance, @balance, @feeBps, @sellFeeBps, @idxLongOnly, @respectLimits, @updatedAt
+       )
        ON CONFLICT(currency) DO UPDATE SET
          starting_balance = excluded.starting_balance,
          balance = excluded.balance,
          fee_bps = excluded.fee_bps,
+         sell_fee_bps = excluded.sell_fee_bps,
+         idx_long_only = excluded.idx_long_only,
+         respect_limits = excluded.respect_limits,
          updated_at = excluded.updated_at`,
     );
-    for (const c of PAPER_CURRENCIES) upsertAcc.run(state.accounts[c]);
+    for (const c of PAPER_CURRENCIES) {
+      const a = state.accounts[c];
+      const idxDefault = c === 'IDR' ? 1 : 0;
+      upsertAcc.run({
+        currency: c,
+        startingBalance: a.startingBalance,
+        balance: a.balance,
+        feeBps: a.feeBps,
+        sellFeeBps: a.sellFeeBps ?? null,
+        idxLongOnly: a.idxLongOnly === undefined ? idxDefault : a.idxLongOnly ? 1 : 0,
+        respectLimits: a.respectLimits === undefined ? idxDefault : a.respectLimits ? 1 : 0,
+        updatedAt: a.updatedAt,
+      });
+    }
 
     db.prepare('DELETE FROM paper_positions').run();
     const insPos = db.prepare(
       `INSERT INTO paper_positions (id, currency, code, side, qty, avg_entry, sl, tp, opened_at, last_eval_bar_time)
        VALUES (@id, @currency, @code, @side, @qty, @avgEntry, @sl, @tp, @openedAt, @lastEvalBarTime)`,
     );
-    for (const p of state.positions) insPos.run(p);
+    for (const p of state.positions) {
+      insPos.run({
+        id: p.id,
+        currency: p.currency,
+        code: p.code,
+        side: p.side,
+        qty: p.qty,
+        avgEntry: p.avgEntry,
+        sl: p.sl,
+        tp: p.tp,
+        openedAt: p.openedAt,
+        lastEvalBarTime: p.lastEvalBarTime,
+      });
+    }
 
     db.prepare('DELETE FROM paper_orders').run();
     const insOrd = db.prepare(
@@ -151,14 +210,34 @@ export function writePaperState(db: Db, state: PaperState): void {
     const insTrade = db.prepare(
       `INSERT INTO paper_trades (
          id, currency, code, side, qty, entry_price, exit_price, entry_time, exit_time,
-         gross_pnl, fees, net_pnl, return_pct, exit_reason
+         gross_pnl, fees, net_pnl, return_pct, exit_reason, tags_json, note
        ) VALUES (
          @id, @currency, @code, @side, @qty, @entryPrice, @exitPrice, @entryTime, @exitTime,
-         @grossPnl, @fees, @netPnl, @returnPct, @exitReason
+         @grossPnl, @fees, @netPnl, @returnPct, @exitReason, @tagsJson, @note
        )`,
     );
     // Insert oldest first so `rowid DESC` matches newest-first order when two trades share a barTime.
-    for (let i = state.trades.length - 1; i >= 0; i--) insTrade.run(state.trades[i]);
+    for (let i = state.trades.length - 1; i >= 0; i--) {
+      const t = state.trades[i];
+      insTrade.run({
+        id: t.id,
+        currency: t.currency,
+        code: t.code,
+        side: t.side,
+        qty: t.qty,
+        entryPrice: t.entryPrice,
+        exitPrice: t.exitPrice,
+        entryTime: t.entryTime,
+        exitTime: t.exitTime,
+        grossPnl: t.grossPnl,
+        fees: t.fees,
+        netPnl: t.netPnl,
+        returnPct: t.returnPct,
+        exitReason: t.exitReason,
+        tagsJson: JSON.stringify(t.tags ?? []),
+        note: t.note ?? '',
+      });
+    }
   }).immediate();
 }
 
