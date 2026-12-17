@@ -51,16 +51,20 @@ export type JournalTradeFilters = {
   side: JournalSideFilter;
   result: JournalResultFilter;
   review: JournalReviewFilter;
+  /** yyyymmdd WIB exit day picked from the calendar, or null for every day. */
+  day: number | null;
 };
 
 export const DEFAULT_JOURNAL_FILTERS: JournalTradeFilters = {
-  search: '', side: 'all', result: 'all', review: 'all',
+  search: '', side: 'all', result: 'all', review: 'all', day: null,
 };
 
 type FilterableTrade = {
   code: string;
   side: 'long' | 'short';
   netPnl: number;
+  /** Bar-time key of the exit; missing/null trades are excluded by a day filter. */
+  exitTime?: number | null;
   meta: { reviewStatus: 'unreviewed' | 'reviewed' };
 };
 
@@ -68,6 +72,7 @@ type FilterableTrade = {
  * Client-side trade filters over the already timeframe-filtered closed trades.
  * Search is a case-insensitive ticker substring; wins are netPnl > 0 and losses netPnl < 0
  * (breakeven trades appear only under "All"). Review filters by saved review status.
+ * `day` filters to trades whose exit falls on that WIB calendar day (minute keys use their day part).
  */
 export function filterJournalTrades<T extends FilterableTrade>(
   trades: readonly T[],
@@ -80,6 +85,7 @@ export function filterJournalTrades<T extends FilterableTrade>(
     if (filters.result === 'wins' && !(t.netPnl > 0)) return false;
     if (filters.result === 'losses' && !(t.netPnl < 0)) return false;
     if (filters.review !== 'all' && t.meta.reviewStatus !== filters.review) return false;
+    if (filters.day !== null && (t.exitTime === undefined || t.exitTime === null || dayOf(t.exitTime) !== filters.day)) return false;
     return true;
   });
 }

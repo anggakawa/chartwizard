@@ -41,13 +41,15 @@ describe('filterJournalTrades', () => {
     code: string;
     side: 'long' | 'short';
     netPnl: number;
+    exitTime?: number | null;
     meta: { reviewStatus: 'unreviewed' | 'reviewed' };
   };
   const trades: Row[] = [
-    { id: 'a', code: 'REGB', side: 'long', netPnl: 1500, meta: { reviewStatus: 'reviewed' } },
-    { id: 'b', code: 'BBCA', side: 'long', netPnl: -500, meta: { reviewStatus: 'unreviewed' } },
-    { id: 'c', code: 'US:aapl', side: 'short', netPnl: 0, meta: { reviewStatus: 'unreviewed' } },
-    { id: 'd', code: 'REGB-W', side: 'short', netPnl: -100, meta: { reviewStatus: 'reviewed' } },
+    // a exits on 16 Dec at 10:00 WIB (minute key); b on 16 Dec as a day key; c on 17 Dec; d on 15 Dec.
+    { id: 'a', code: 'REGB', side: 'long', netPnl: 1500, exitTime: 202612161000, meta: { reviewStatus: 'reviewed' } },
+    { id: 'b', code: 'BBCA', side: 'long', netPnl: -500, exitTime: 20261216, meta: { reviewStatus: 'unreviewed' } },
+    { id: 'c', code: 'US:aapl', side: 'short', netPnl: 0, exitTime: 202612170930, meta: { reviewStatus: 'unreviewed' } },
+    { id: 'd', code: 'REGB-W', side: 'short', netPnl: -100, exitTime: 20261215, meta: { reviewStatus: 'reviewed' } },
   ];
   const run = (partial: Partial<JournalTradeFilters>) =>
     filterJournalTrades(trades, { ...DEFAULT_JOURNAL_FILTERS, ...partial }).map(t => t.id);
@@ -82,6 +84,31 @@ describe('filterJournalTrades', () => {
     expect(run({ search: 'regb', side: 'short' })).toEqual(['d']);
     expect(run({ side: 'long', result: 'losses', review: 'unreviewed' })).toEqual(['b']);
     expect(run({ side: 'short', result: 'wins', review: 'reviewed' })).toEqual([]);
+  });
+
+  it('filters by WIB exit day, using the day part of minute keys', () => {
+    expect(run({ day: 20261216 })).toEqual(['a', 'b']);
+    expect(run({ day: 20261217 })).toEqual(['c']);
+    expect(run({ day: 20261215 })).toEqual(['d']);
+    expect(run({ day: 20261218 })).toEqual([]);
+    expect(run({ day: null })).toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  it('excludes trades with no exit time when a day filter is active', () => {
+    const rows: Row[] = [
+      ...trades,
+      { id: 'open', code: 'LIVB', side: 'long', netPnl: 10, exitTime: null, meta: { reviewStatus: 'unreviewed' } },
+      { id: 'missing', code: 'LIVB', side: 'long', netPnl: 10, meta: { reviewStatus: 'unreviewed' } },
+    ];
+    expect(filterJournalTrades(rows, { ...DEFAULT_JOURNAL_FILTERS, day: 20261216 }).map(t => t.id)).toEqual(['a', 'b']);
+    expect(filterJournalTrades(rows, DEFAULT_JOURNAL_FILTERS).map(t => t.id)).toEqual(['a', 'b', 'c', 'd', 'open', 'missing']);
+  });
+
+  it('combines the day filter with search, side, result and review', () => {
+    expect(run({ day: 20261216, search: 'regb' })).toEqual(['a']);
+    expect(run({ day: 20261216, side: 'long', result: 'wins' })).toEqual(['a']);
+    expect(run({ day: 20261216, side: 'long', result: 'losses', review: 'unreviewed' })).toEqual(['b']);
+    expect(run({ day: 20261217, side: 'long' })).toEqual([]);
   });
 });
 

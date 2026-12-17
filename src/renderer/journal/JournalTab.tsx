@@ -3,7 +3,7 @@
 // paper books from journal.sqlite through the journal IPC methods; never mixes currencies or shows demo data.
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { bareCode } from '../../shared/markets';
-import { fmtPaperMoney, fmtPaperQty, fmtPaperQtyLong, fmtSignedPct } from '../../shared/paper-sizing';
+import { fmtPaperMoney, fmtPaperQty, fmtPaperQtyLong, fmtPillPnl, fmtSignedPct } from '../../shared/paper-sizing';
 import {
   JOURNAL_EMOTIONS, JOURNAL_MISTAKES, JOURNAL_PROCESS_GRADES, JOURNAL_REVIEW_STATUSES, JOURNAL_TIMEFRAMES,
   type JournalBookAnalytics, type JournalBookDetail, type JournalBookSummary, type JournalBreakdownRow,
@@ -277,7 +277,7 @@ function EquityCurveCard({ analytics, currency }: { analytics: JournalBookAnalyt
   const span = max - min;
   const last = values[values.length - 1] ?? 0;
   const W = 600;
-  const H = 246;
+  const H = 266;
   const padX = 10;
   const padY = 18;
   const plotH = H - padY * 2;
@@ -337,15 +337,18 @@ function EquityCurveCard({ analytics, currency }: { analytics: JournalBookAnalyt
   );
 }
 
-/** Month-navigable Monday-first calendar heatmap of daily net P&L. */
+/** Month-navigable Monday-first calendar heatmap of daily net P&L. Days with trades show the compact
+ *  day P&L and can be clicked to filter the closed trades below to that day. */
 function CalendarCard({
-  days, asOfDate, monthKey, onMonthChange, currency,
+  days, asOfDate, monthKey, onMonthChange, currency, selectedDay, onSelectDay,
 }: {
   days: readonly JournalCalendarDay[];
   asOfDate: number;
   monthKey: number | null;
   onMonthChange(month: number): void;
   currency: Currency;
+  selectedDay: number | null;
+  onSelectDay(day: number): void;
 }) {
   const activeMonth = monthKey ?? monthKeyOf(asOfDate);
   const totals = calendarDayTotals(activeMonth, days);
@@ -367,7 +370,7 @@ function CalendarCard({
       <div className="journal-card-head journal-cal-head">
         <div>
           <h2>Calendar</h2>
-          <span className="journal-card-sub">Daily net P&amp;L</span>
+          <span className="journal-card-sub">Daily net P&amp;L · click a trading day to filter trades</span>
         </div>
         <div className="journal-cal-nav">
           <button
@@ -424,18 +427,23 @@ function CalendarCard({
           }
           const level = heatLevel(entry.netPnl, maxAbs);
           const tone = entry.netPnl > 0 ? 'is-up' : entry.netPnl < 0 ? 'is-down' : 'is-flat';
+          const selected = selectedDay === dateKey;
           const title = `${formatJournalDate(dateKey)} — ${fmtPaperMoney(entry.netPnl, currency, true)} · ${plural(entry.tradeCount, 'trade')}`;
           return (
-            <div
+            <button
               key={dateKey}
-              className={`journal-cal-cell ${tone} heat-${level}`}
+              type="button"
+              className={`journal-cal-cell is-trade ${tone} heat-${level}${selected ? ' is-selected' : ''}`}
               data-date={dateKey}
-              title={title}
-              aria-label={title}
+              data-testid="journal-calendar-day"
+              title={`${title}. ${selected ? 'Click to clear the day filter.' : 'Click to filter trades on this day.'}`}
+              aria-label={`${title}. ${selected ? 'Clear day filter' : 'Filter trades on this day'}`}
+              aria-pressed={selected}
+              onClick={() => onSelectDay(dateKey)}
             >
               <span className="journal-cal-daynum">{dayNum}</span>
-              <span className={`journal-cal-dot ${tone}`} aria-hidden="true" />
-            </div>
+              <span className="journal-cal-pnl">{fmtPillPnl(entry.netPnl, currency)}</span>
+            </button>
           );
         })}
       </div>
@@ -484,6 +492,7 @@ export function JournalTab({ active, onOpenTicker }: JournalTabProps) {
   const detailSeq = useRef(0);
   const playbooksSeq = useRef(0);
   const drawerRef = useRef<HTMLElement | null>(null);
+  const tradesRef = useRef<HTMLElement | null>(null);
   const draftTradeIdRef = useRef<string | null>(null);
   const checklistTradeIdRef = useRef<string | null>(null);
   const prevChecklistViewRef = useRef<JournalBookDetail | null>(null);
@@ -746,6 +755,7 @@ export function JournalTab({ active, onOpenTicker }: JournalTabProps) {
     setSaveError(null);
     setExportError(null);
     setMonthKey(null);
+    setFilters(prev => (prev.day === null ? prev : { ...prev, day: null }));
   }
 
   function selectTimeframe(tf: JournalTimeframe) {
@@ -761,6 +771,22 @@ export function JournalTab({ active, onOpenTicker }: JournalTabProps) {
     setChecklistDraft(null);
     setChecklistPlaybookId(null);
     setChecklistDirty(false);
+    setFilters(prev => (prev.day === null ? prev : { ...prev, day: null }));
+  }
+
+  /** Clicking a calendar trading day toggles the closed-trades day filter; selecting scrolls down to the table. */
+  function selectCalendarDay(day: number) {
+    const clearing = filters.day === day;
+    setSavedNotice(false);
+    setFilters(prev => ({ ...prev, day: prev.day === day ? null : day }));
+    if (clearing) return;
+    requestAnimationFrame(() => {
+      const target = tradesRef.current;
+      if (target === null) return;
+      const reduce = typeof window.matchMedia === 'function'
+        && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      target.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+    });
   }
 
   function updateDraft(partial: Partial<ReviewDraft>) {
@@ -1090,6 +1116,8 @@ export function JournalTab({ active, onOpenTicker }: JournalTabProps) {
                       monthKey={monthKey}
                       onMonthChange={setMonthKey}
                       currency={bookCurrency}
+                      selectedDay={filters.day}
+                      onSelectDay={selectCalendarDay}
                     />
                   </div>
 
@@ -1134,7 +1162,7 @@ export function JournalTab({ active, onOpenTicker }: JournalTabProps) {
               );
             })()}
 
-            <section className="journal-card journal-trades-card" data-testid="journal-trades">
+            <section className="journal-card journal-trades-card" data-testid="journal-trades" ref={tradesRef}>
               <div className="journal-card-head">
                 <h2>Closed trades</h2>
                 <span className="journal-card-sub">{view.book.name} · {view.book.currency}</span>
@@ -1187,6 +1215,19 @@ export function JournalTab({ active, onOpenTicker }: JournalTabProps) {
                     <option value="unreviewed">Unreviewed</option>
                   </select>
                 </label>
+                {filters.day !== null && (
+                  <button
+                    type="button"
+                    className="journal-day-filter"
+                    data-testid="journal-filter-day"
+                    title="Clear day filter"
+                    aria-label={`Clear day filter for ${formatJournalDate(filters.day)}`}
+                    onClick={() => setFilters(f => ({ ...f, day: null }))}
+                  >
+                    <span>{formatJournalDate(filters.day)}</span>
+                    <CloseIcon size={12} />
+                  </button>
+                )}
                 <button
                   type="button"
                   className="journal-link-btn journal-export-btn"
