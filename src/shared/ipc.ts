@@ -317,6 +317,13 @@ export interface IdxApi {
   paperCancelOrder(id: string): Promise<PaperSnapshot>;
   paperResetAccount(req: ResetAccountRequest): Promise<PaperSnapshot>;
   paperEvaluateTicker(req: EvaluateBarsRequest): Promise<PaperEvalResponse>;
+  paperUpdateTradeJournal(tradeId: string, patch: { tags?: string[]; note?: string }): Promise<PaperSnapshot>;
+  paperListReplaySessions(code?: string): Promise<ReplaySessionSummaryRow[]>;
+  paperLoadReplaySession(id: string): Promise<ReplaySessionRecord | null>;
+  paperSaveReplaySession(session: ReplaySessionRecord): Promise<void>;
+  paperDeleteReplaySession(id: string): Promise<void>;
+  /** Zero-lookahead pattern scan over the replay bars supplied by the renderer; no database reads. */
+  scanReplayBars(bars: Bar[]): Promise<PatternHit[]>;
   /** Local 127.0.0.1 HTTP live feed (order books, real-time tape prints, and alerts). */
   getLiveBridge(): Promise<LiveBridgeSnapshot>;
   setLiveBridge(patch: { enabled?: boolean; port?: number; regenerateToken?: boolean }): Promise<LiveBridgeView>;
@@ -394,6 +401,10 @@ export const INVOKE_CHANNELS = {
   paperGetState: 'paper:get-state', paperPlaceOrder: 'paper:place-order', paperUpdateBrackets: 'paper:update-brackets',
   paperClosePosition: 'paper:close-position', paperModifyOrder: 'paper:modify-order', paperCancelOrder: 'paper:cancel-order',
   paperResetAccount: 'paper:reset-account', paperEvaluateTicker: 'paper:evaluate-ticker',
+  paperUpdateTradeJournal: 'paper:update-trade-journal',
+  paperListReplaySessions: 'paper:replay-list', paperLoadReplaySession: 'paper:replay-load',
+  paperSaveReplaySession: 'paper:replay-save', paperDeleteReplaySession: 'paper:replay-delete',
+  scanReplayBars: 'chart:scan-replay-bars',
   getLiveBridge: 'bridge:get', setLiveBridge: 'bridge:set', setLiveFocus: 'live:set-focus', getBookReadings: 'book:readings',
   getBuildFlavor: 'addons:flavor', listAddons: 'addons:list', setAddonEnabled: 'addons:set-enabled',
   acceptAddonNotice: 'addons:accept-notice', setAddonSetting: 'addons:set-setting',

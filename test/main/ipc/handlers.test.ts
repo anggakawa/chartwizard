@@ -40,7 +40,7 @@ import type { AddonInstance } from '../../../src/main/addons/context';
 import type { AddonRegistry } from '../../../src/main/addons/registry';
 import { ADDON_IDS } from '../../../src/shared/addon-sdk';
 import { INDEX_CODE } from '../../../src/shared/data-types';
-import type { IntradayScanOutcome } from '../../../src/shared/ipc';
+import type { IntradayScanOutcome, ReplaySessionRecord } from '../../../src/shared/ipc';
 import { marketOf } from '../../../src/shared/markets';
 import type { LicenseResult, LicenseView } from '../../../src/shared/license';
 import type { InstallResult, UpdateStatus } from '../../../src/shared/update';
@@ -1591,6 +1591,62 @@ it('paper requests are dated by the live quote when one streams, and every store
   await h.paperCancelOrder(queued.state.orders[0].id);
   await h.paperResetAccount({ currency: 'IDR' });
   expect(changes).toBe(8);
+});
+
+it('paper trade journal updates persist through IPC and validate tags/note bounds', async () => {
+  let changes = 0;
+  const h = setup({ paperWatch: { changed: () => { changes++; }, seenAt: () => undefined } });
+  await h.paperPlaceOrder({ code: 'BBCA', side: 'buy', orderType: 'market', qty: 1000, price: 9000, currentPrice: 9000, barTime: 20261101 });
+  await h.paperClosePosition({ code: 'BBCA', price: 9300, barTime: 20261102 });
+  const snap = await h.paperGetState();
+  const id = snap.state.trades[0].id;
+  const before = changes;
+  const updated = await h.paperUpdateTradeJournal(id, { tags: ['Breakout', 'FOMO'], note: 'good entry' });
+  expect(updated.state.trades[0]).toMatchObject({ id, tags: ['Breakout', 'FOMO'], note: 'good entry' });
+  expect(changes).toBe(before + 1);
+  await expect(h.paperUpdateTradeJournal(id, { tags: Array.from({ length: 11 }, (_, i) => `t${i}`) })).rejects.toThrow(/tag/i);
+  await expect(h.paperUpdateTradeJournal(id, { tags: ['x'.repeat(41)] })).rejects.toThrow(/tag/i);
+  await expect(h.paperUpdateTradeJournal(id, { note: 'x'.repeat(501) })).rejects.toThrow(/note/i);
+  await expect(h.paperUpdateTradeJournal('', { note: 'x' })).rejects.toThrow(/id/i);
+});
+
+it('replay session CRUD is exposed over IPC with payload validation', async () => {
+  const h = setup();
+  const snap = await h.paperGetState();
+  const rec: ReplaySessionRecord = {
+    id: 'sess-1', name: 'BBCA D · 2026-11-02', code: 'BBCA', tf: 'D', adjusted: true,
+    startTime: 20261101, cutTime: 20261102, barsPlayed: 1, hidePatterns: false, hideSymbol: false,
+    idxLongOnly: true, respectLimits: true, state: snap.state,
+    equityCurve: [{ t: 20261101, equity: 100_000_000, retPct: 0, ddPct: 0, bhPct: 0 }],
+    createdAt: 1000, updatedAt: 2000,
+  };
+  await h.paperSaveReplaySession(rec);
+  expect(await h.paperLoadReplaySession('sess-1')).toMatchObject({ id: 'sess-1', name: rec.name, code: 'BBCA', tf: 'D' });
+  expect(await h.paperListReplaySessions('BBCA')).toMatchObject([{ id: 'sess-1', barsPlayed: 1, currency: 'IDR' }]);
+  expect(await h.paperListReplaySessions()).toHaveLength(1);
+  await h.paperDeleteReplaySession('sess-1');
+  expect(await h.paperLoadReplaySession('sess-1')).toBeNull();
+
+  await expect(h.paperSaveReplaySession({ ...rec, id: '' })).rejects.toThrow(/id/i);
+  await expect(h.paperSaveReplaySession({ ...rec, name: '' })).rejects.toThrow(/name/i);
+  await expect(h.paperSaveReplaySession({ ...rec, code: 'not a code' })).rejects.toThrow(/code/i);
+  await expect(h.paperSaveReplaySession({ ...rec, tf: 'M' as never })).rejects.toThrow(/timeframe/i);
+  await expect(h.paperLoadReplaySession('')).rejects.toThrow(/id/i);
+  await expect(h.paperDeleteReplaySession('')).rejects.toThrow(/id/i);
+});
+
+it('scanReplayBars forwards zero-lookahead bars to the worker chart lane and validates input', async () => {
+  const h = setup();
+  const hits = [{ kind: 'classic' as const, name: 'double_bottom', bias: 'bullish' as const, status: 'confirmed' as const, startIdx: 0, endIdx: 2, points: [], score: 0.9 }];
+  const chart = vi.spyOn(env.worker, 'chart').mockResolvedValue({ hits, detectorErrors: [] });
+  const bars = [
+    { t: 20261101, o: 9000, h: 9100, l: 8900, c: 9050, v: 1000 },
+    { t: 20261102, o: 9050, h: 9200, l: 9000, c: 9150, v: 1200 },
+  ];
+  expect(await h.scanReplayBars(bars)).toEqual(hits);
+  expect(chart).toHaveBeenCalledWith(bars, env.ctrl.engineOverrides(), 'replay');
+  await expect(h.scanReplayBars('nope' as never)).rejects.toThrow(/bars/i);
+  await expect(h.scanReplayBars([{ t: 1, o: 1, h: 1, l: 1, c: 1, v: 1 }] as never)).rejects.toThrow(/bar/i);
 });
 
 it('setLiveFocus hands the chart focus to the add-on stream, with a bad timeframe read as daily and bad codes as none', async () => {

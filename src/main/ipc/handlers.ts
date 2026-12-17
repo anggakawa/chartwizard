@@ -14,7 +14,7 @@ import { fundamentalsView, readFundamentalsSource, writeFundamentalsSource } fro
 import { parseBacktestFilter, parseBacktestGroup } from '../../shared/backtest';
 import {
   parseClosePositionRequest, parseEvaluateBarsRequest, parseModifyOrderRequest, parsePlaceOrderRequest,
-  parseResetAccountRequest, parseUpdateBracketsRequest,
+  parseResetAccountRequest, parseTradeJournalPatch, parseUpdateBracketsRequest,
 } from '../../shared/paper';
 import { parseStrategyRequest } from '../../shared/strategy';
 import { dayOf, laterKey } from '../../shared/bar-time';
@@ -40,7 +40,7 @@ import { disableFlow, enableFlow, flowView, isFlowOn } from '../flow/settings';
 import { idxSessionOpen } from '../../shared/idx-session';
 import { isIntradaySource, isIntradayTf, isScanIntradayTf, type IntradayTf } from '../../shared/intraday';
 import { isMarket, marketOf, type Market } from '../../shared/markets';
-import { isChartTf, type ChartPayload, type ChartRequest, type IdxInvoke, type LiveFocus, type McpView, type RestoreResult, type ScannerList, type ScannerRow, type SettingsView, type TickerItem } from '../../shared/ipc';
+import { isChartTf, type ChartPayload, type ChartRequest, type IdxInvoke, type LiveFocus, type McpView, type ReplaySessionRecord, type RestoreResult, type ScannerList, type ScannerRow, type SettingsView, type TickerItem } from '../../shared/ipc';
 import type { LicenseLink } from '../../shared/license';
 import { isProviderId } from '../../shared/providers';
 import { screenerBrokers, withBrokerMetrics } from '../screener/broker-metrics';
@@ -85,8 +85,9 @@ import { acceptedNotices } from '../provider-settings';
 import { loadToken, maskToken, type SafeStorageLike } from '../secrets';
 import {
   cancelPaperOrder, closePaperPosition, evaluatePaperTicker, getPaperSnapshot, modifyPaperOrder,
-  placePaperOrder, resetPaperAccount, updatePaperBrackets,
+  placePaperOrder, resetPaperAccount, updatePaperBrackets, updatePaperTradeJournal,
 } from '../paper/service';
+import { deleteReplaySession, listReplaySessions, loadReplaySession, saveReplaySession } from '../paper/replay-sessions';
 import { KEYS } from '../settings-keys';
 import type { PaperWatch } from '../paper/live-watch';
 import type { LiveBridgeServer } from '../live-bridge/server';
@@ -198,6 +199,80 @@ function isIdxBackup(file: string): boolean {
 
 /** More codes than any watchlist holds: a longer list is refused rather than read. */
 const MAX_WATCH_QUOTES = 500;
+/** Upper bound for a replay bar scan payload (far above any stored daily/intraday history). */
+const MAX_REPLAY_BARS = 200_000;
+
+/** Validates and normalises a persisted replay session at the IPC boundary. */
+function parseReplaySessionRecord(raw: unknown): ReplaySessionRecord {
+  if (typeof raw !== 'object' || raw === null) throw new Error('Invalid replay session');
+  const r = raw as Record<string, unknown>;
+  if (typeof r.id !== 'string' || r.id.trim() === '') throw new Error('Replay session ID is required');
+  if (typeof r.name !== 'string' || r.name.trim() === '') throw new Error('Replay session name is required');
+  if (!isCode(r.code)) throw new Error('Invalid replay session code');
+  if (!isChartTf(r.tf)) throw new Error('Invalid replay session timeframe');
+  const bool = (key: string): boolean => {
+    const v = r[key];
+    if (typeof v !== 'boolean') throw new Error(`Invalid replay session ${key}`);
+    return v;
+  };
+  const num = (key: string): number => {
+    const v = r[key];
+    if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error(`Invalid replay session ${key}`);
+    return v;
+  };
+  const state = r.state as Record<string, unknown> | null;
+  if (state === null || typeof state !== 'object'
+    || state.accounts === null || typeof state.accounts !== 'object'
+    || !Array.isArray(state.positions) || !Array.isArray(state.orders) || !Array.isArray(state.trades)) {
+    throw new Error('Invalid replay session state');
+  }
+  if (!Array.isArray(r.equityCurve)) throw new Error('Invalid replay session equity curve');
+  const equityCurve = r.equityCurve.map(item => {
+    if (typeof item !== 'object' || item === null) throw new Error('Invalid replay session equity point');
+    const p = item as Record<string, unknown>;
+    for (const key of ['t', 'equity', 'retPct', 'ddPct', 'bhPct'] as const) {
+      if (typeof p[key] !== 'number' || !Number.isFinite(p[key])) throw new Error('Invalid replay session equity point');
+    }
+    return { t: p.t as number, equity: p.equity as number, retPct: p.retPct as number, ddPct: p.ddPct as number, bhPct: p.bhPct as number };
+  });
+  const barsPlayed = num('barsPlayed');
+  if (barsPlayed < 0) throw new Error('Invalid replay session barsPlayed');
+  return {
+    id: r.id.trim(),
+    name: r.name.trim(),
+    code: r.code.toUpperCase(),
+    tf: r.tf,
+    adjusted: bool('adjusted'),
+    startTime: num('startTime'),
+    cutTime: num('cutTime'),
+    barsPlayed,
+    hidePatterns: bool('hidePatterns'),
+    hideSymbol: bool('hideSymbol'),
+    idxLongOnly: bool('idxLongOnly'),
+    respectLimits: bool('respectLimits'),
+    state: state as unknown as ReplaySessionRecord['state'],
+    equityCurve,
+    createdAt: num('createdAt'),
+    updatedAt: num('updatedAt'),
+  };
+}
+
+/** Validates a replay scan's bars at the IPC boundary, filling a zero volume when absent. */
+function parseReplayBars(raw: unknown): Bar[] {
+  if (!Array.isArray(raw)) throw new Error('Replay bars must be an array');
+  if (raw.length > MAX_REPLAY_BARS) throw new Error('Too many replay bars');
+  const bars: Bar[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'object' || item === null) throw new Error('Invalid replay bar');
+    const b = item as Record<string, unknown>;
+    const t = b.t;
+    const validOhlc = [b.o, b.h, b.l, b.c].every(v => typeof v === 'number' && Number.isFinite(v) && v > 0);
+    if (typeof t !== 'number' || !Number.isInteger(t) || t <= 19_000_101 || !validOhlc) throw new Error('Invalid replay bar');
+    if (b.v !== undefined && (typeof b.v !== 'number' || !Number.isFinite(b.v) || b.v < 0)) throw new Error('Invalid replay bar volume');
+    bars.push({ t, o: b.o as number, h: b.h as number, l: b.l as number, c: b.c as number, v: (b.v as number | undefined) ?? 0 });
+  }
+  return bars;
+}
 
 export function createHandlers(d: HandlerDeps): IdxInvoke {
   const { db, ctrl } = d;
@@ -1169,6 +1244,37 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
 
     async paperEvaluateTicker(raw) {
       return paperChanged(evaluatePaperTicker(db, parseEvaluateBarsRequest(raw), d.now().getTime()));
+    },
+
+    async paperUpdateTradeJournal(tradeId, rawPatch) {
+      if (typeof tradeId !== 'string' || tradeId.trim() === '') throw new Error('Trade ID is required');
+      const patch = parseTradeJournalPatch(rawPatch);
+      return paperChanged(updatePaperTradeJournal(db, tradeId, patch, d.now().getTime()));
+    },
+
+    async paperListReplaySessions(rawCode) {
+      if (rawCode !== undefined && (typeof rawCode !== 'string' || !isCode(rawCode))) throw new Error('Invalid ticker code');
+      return listReplaySessions(db, rawCode);
+    },
+
+    async paperLoadReplaySession(id) {
+      if (typeof id !== 'string' || id.trim() === '') throw new Error('Replay session ID is required');
+      return loadReplaySession(db, id.trim());
+    },
+
+    async paperSaveReplaySession(raw) {
+      saveReplaySession(db, parseReplaySessionRecord(raw));
+    },
+
+    async paperDeleteReplaySession(id) {
+      if (typeof id !== 'string' || id.trim() === '') throw new Error('Replay session ID is required');
+      deleteReplaySession(db, id.trim());
+    },
+
+    async scanReplayBars(rawBars) {
+      const bars = parseReplayBars(rawBars);
+      const { hits } = await d.worker.chart(bars, ctrl.engineOverrides(), 'replay');
+      return hits;
     },
 
     async getLiveBridge() {
