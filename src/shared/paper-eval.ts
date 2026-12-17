@@ -3,6 +3,7 @@
 import { dayOf, isMinuteKey, laterKey, minuteKey } from './bar-time';
 import { WIB_OFFSET_S } from './live-feed';
 import { marketOf } from './markets';
+import { barLockReason, type LimitLockReason } from './idx-rules';
 import {
   currencyForCode,
   type EvaluateBarsRequest,
@@ -14,7 +15,7 @@ import {
 } from './paper';
 import { closePosition, executeFill, type IdGen } from './paper-engine';
 
-export type OhlcBar = { t: number; o: number; h: number; l: number; c: number };
+export type OhlcBar = { t: number; o: number; h: number; l: number; c: number; v?: number; prevClose?: number };
 
 const TOL = 1e-9;
 const lte = (a: number, b: number): boolean => a <= b * (1 + TOL);
@@ -104,6 +105,8 @@ export type EvaluateOptions = {
    * rest of the bar an entry or a bracket was made in: that bar's high and low may be older than they are.
    */
   seenAt?: number;
+  /** Block fills on IDX zero-volume / ARA / ARB locked bars. Defaults to the wallet's `respectLimits` flag, else false. */
+  respectLimits?: boolean;
 };
 
 /**
@@ -124,16 +127,41 @@ export function evaluateBars(
 
   const last = bars[bars.length - 1];
   const settledBefore = opts?.settledBefore ?? last.t;
+  const account = state.accounts[currency];
+  const respectLimits = opts?.respectLimits ?? account.respectLimits ?? false;
+  const guardLimits = respectLimits && marketOf(upper) === 'IDX';
   let cur = state;
   const events: PaperFillEvent[] = [];
 
+  const lockOf = (bar: OhlcBar, prevClose: number | null, side: 'buy' | 'sell'): LimitLockReason | null =>
+    guardLimits ? barLockReason(bar, prevClose, side) : null;
+
   /** Checks one bar against what `due` says is open to it. `seenAt` is when a fill on it happened, if known. */
-  function step(bar: OhlcBar, due: (lastEvalTime: number) => boolean, settled: boolean, seenAt?: number): void {
+  function step(bar: OhlcBar, due: (lastEvalTime: number) => boolean, settled: boolean, prevClose: number | null, seenAt?: number): void {
     // 1. Evaluate open position SL/TP first.
     const pos = cur.positions.find(p => p.code === upper && p.currency === currency);
     if (pos && due(pos.lastEvalBarTime)) {
       const hit = checkPositionBar(pos, bar);
-      if (hit) {
+      const exitSide = pos.side === 'long' ? 'sell' : 'buy';
+      const lock = hit ? lockOf(bar, prevClose, exitSide) : null;
+      if (hit && lock) {
+        // Locked ARB/ARA or zero-volume: defer the fill and surface why.
+        events.push({
+          kind: 'blocked',
+          code: upper,
+          side: pos.side,
+          qty: pos.qty,
+          price: 0,
+          barTime: laterKey(bar.t, pos.openedAt),
+          lockReason: lock,
+        });
+        if (settled) {
+          cur = {
+            ...cur,
+            positions: cur.positions.map(p => (p.id === pos.id ? { ...p, lastEvalBarTime: bar.t } : p)),
+          };
+        }
+      } else if (hit) {
         // A coarser chart's bar can open before the entry it holds.
         const barTime = laterKey(bar.t, pos.openedAt);
         const beforeTrades = cur.trades.length;
@@ -163,7 +191,32 @@ export function evaluateBars(
       const liveOrder = cur.orders.find(o => o.id === order.id);
       if (!liveOrder || !due(liveOrder.lastEvalBarTime)) continue;
       const fillPrice = checkOrderBar(liveOrder, bar);
-      if (fillPrice !== null) {
+      const lock = fillPrice !== null ? lockOf(bar, prevClose, liveOrder.side) : null;
+      if (fillPrice !== null && lock) {
+        events.push({
+          kind: 'blocked',
+          code: upper,
+          side: liveOrder.side,
+          qty: liveOrder.qty,
+          price: 0,
+          barTime: laterKey(bar.t, liveOrder.createdAt),
+          lockReason: lock,
+        });
+        if (settled) {
+          cur = {
+            ...cur,
+            orders: cur.orders.map(o => (o.id === liveOrder.id ? { ...o, lastEvalBarTime: bar.t } : o)),
+          };
+        }
+      } else if (fillPrice !== null) {
+        const acc = cur.accounts[currency];
+        const held = cur.positions.find(p => p.code === upper && p.currency === currency);
+        if (marketOf(upper) === 'IDX' && acc.idxLongOnly === true && liveOrder.side === 'sell'
+          && (!held || held.side !== 'long' || liveOrder.qty > held.qty + 1e-9)) {
+          // An orphaned sell could not be filled under IDX long-only: drop it rather than flip short.
+          cur = { ...cur, orders: cur.orders.filter(o => o.id !== liveOrder.id) };
+          continue;
+        }
         cur = { ...cur, orders: cur.orders.filter(o => o.id !== liveOrder.id) };
         const barTime = laterKey(bar.t, liveOrder.createdAt);
         const fill = { code: upper, side: liveOrder.side, qty: liveOrder.qty, fillPrice, barTime, seenAt };
@@ -190,15 +243,18 @@ export function evaluateBars(
     }
   }
 
-  for (const bar of bars) {
-    step(bar, lastEval => isBarAfter(bar.t, lastEval), bar.t < settledBefore, bar === last ? opts?.seenAt : undefined);
+  for (let i = 0; i < bars.length; i++) {
+    const bar = bars[i];
+    const prevClose = bar.prevClose ?? (i > 0 ? bars[i - 1].c : null);
+    step(bar, lastEval => isBarAfter(bar.t, lastEval), bar.t < settledBefore, prevClose, bar === last ? opts?.seenAt : undefined);
   }
   const seenAt = opts?.seenAt;
   // After a fill above, the next price decides: this one may be the very price that filled.
   if (seenAt !== undefined && events.length === 0) {
     const c = last.c;
+    const lastPrevClose = last.prevClose ?? (bars.length > 1 ? bars[bars.length - 2].c : null);
     // A price older than the entry or the bracket (a chart still showing earlier data) says nothing about it.
-    step({ t: last.t, o: c, h: c, l: c, c }, lastEval => laterKey(seenAt, lastEval) === seenAt, false, seenAt);
+    step({ t: last.t, o: c, h: c, l: c, c }, lastEval => laterKey(seenAt, lastEval) === seenAt, false, lastPrevClose, seenAt);
   }
 
   return { state: cur, events };
@@ -226,7 +282,15 @@ export function planLiveEvaluation(state: PaperState, view: LiveView, nowMs: num
   if (from.length === 0) return null;
   const first = bars.findIndex(b => from.some(t => isBarAfter(b.t, t)));
   // The last bar always goes along: its close is the latest price.
-  const unseen = (first === -1 ? bars.slice(-1) : bars.slice(first)).map(b => ({ t: b.t, o: b.o, h: b.h, l: b.l, c: b.c }));
+  const start = first === -1 ? bars.length - 1 : first;
+  const unseen = bars.slice(start).map((b, i) => {
+    const prev = bars[start + i - 1];
+    return {
+      t: b.t, o: b.o, h: b.h, l: b.l, c: b.c,
+      ...(b.v !== undefined ? { v: b.v } : {}),
+      ...(prev !== undefined ? { prevClose: prev.c } : {}),
+    };
+  });
   const req: EvaluateBarsRequest = {
     code, bars: unseen, settledBefore: view.loadedTo ?? bars[0].t, seenAt: seenKey(code, bars[bars.length - 1].t, view.live, nowMs),
   };

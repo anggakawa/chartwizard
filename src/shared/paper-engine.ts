@@ -1,5 +1,6 @@
 // Pure paper-trading state transitions: market fills, position netting, SL/TP brackets, pending Limit/Stop orders.
 import { laterKey } from './bar-time';
+import { marketOf } from './markets';
 import {
   currencyForCode,
   DEFAULT_FEE_BPS,
@@ -22,6 +23,7 @@ import {
 } from './paper';
 
 const EPS = 1e-9;
+export const IDX_LONG_ONLY_MESSAGE = 'IDX long-only mode is enabled (no short selling)';
 
 export type IdGen = () => string;
 const defaultId: IdGen = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -33,6 +35,8 @@ export function createEmptyPaperState(nowMs = Date.now()): PaperState {
     startingBalance: DEFAULT_PAPER_BALANCE[currency],
     balance: DEFAULT_PAPER_BALANCE[currency],
     feeBps: DEFAULT_FEE_BPS,
+    idxLongOnly: currency === 'IDR',
+    respectLimits: currency === 'IDR',
     updatedAt: nowMs,
   });
   return {
@@ -53,6 +57,32 @@ export const orderToPositionSide = (side: OrderSide): PositionSide => (side === 
 export function calcFee(notional: number, feeBps: number): number {
   if (feeBps <= 0 || notional <= 0) return 0;
   return (notional * feeBps) / 10_000;
+}
+
+/** Effective sell-side fee in bps: `sellFeeBps` when set, else the legacy symmetric `feeBps`. */
+export function effectiveSellFeeBps(account: Pick<PaperAccount, 'feeBps' | 'sellFeeBps'>): number {
+  return account.sellFeeBps ?? account.feeBps;
+}
+
+/** Commission for a fill notional on `orderSide`, honouring asymmetric buy/sell fees. */
+export function calcSideFee(notional: number, account: Pick<PaperAccount, 'feeBps' | 'sellFeeBps'>, orderSide: OrderSide): number {
+  const bps = orderSide === 'buy' ? account.feeBps : effectiveSellFeeBps(account);
+  return calcFee(notional, bps);
+}
+
+/** Merges unique journal tags preserving order. */
+function mergeTags(existing: readonly string[] | undefined, incoming: readonly string[] | undefined): string[] | undefined {
+  if (existing === undefined && incoming === undefined) return undefined;
+  const out = [...(existing ?? [])];
+  for (const tag of incoming ?? []) if (!out.includes(tag)) out.push(tag);
+  return out;
+}
+
+/** Throws when a sell would open or extend a short on an IDX ticker under long-only mode. */
+function assertLongOnlySell(state: PaperState, code: string, currency: PaperCurrency, account: PaperAccount, qty: number): void {
+  if (marketOf(code) !== 'IDX' || account.idxLongOnly !== true) return;
+  const existing = state.positions.find(p => p.code === code && p.currency === currency);
+  if (!existing || existing.side !== 'long' || qty > existing.qty + EPS) throw new Error(IDX_LONG_ONLY_MESSAGE);
 }
 
 /** Unrealized P&L (currency amount and percentage of entry notional) at `markPrice`. */
@@ -121,6 +151,8 @@ export function executeFill(
     barTime: number;
     sl?: number | null;
     tp?: number | null;
+    tags?: string[];
+    note?: string;
     closeReason?: ExitReason;
     /** When the fill happened if that is known better than `barTime`, its bar's open: nothing up to it triggers SL/TP. */
     seenAt?: number;
@@ -139,6 +171,7 @@ export function executeFill(
 
   const incomingSide = orderToPositionSide(params.side);
   const existing = state.positions.find(p => p.code === code && p.currency === currency) ?? null;
+  if (params.side === 'sell') assertLongOnlySell(state, code, currency, account, qty);
 
   let nextBalance = account.balance;
   let nextPositions = state.positions.filter(p => !(p.code === code && p.currency === currency));
@@ -149,7 +182,7 @@ export function executeFill(
     const sl = params.sl ?? null;
     const tp = params.tp ?? null;
     validateBrackets(incomingSide, fillPrice, sl, tp);
-    const entryFee = calcFee(qty * fillPrice, account.feeBps);
+    const entryFee = calcSideFee(qty * fillPrice, account, params.side);
     nextBalance -= entryFee;
     nextPositions = [
       ...nextPositions,
@@ -164,6 +197,8 @@ export function executeFill(
         tp,
         openedAt: barTime,
         lastEvalBarTime: filledAt,
+        ...(params.tags !== undefined ? { entryTags: [...params.tags] } : {}),
+        ...(params.note !== undefined ? { entryNote: params.note } : {}),
       },
     ];
   } else if (existing.side === incomingSide) {
@@ -175,8 +210,10 @@ export function executeFill(
     // Keep existing brackets only if still valid relative to fillPrice; drop invalid ones silently on scale-in.
     const validSl = sl !== null && ((existing.side === 'long' && sl < fillPrice) || (existing.side === 'short' && sl > fillPrice)) ? sl : null;
     const validTp = tp !== null && ((existing.side === 'long' && tp > fillPrice) || (existing.side === 'short' && tp < fillPrice)) ? tp : null;
-    const entryFee = calcFee(qty * fillPrice, account.feeBps);
+    const entryFee = calcSideFee(qty * fillPrice, account, params.side);
     nextBalance -= entryFee;
+    const tags = mergeTags(existing.entryTags, params.tags);
+    const note = existing.entryNote ?? params.note;
     nextPositions = [
       ...nextPositions,
       {
@@ -186,6 +223,8 @@ export function executeFill(
         sl: validSl,
         tp: validTp,
         lastEvalBarTime: laterKey(existing.lastEvalBarTime, filledAt),
+        ...(tags !== undefined ? { entryTags: tags } : {}),
+        ...(note !== undefined ? { entryNote: note } : {}),
       },
     ];
   } else {
@@ -195,8 +234,8 @@ export function executeFill(
     const overflowNew = qty - closingQty;
     const dir = sideSign(existing.side);
     const grossPnl = dir * (fillPrice - existing.avgEntry) * closingQty;
-    const exitFee = calcFee(closingQty * fillPrice, account.feeBps);
-    const entryFeePortion = calcFee(closingQty * existing.avgEntry, account.feeBps);
+    const exitFee = calcSideFee(closingQty * fillPrice, account, params.side);
+    const entryFeePortion = calcSideFee(closingQty * existing.avgEntry, account, existing.side === 'long' ? 'buy' : 'sell');
     // Entry fee was already deducted from cash balance on open; cash changes by grossPnl - exitFee.
     // Trade record reports full round-trip fees for accurate net P&L statistics.
     nextBalance += grossPnl - exitFee;
@@ -221,6 +260,8 @@ export function executeFill(
       netPnl,
       returnPct,
       exitReason: reason,
+      ...(existing.entryTags !== undefined ? { tags: [...existing.entryTags] } : {}),
+      ...(existing.entryNote !== undefined ? { note: existing.entryNote } : {}),
     };
     nextTrades = [trade, ...nextTrades];
 
@@ -237,7 +278,7 @@ export function executeFill(
       const sl = params.sl ?? null;
       const tp = params.tp ?? null;
       validateBrackets(incomingSide, fillPrice, sl, tp);
-      const flipEntryFee = calcFee(overflowNew * fillPrice, account.feeBps);
+      const flipEntryFee = calcSideFee(overflowNew * fillPrice, account, params.side);
       nextBalance -= flipEntryFee;
       nextPositions = [
         ...nextPositions,
@@ -252,6 +293,8 @@ export function executeFill(
           tp,
           openedAt: barTime,
           lastEvalBarTime: filledAt,
+          ...(params.tags !== undefined ? { entryTags: [...params.tags] } : {}),
+          ...(params.note !== undefined ? { entryNote: params.note } : {}),
         },
       ];
     }
@@ -274,6 +317,11 @@ export function placeOrder(
   req: PlaceOrderRequest,
   opts?: { idGen?: IdGen; nowMs?: number },
 ): PaperState {
+  const code = req.code.toUpperCase();
+  const currency = currencyForCode(code);
+  const account = state.accounts[currency];
+  if (req.side === 'sell') assertLongOnlySell(state, code, currency, account, req.qty);
+
   if (req.orderType === 'market') {
     return executeFill(
       state,
@@ -285,6 +333,8 @@ export function placeOrder(
         barTime: req.barTime,
         sl: req.sl,
         tp: req.tp,
+        tags: req.tags,
+        note: req.note,
         seenAt: req.seenAt,
       },
       opts,
@@ -296,8 +346,6 @@ export function placeOrder(
   validateBrackets(posSide, req.price, req.sl ?? null, req.tp ?? null);
 
   const idGen = opts?.idGen ?? defaultId;
-  const code = req.code.toUpperCase();
-  const currency = currencyForCode(code);
   const order: PaperOrder = {
     id: idGen(),
     currency,
@@ -391,6 +439,10 @@ export function resetAccount(state: PaperState, req: ResetAccountRequest, nowMs 
   const prev = state.accounts[req.currency];
   const startingBalance = req.startingBalance ?? prev.startingBalance;
   const feeBps = req.feeBps ?? prev.feeBps;
+  const sellFeeBps = req.sellFeeBps ?? prev.sellFeeBps;
+  const isIdr = req.currency === 'IDR';
+  const idxLongOnly = req.idxLongOnly ?? prev.idxLongOnly ?? isIdr;
+  const respectLimits = req.respectLimits ?? prev.respectLimits ?? isIdr;
   return {
     accounts: {
       ...state.accounts,
@@ -399,12 +451,34 @@ export function resetAccount(state: PaperState, req: ResetAccountRequest, nowMs 
         startingBalance,
         balance: startingBalance,
         feeBps,
+        ...(sellFeeBps !== undefined ? { sellFeeBps } : {}),
+        idxLongOnly,
+        respectLimits,
         updatedAt: nowMs,
       },
     },
     positions: state.positions.filter(p => p.currency !== req.currency),
     orders: state.orders.filter(o => o.currency !== req.currency),
     trades: state.trades.filter(t => t.currency !== req.currency),
+  };
+}
+
+/** Edits tags and/or note on a closed trade, returning a new immutable state. */
+export function updateTradeJournal(
+  state: PaperState,
+  tradeId: string,
+  patch: { tags?: string[]; note?: string },
+): PaperState {
+  const trade = state.trades.find(t => t.id === tradeId);
+  if (!trade) throw new Error(`Trade not found: ${tradeId}`);
+  const next: PaperTrade = {
+    ...trade,
+    ...(patch.tags !== undefined ? { tags: [...patch.tags] } : {}),
+    ...(patch.note !== undefined ? { note: patch.note } : {}),
+  };
+  return {
+    ...state,
+    trades: state.trades.map(t => (t.id === tradeId ? next : t)),
   };
 }
 

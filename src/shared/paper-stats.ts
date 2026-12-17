@@ -3,6 +3,33 @@ import { barLabel } from './bar-time';
 import type { PaperAccount, PaperCurrency, PaperPosition, PaperState, PaperTrade } from './paper';
 import { unrealizedPnl } from './paper-engine';
 
+/** Built-in quick setup tags shown in the order ticket and summary breakdown. */
+export const SETUP_TAG_PRESETS = ['Breakout', 'Pullback', 'S/R Bounce', 'Divergence', 'Pattern', 'Scalp'] as const;
+/** Built-in quick mistake tags shown alongside setup tags. */
+export const MISTAKE_TAG_PRESETS = ['FOMO', 'Early Entry', 'Moved SL', 'Oversized', 'Revenge'] as const;
+
+export type TagStat = {
+  tag: string;
+  trades: number;
+  winRate: number;
+  netPnl: number;
+  avgReturnPct: number;
+};
+
+/** Equity-curve point recorded per replay bar: strategy vs buy-and-hold return and drawdown from running peak. */
+export type ReplayEquityPoint = {
+  /** Bar time key (`YYYYMMDD` or `YYYYMMDDHHMM`). */
+  t: number;
+  /** Cash + mark-to-market open P&L. */
+  equity: number;
+  /** (equity - start) / start * 100. */
+  retPct: number;
+  /** Drawdown from running peak (<= 0). */
+  ddPct: number;
+  /** Buy & hold % from replay start bar. */
+  bhPct: number;
+};
+
 export type AccountSummary = {
   currency: PaperCurrency;
   startingBalance: number;
@@ -103,9 +130,41 @@ export function activePaperCount(state: PaperState): number {
   return state.positions.length + state.orders.length;
 }
 
-/** Exports closed trades for a wallet as RFC-4180 CSV text. */
+/** Per-tag trade count, win rate, average return and net P&L over closed trades carrying each tag. */
+export function tagBreakdown(trades: readonly PaperTrade[]): TagStat[] {
+  const byTag = new Map<string, { trades: number; wins: number; netPnl: number; returnSum: number }>();
+  for (const t of trades) {
+    const seen = new Set<string>();
+    for (const raw of t.tags ?? []) {
+      const tag = raw.trim();
+      if (tag === '' || seen.has(tag)) continue;
+      seen.add(tag);
+      const agg = byTag.get(tag) ?? { trades: 0, wins: 0, netPnl: 0, returnSum: 0 };
+      agg.trades += 1;
+      if (t.netPnl > 0) agg.wins += 1;
+      agg.netPnl += t.netPnl;
+      agg.returnSum += t.returnPct;
+      byTag.set(tag, agg);
+    }
+  }
+  return [...byTag.entries()].map(([tag, agg]) => ({
+    tag,
+    trades: agg.trades,
+    winRate: (agg.wins / agg.trades) * 100,
+    netPnl: agg.netPnl,
+    avgReturnPct: agg.returnSum / agg.trades,
+  }));
+}
+
+/** RFC-4180 field escaping: quotes fields containing commas, quotes or newlines. */
+function csvField(value: string | number): string {
+  const text = String(value);
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+/** Exports closed trades for a wallet as RFC-4180 CSV text, including Tags and Note columns. */
 export function tradesToCsv(trades: readonly PaperTrade[]): string {
-  const header = 'Code,Currency,Side,Qty,Entry Price,Exit Price,Entry Time,Exit Time,Gross P&L,Fees,Net P&L,Return %,Reason';
+  const header = 'Code,Currency,Side,Qty,Entry Price,Exit Price,Entry Time,Exit Time,Gross P&L,Fees,Net P&L,Return %,Reason,Tags,Note';
   const rows = trades.map(t => [
     t.code,
     t.currency,
@@ -120,7 +179,9 @@ export function tradesToCsv(trades: readonly PaperTrade[]): string {
     t.netPnl.toFixed(2),
     t.returnPct.toFixed(2),
     t.exitReason,
-  ].join(','));
+    (t.tags ?? []).join(';'),
+    t.note ?? '',
+  ].map(csvField).join(','));
   return [header, ...rows].join('\n');
 }
 

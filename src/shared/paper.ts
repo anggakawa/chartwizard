@@ -1,6 +1,7 @@
 // Shared paper-trading types, defaults and runtime validators. Pure: no DOM, no Electron, no SQLite.
 import { isCode } from './codes';
 import { marketOf, type Market } from './markets';
+import type { LimitLockReason } from './idx-rules';
 
 /** The two virtual wallet currencies: IDR for IDX, USD for US and Crypto. */
 export type PaperCurrency = 'IDR' | 'USD';
@@ -24,9 +25,19 @@ export const DEFAULT_PAPER_BALANCE: Readonly<Record<PaperCurrency, number>> = {
   USD: 10_000,
 };
 
-/** Default fee in basis points (0 = no simulated commission; e.g. 15 = 0.15%). */
+/** Default fee in basis points (0 = no simulated commission; e.g. 15 = 0.15%). Kept for legacy callers. */
 export const DEFAULT_FEE_BPS = 0;
+/** Realistic per-market buy/sell fee defaults (IDX buy 0.15% / sell 0.25% incl. 0.10% PPh Final). */
+export const DEFAULT_PAPER_FEE_BPS: Readonly<Record<PaperCurrency, { buy: number; sell: number }>> = {
+  IDR: { buy: 15, sell: 25 },
+  USD: { buy: 0, sell: 0 },
+};
 export const MAX_FEE_BPS = 500; // 5%
+
+/** Trade-journal validation bounds shared by the parsers and IPC boundary. */
+export const MAX_TRADE_TAGS = 10;
+export const MAX_TRADE_TAG_LEN = 40;
+export const MAX_TRADE_NOTE_LEN = 500;
 
 /** IDX standard board lot size: 1 lot = 100 shares. */
 export const IDX_LOT_SIZE = 100;
@@ -36,8 +47,14 @@ export type PaperAccount = {
   startingBalance: number;
   /** Realized cash balance (startingBalance + sum of closed trades' netPnl). */
   balance: number;
-  /** Per-side commission in basis points (e.g. 15 = 0.15%). */
+  /** Per-side commission in basis points (e.g. 15 = 0.15%). Used for buys and as the legacy sell fallback. */
   feeBps: number;
+  /** Sell-side commission in basis points (when omitted, `feeBps` applies). */
+  sellFeeBps?: number;
+  /** Reject IDX sells that would open or increase a short (default true for IDR wallets). */
+  idxLongOnly?: boolean;
+  /** Block fills on IDX zero-volume / ARA / ARB limit-locked bars. */
+  respectLimits?: boolean;
   updatedAt: number;
 };
 
@@ -55,6 +72,10 @@ export type PaperPosition = {
   openedAt: number;
   /** Last bar time key already evaluated against this position's SL/TP. */
   lastEvalBarTime: number;
+  /** Setup/mistake tags chosen at entry, carried to the closed trade. */
+  entryTags?: string[];
+  /** Optional journal note chosen at entry, carried to the closed trade. */
+  entryNote?: string;
 };
 
 export type PaperOrder = {
@@ -86,6 +107,10 @@ export type PaperTrade = {
   netPnl: number;
   returnPct: number;
   exitReason: ExitReason;
+  /** Setup/mistake tags editable on closed trades. */
+  tags?: string[];
+  /** Free-form one-line journal note editable on closed trades. */
+  note?: string;
 };
 
 export type PaperState = {
@@ -97,13 +122,15 @@ export type PaperState = {
 
 /** One fill or close event produced by evaluating unseen bars. */
 export type PaperFillEvent = {
-  kind: 'sl' | 'tp' | 'limit' | 'stop';
+  kind: 'sl' | 'tp' | 'limit' | 'stop' | 'blocked';
   code: string;
   side: PositionSide | OrderSide;
   qty: number;
   price: number;
   netPnl?: number;
   barTime: number;
+  /** Why a fill was blocked on an IDX zero-volume / ARA / ARB locked bar (`kind: 'blocked'`). */
+  lockReason?: LimitLockReason;
 };
 
 export type PaperEvalResult = {
@@ -125,6 +152,10 @@ export type PlaceOrderRequest = {
   barTime: number;
   sl?: number | null;
   tp?: number | null;
+  /** Optional setup/mistake tags attached to the position and its closed trade. */
+  tags?: string[];
+  /** Optional one-line journal note attached to the position and its closed trade. */
+  note?: string;
   /** The time of the price on screen when this was sent (see `seenKey`): price action up to it never triggers the order or bracket. */
   seenAt?: number;
 };
@@ -159,11 +190,14 @@ export type ResetAccountRequest = {
   currency: PaperCurrency;
   startingBalance?: number;
   feeBps?: number;
+  sellFeeBps?: number;
+  idxLongOnly?: boolean;
+  respectLimits?: boolean;
 };
 
 export type EvaluateBarsRequest = {
   code: string;
-  bars: readonly { t: number; o: number; h: number; l: number; c: number }[];
+  bars: readonly { t: number; o: number; h: number; l: number; c: number; v?: number; prevClose?: number }[];
   /** See `EvaluateOptions` in paper-eval.ts. */
   settledBefore?: number;
   seenAt?: number;
@@ -181,6 +215,31 @@ function optionalBarTime<K extends 'seenAt' | 'settledBefore'>(r: Record<string,
 }
 const isOrderSide = (v: unknown): v is OrderSide => v === 'buy' || v === 'sell';
 const isOrderType = (v: unknown): v is OrderType => v === 'market' || v === 'limit' || v === 'stop';
+
+/** Validates and trims a journal tag list (max 10 tags, 1..40 chars each). */
+export function parseTradeTags(raw: unknown): string[] {
+  if (!Array.isArray(raw)) throw new Error('Trade tags must be an array of strings');
+  if (raw.length > MAX_TRADE_TAGS) throw new Error(`At most ${MAX_TRADE_TAGS} trade tags are allowed`);
+  const tags: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') throw new Error('Trade tags must be strings');
+    const tag = item.trim();
+    if (tag === '') throw new Error('Trade tags must not be empty');
+    if (tag.length > MAX_TRADE_TAG_LEN) throw new Error(`Trade tags must be at most ${MAX_TRADE_TAG_LEN} characters`);
+    if (!tags.includes(tag)) tags.push(tag);
+  }
+  return tags;
+}
+
+export function parseTradeNote(raw: unknown): string {
+  if (typeof raw !== 'string') throw new Error('Trade note must be a string');
+  if (raw.length > MAX_TRADE_NOTE_LEN) throw new Error(`Trade note must be at most ${MAX_TRADE_NOTE_LEN} characters`);
+  return raw;
+}
+
+function isOptionalFeeBps(v: unknown): v is number | undefined {
+  return v === undefined || (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= MAX_FEE_BPS);
+}
 
 export function parsePlaceOrderRequest(raw: unknown): PlaceOrderRequest {
   if (typeof raw !== 'object' || raw === null) throw new Error('Invalid order request');
@@ -204,8 +263,20 @@ export function parsePlaceOrderRequest(raw: unknown): PlaceOrderRequest {
     barTime: r.barTime,
     sl: r.sl ?? null,
     tp: r.tp ?? null,
+    ...(r.tags !== undefined ? { tags: parseTradeTags(r.tags) } : {}),
+    ...(r.note !== undefined ? { note: parseTradeNote(r.note) } : {}),
     ...optionalBarTime(r, 'seenAt'),
   };
+}
+
+/** Validates a trade-journal patch `{ tags?, note? }`. */
+export function parseTradeJournalPatch(raw: unknown): { tags?: string[]; note?: string } {
+  if (typeof raw !== 'object' || raw === null) throw new Error('Invalid trade journal update');
+  const r = raw as Record<string, unknown>;
+  const patch: { tags?: string[]; note?: string } = {};
+  if (r.tags !== undefined) patch.tags = parseTradeTags(r.tags);
+  if (r.note !== undefined) patch.note = parseTradeNote(r.note);
+  return patch;
 }
 
 export function parseUpdateBracketsRequest(raw: unknown): UpdateBracketsRequest {
@@ -252,13 +323,17 @@ export function parseResetAccountRequest(raw: unknown): ResetAccountRequest {
   if (r.startingBalance !== undefined && !isPositiveFinite(r.startingBalance)) {
     throw new Error('Starting balance must be positive');
   }
-  if (r.feeBps !== undefined && (typeof r.feeBps !== 'number' || !Number.isFinite(r.feeBps) || r.feeBps < 0 || r.feeBps > MAX_FEE_BPS)) {
-    throw new Error(`Fee must be between 0 and ${(MAX_FEE_BPS / 100).toFixed(1)}%`);
-  }
+  if (!isOptionalFeeBps(r.feeBps)) throw new Error(`Fee must be between 0 and ${(MAX_FEE_BPS / 100).toFixed(1)}%`);
+  if (!isOptionalFeeBps(r.sellFeeBps)) throw new Error(`Fee must be between 0 and ${(MAX_FEE_BPS / 100).toFixed(1)}%`);
+  if (r.idxLongOnly !== undefined && typeof r.idxLongOnly !== 'boolean') throw new Error('IDX long-only flag must be true or false');
+  if (r.respectLimits !== undefined && typeof r.respectLimits !== 'boolean') throw new Error('Limit-lock flag must be true or false');
   return {
     currency: r.currency,
     ...(r.startingBalance !== undefined ? { startingBalance: r.startingBalance } : {}),
     ...(r.feeBps !== undefined ? { feeBps: r.feeBps } : {}),
+    ...(r.sellFeeBps !== undefined ? { sellFeeBps: r.sellFeeBps } : {}),
+    ...(r.idxLongOnly !== undefined ? { idxLongOnly: r.idxLongOnly } : {}),
+    ...(r.respectLimits !== undefined ? { respectLimits: r.respectLimits } : {}),
   };
 }
 
@@ -267,14 +342,20 @@ export function parseEvaluateBarsRequest(raw: unknown): EvaluateBarsRequest {
   const r = raw as Record<string, unknown>;
   if (!isCode(r.code)) throw new Error('Invalid ticker code');
   if (!Array.isArray(r.bars)) throw new Error('Bars must be an array');
-  const bars: { t: number; o: number; h: number; l: number; c: number }[] = [];
+  const bars: { t: number; o: number; h: number; l: number; c: number; v?: number; prevClose?: number }[] = [];
   for (const item of r.bars) {
     if (typeof item !== 'object' || item === null) throw new Error('Invalid bar');
     const b = item as Record<string, unknown>;
     if (!isBarTime(b.t) || !isPositiveFinite(b.o) || !isPositiveFinite(b.h) || !isPositiveFinite(b.l) || !isPositiveFinite(b.c)) {
       throw new Error('Invalid bar OHLC values');
     }
-    bars.push({ t: b.t, o: b.o, h: b.h, l: b.l, c: b.c });
+    if (b.v !== undefined && (typeof b.v !== 'number' || !Number.isFinite(b.v) || b.v < 0)) throw new Error('Invalid bar volume');
+    if (b.prevClose !== undefined && !isPositiveFinite(b.prevClose)) throw new Error('Invalid bar prevClose');
+    bars.push({
+      t: b.t, o: b.o, h: b.h, l: b.l, c: b.c,
+      ...(b.v !== undefined ? { v: b.v } : {}),
+      ...(b.prevClose !== undefined ? { prevClose: b.prevClose } : {}),
+    });
   }
   return { code: r.code.toUpperCase(), bars, ...optionalBarTime(r, 'settledBefore'), ...optionalBarTime(r, 'seenAt') };
 }

@@ -120,4 +120,67 @@ describe('paper bar evaluator', () => {
     expect(later.events[0]).toMatchObject({ kind: 'sl', price: 146, barTime: 202612150906, netPnl: -135_000 });
     expect(later.state.positions).toHaveLength(0);
   });
+
+  it('defers a long stop on a flat ARB-locked bar and exits at the next unlocked open', () => {
+    let s = createEmptyPaperState(1000);
+    s = placeOrder(s, {
+      code: 'BBCA', side: 'buy', orderType: 'market', qty: 1000, price: 9000, currentPrice: 9000, barTime: 20261101,
+      sl: 8800, tp: 9600,
+    }, { idGen });
+    // 2026-11-02: flat -15% vs 9,000 -> locked ARB (no bid queue). 2026-11-03 opens below the stop and is tradeable.
+    const bars: OhlcBar[] = [
+      { t: 20261102, o: 7650, h: 7650, l: 7650, c: 7650, v: 100000, prevClose: 9000 },
+      { t: 20261103, o: 7600, h: 7700, l: 7550, c: 7650, v: 120000 },
+    ];
+    const res = evaluateBars(s, 'BBCA', bars, { idGen, respectLimits: true });
+    expect(res.events[0]).toMatchObject({ kind: 'blocked', lockReason: 'arb_locked', code: 'BBCA', barTime: 20261102 });
+    expect(res.events[1]).toMatchObject({ kind: 'sl', price: 7600, barTime: 20261103 });
+    expect(res.state.positions).toHaveLength(0);
+    expect(res.state.trades[0]).toMatchObject({ exitPrice: 7600, exitReason: 'sl' });
+  });
+
+  it('does not fill a pending buy limit on a zero-volume bar and emits a blocked event', () => {
+    let s = createEmptyPaperState(1000);
+    s = placeOrder(s, {
+      code: 'BBCA', side: 'buy', orderType: 'limit', qty: 1000, price: 8800, currentPrice: 9000, barTime: 20261101,
+      sl: 8600, tp: 9400,
+    }, { idGen });
+    const halted: OhlcBar = { t: 20261102, o: 8900, h: 8950, l: 8750, c: 8850, v: 0 };
+    const blocked = evaluateBars(s, 'BBCA', [halted], { idGen, respectLimits: true });
+    expect(blocked.events).toMatchObject([{ kind: 'blocked', lockReason: 'zero_volume', code: 'BBCA', barTime: 20261102 }]);
+    expect(blocked.state.positions).toHaveLength(0);
+    expect(blocked.state.orders).toHaveLength(1);
+
+    const resumed = evaluateBars(blocked.state, 'BBCA', [
+      { t: 20261103, o: 8900, h: 8950, l: 8750, c: 8850, v: 100000 },
+    ], { idGen, respectLimits: true });
+    expect(resumed.events).toMatchObject([{ kind: 'limit', price: 8800, barTime: 20261103 }]);
+    expect(resumed.state.orders).toHaveLength(0);
+    expect(resumed.state.positions[0]).toMatchObject({ code: 'BBCA', qty: 1000, avgEntry: 8800 });
+  });
+
+  it('does not apply the IDX limit guard to non-IDX tickers or when respectLimits is off', () => {
+    let s = createEmptyPaperState(1000);
+    s = placeOrder(s, {
+      code: 'AAPL.US', side: 'buy', orderType: 'market', qty: 10, price: 200, currentPrice: 200, barTime: 20261101,
+      sl: 190, tp: 220,
+    }, { idGen });
+    const crash: OhlcBar = { t: 20261102, o: 160, h: 160, l: 160, c: 160, v: 1000, prevClose: 200 };
+    const us = evaluateBars(s, 'AAPL.US', [crash], { idGen, respectLimits: true });
+    expect(us.events).toMatchObject([{ kind: 'sl', price: 160 }]);
+
+    let idx = createEmptyPaperState(1000);
+    idx = placeOrder(idx, {
+      code: 'BBCA', side: 'buy', orderType: 'market', qty: 1000, price: 9000, currentPrice: 9000, barTime: 20261101,
+      sl: 8800,
+    }, { idGen });
+    const legacyState = {
+      ...idx,
+      accounts: { ...idx.accounts, IDR: { ...idx.accounts.IDR, respectLimits: undefined } },
+    };
+    const legacy = evaluateBars(legacyState, 'BBCA', [{
+      t: 20261102, o: 7650, h: 7650, l: 7650, c: 7650, v: 100000, prevClose: 9000,
+    }], { idGen });
+    expect(legacy.events).toMatchObject([{ kind: 'sl', price: 7650 }]);
+  });
 });
