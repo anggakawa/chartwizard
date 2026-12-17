@@ -8,7 +8,7 @@ import { isProState } from '../../shared/license';
 import { intradayAccess } from './intraday-access';
 import { applyLiveQuoteToPayload } from '../../shared/live-feed';
 import { bareCode, MARKET_LABEL, marketOf } from '../../shared/markets';
-import { IDX_LOT_SIZE, type OrderSide, type PaperOrder, type PaperPosition, type PendingOrderType } from '../../shared/paper';
+import { IDX_LOT_SIZE, type OrderSide, type PaperOrder, type PaperPosition, type PaperTrade, type PendingOrderType } from '../../shared/paper';
 import { accountSummary } from '../../shared/paper-stats';
 import { paperCurrencyOf, resolveOrderSize, roundQtyForMarket } from '../../shared/paper-sizing';
 import { providerInfo } from '../../shared/providers';
@@ -114,6 +114,7 @@ const SYNC_KEY = 'idx-chart.sync.v1';
 const TRADE_MODE_KEY = 'idx-chart.trade-mode';
 const AUTO_BRACKET_KEY = 'idx-chart.auto-bracket';
 const SIDEBAR_TAB_KEY = 'idx-chart.sidebar-tab';
+const SHOW_TRADE_MARKERS_KEY = 'idx-chart.show-trade-markers';
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
 const CMD_HINT = IS_MAC ? '⌘K' : 'Ctrl+K';
 const LAYOUT_BUTTONS: { layout: Layout; title: string; Icon: typeof Layout1Icon }[] = [
@@ -194,6 +195,15 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
   useEffect(() => writeStorage(SYNC_KEY, JSON.stringify(syncOpts)), [syncOpts]);
   const compare = useCompareSymbols(tf, adjusted, `${version}|${refreshVersion(tf, tick, intradayOn, intradaySource)}`, tickers);
   const [showChartWidget, setShowChartWidget] = useState(true);
+  const [showTradeMarkers, setShowTradeMarkers] = useState(() => readStorage(SHOW_TRADE_MARKERS_KEY) !== 'off');
+  useEffect(() => writeStorage(SHOW_TRADE_MARKERS_KEY, showTradeMarkers ? 'on' : 'off'), [showTradeMarkers]);
+  const focusSeqRef = useRef(0);
+  const [focusTrade, setFocusTrade] = useState<{ trade: PaperTrade; seq: number } | null>(null);
+  const focusTradeOnChart = useCallback((trade: PaperTrade) => {
+    if (trade.code.toUpperCase() !== code.toUpperCase()) open(trade.code);
+    focusSeqRef.current += 1;
+    setFocusTrade({ trade, seq: focusSeqRef.current });
+  }, [code]);
   const [tradeMode, setTradeMode] = useState<TradeMode>(() => (readStorage(TRADE_MODE_KEY) === 'swing' ? 'swing' : 'scalp'));
   useEffect(() => writeStorage(TRADE_MODE_KEY, tradeMode), [tradeMode]);
   const [autoBracket, setAutoBracket] = useState(() => readStorage(AUTO_BRACKET_KEY) === 'on');
@@ -877,7 +887,7 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
       <div className="toolbar chart-toolbar">
         <div className="search">
           <SearchIcon />
-          <input data-testid="ticker-search" type="search" placeholder={code} aria-label="Search ticker" value={query} spellCheck={false}
+          <input data-testid="ticker-search" type="search" placeholder={replay.hideSymbol ? '••••' : code} aria-label="Search ticker" value={query} spellCheck={false}
             onChange={e => { setQuery(e.target.value); setSearchIdx(0); }} onKeyDown={onSearchKey} onFocus={() => { setSearching(true); setSearchIdx(0); }} onBlur={() => setSearching(false)} />
           <button
             type="button"
@@ -1208,6 +1218,14 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
             const panePref = paper.sizePrefs[paneMarket];
             const handlers = paneHandlers[i];
             const req = paneRequest(state, i);
+            const paneTrades = paper.state.trades.filter(t => t.code.toUpperCase() === p.code.toUpperCase());
+            const chartExtras: Record<string, unknown> = {
+              paperTrades: paneTrades,
+              showTradeMarkers,
+              hideSymbol: replay.phase !== 'off' && replay.pane === i && replay.hideSymbol,
+              focusTrade: i === state.active ? focusTrade?.trade ?? null : null,
+              focusTradeSeq: i === state.active ? focusTrade?.seq ?? 0 : 0,
+            };
             return (
               <ChartPane key={i} pane={i} code={p.code} expectedKey={chartKey(req)} resetSeq={resetSeqs[i]} error={paneError(req, loads[i])} loading={loadingText(req, loads[i])}
                 active={i === state.active} outlined={state.layout > 1 && i === state.active} compact={state.layout === 4}
@@ -1233,6 +1251,7 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
                 onPaperModifyOrder={handlers.onPaperModifyOrder}
                 onPaperCancelOrder={handlers.onPaperCancelOrder}
                 onPaperQuickPending={handlers.onPaperQuickPending}
+                {...({ ...chartExtras } as object)}
               />
             );
           })}
@@ -1253,6 +1272,8 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
             isReplay={paper.isReplay}
             adjusted={payload?.adjusted ?? adjusted}
             showChartWidget={showChartWidget}
+            showTradeMarkers={showTradeMarkers}
+            onShowTradeMarkersChange={setShowTradeMarkers}
             tradeMode={tradeMode}
             setupPlan={activePlan}
             draft={orderDraft}
@@ -1278,6 +1299,7 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
             onCancelOrder={id => { void paper.cancelOrder(id); }}
             onResetAccount={req => { void paper.resetAccount(req); }}
             onUpdateTradeJournal={paper.updateTradeJournal}
+            onFocusTrade={focusTradeOnChart}
             onClosePanel={() => setRightPanel(null)}
           />
         )}
@@ -1421,7 +1443,11 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
         />
       )}
       {replay.summary && (
-        <ReplaySummaryModal summary={replay.summary} onClose={replay.dismissSummary} />
+        <ReplaySummaryModal
+          summary={replay.summary}
+          onUpdateTradeJournal={paper.updateTradeJournal}
+          onClose={replay.dismissSummary}
+        />
       )}
       {paletteOpen && <CommandPalette items={paletteItems} onClose={() => setPaletteOpen(false)} />}
       {pickerOpen && <IndicatorsDialog counts={indicatorCounts} onAdd={addIndicator} onClose={closePicker} />}

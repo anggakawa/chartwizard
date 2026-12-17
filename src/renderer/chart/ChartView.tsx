@@ -4,16 +4,18 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode
 import {
   AreaSeries, BaselineSeries, CandlestickSeries, HistogramSeries, LineSeries, LineStyle, PriceScaleMode, createChart, createSeriesMarkers,
 } from 'lightweight-charts';
-import type { IChartApi, IPriceLine, ISeriesApi, ISeriesMarkersPluginApi, Time } from 'lightweight-charts';
+import type { IChartApi, IPriceLine, ISeriesApi, ISeriesMarkersPluginApi, SeriesMarker, Time } from 'lightweight-charts';
 import type { Bar, PatternHit } from '../../engine/index';
 import { unrealizedPnl } from '../../shared/paper-engine';
 import { chartTime } from '../../shared/bar-time';
 import { isIntradayTf } from '../../shared/intraday';
 import type { ChartPayload, ChartTf } from '../../shared/ipc';
-import type { OrderSide, PaperOrder, PaperPosition, PendingOrderType, SizeUnit } from '../../shared/paper';
+import type { OrderSide, PaperOrder, PaperPosition, PaperTrade, PendingOrderType, SizeUnit } from '../../shared/paper';
 import { fmtAxisPrice, fmtRp, fmtVolume, priceMinMove } from '../format';
 import { ResetIcon } from '../icons';
 import { PaperOverlay } from '../paper/PaperOverlay';
+import { buildTradeMarkers } from '../paper/trade-markers';
+import { resolveReplayBarIndex } from '../paper/replay';
 import { ChartLegend, type Computed } from './ChartLegend';
 import { applyClearLines, maKey, maTags, spotlightStyle, type MaTag } from './clear-lines';
 import { alignCompareValues, toComparePoints, type AlignedCompare, type CompareBarSeries } from './compare';
@@ -76,8 +78,15 @@ type Props = {
   paperEnabled?: boolean;
   paperPosition?: PaperPosition | null;
   paperOrders?: readonly PaperOrder[];
+  paperTrades?: readonly PaperTrade[];
+  showTradeMarkers?: boolean;
   paperAmount?: string;
   paperUnit?: SizeUnit;
+  /** Blind Drill mode: mask the ticker code, name and dates in the active pane header. */
+  hideSymbol?: boolean;
+  /** History click-to-focus: trade window to bring into view (incremented sequence re-triggers even for same trade). */
+  focusTrade?: PaperTrade | null;
+  focusTradeSeq?: number;
   quickOrder?: ReactNode;
   onPaperUpdateBrackets?(sl: number | null, tp: number | null): void;
   onPaperClosePosition?(): void;
@@ -706,6 +715,22 @@ export const ChartView = memo(function ChartView(props: Props) {
   }, [props.resetSeq, props.expectedKey, payload]);
 
   const signals = useMemo(() => (payload && props.volumeSignals ? unusualVolume(payload.bars) : NO_SIGNALS), [payload, props.volumeSignals]);
+  const paperMarkers = useMemo(() => (
+    payload && props.showTradeMarkers !== false && props.paperTrades && props.paperTrades.length > 0
+      ? buildTradeMarkers(props.paperTrades, payload.bars)
+      : []
+  ), [payload, props.paperTrades, props.showTradeMarkers]);
+  const legendPayload = useMemo(() => {
+    if (!payload || !props.hideSymbol) return payload;
+    return {
+      ...payload,
+      code: '••••',
+      name: '',
+      live: null,
+      historyVendor: undefined,
+      bars: payload.bars.map(b => ({ ...b, t: 0 })),
+    };
+  }, [payload, props.hideSymbol]);
   useEffect(() => {
     const h = handles.current, el = elRef.current;
     if (!h || !el) return;
@@ -879,12 +904,52 @@ export const ChartView = memo(function ChartView(props: Props) {
     h.priceOverlay.setModel(model, focus, props.hoverKey);
     h.rsiOverlay.setModel(model, focus, props.hoverKey);
     // The hit key is the marker's id, so hovering or clicking a focus-mode dot names its hit.
-    h.markers.setMarkers(model.markers.filter(m => list[m.idx] !== undefined).map(m => ({
-      id: m.key, time: chartTime(list[m.idx].t) as Time, position: m.position, shape: m.shape, text: m.text, size: m.size,
-      color: isFaded(m.key, focus, props.hoverKey) ? `${m.color}26` : m.color,
-    })));
+    const patternMarkers: { idx: number; marker: SeriesMarker<Time> }[] = model.markers
+      .filter(m => list[m.idx] !== undefined)
+      .map(m => ({
+        idx: m.idx,
+        marker: {
+          id: m.key, time: chartTime(list[m.idx].t) as Time, position: m.position, shape: m.shape, text: m.text, size: m.size,
+          color: isFaded(m.key, focus, props.hoverKey) ? `${m.color}26` : m.color,
+        },
+      }));
+    const tradeMarkers: { idx: number; marker: SeriesMarker<Time> }[] = paperMarkers
+      .filter(m => list[m.idx] !== undefined)
+      .map(m => ({
+        idx: m.idx,
+        marker: {
+          id: m.id, time: chartTime(list[m.idx].t) as Time, position: m.position, shape: m.shape, text: m.text,
+          size: 1, color: COLORS[m.color],
+        },
+      }));
+    // LWC 5.2.1 requires markers sorted ascending by time; bar indexes are strictly ascending with bar time.
+    const merged = [...patternMarkers, ...tradeMarkers].sort((a, b) => a.idx - b.idx);
+    const strict: { idx: number; marker: SeriesMarker<Time> }[] = [];
+    for (const item of merged) {
+      if (strict.length > 0 && strict[strict.length - 1].idx === item.idx) strict[strict.length - 1] = item;
+      else strict.push(item);
+    }
+    h.markers.setMarkers(strict.map(x => x.marker));
     el.dataset.overlays = String(model.segments.length + model.zones.length + model.markers.length);
-  }, [payload, model, selected, props.hoverKey]);
+    el.dataset.paperMarkers = String(paperMarkers.length);
+  }, [payload, model, selected, props.hoverKey, paperMarkers, themeId]);
+
+  // History click-to-focus: bring [entryIdx - 10, exitIdx + 10] into view.
+  const consumedFocusSeq = useRef(0);
+  useEffect(() => {
+    const seq = props.focusTradeSeq ?? 0;
+    if (seq === 0 || seq === consumedFocusSeq.current) return;
+    const trade = props.focusTrade;
+    if (!trade || !payload || payload.bars.length === 0 || !handles.current) return;
+    if (trade.code.toUpperCase() !== payload.code.toUpperCase()) return;
+    consumedFocusSeq.current = seq;
+    const bars = payload.bars;
+    const entryIdx = resolveReplayBarIndex(bars, trade.entryTime);
+    const exitIdx = resolveReplayBarIndex(bars, trade.exitTime);
+    const from = Math.max(0, entryIdx - 10);
+    const to = Math.max(from + 1, Math.max(entryIdx, exitIdx) + 10);
+    applyViewport({ from, to }, true);
+  }, [props.focusTradeSeq, props.focusTrade, payload]);
 
   // A newly selected hit is brought into view without zooming in on it (see `focusRange`) and highlighted for a moment; a
   // reload of the same chart handing over the same hit again does neither. A negative `from` (a hit near the first bar) is
@@ -1102,8 +1167,8 @@ export const ChartView = memo(function ChartView(props: Props) {
         <button type="button" className="chart-reset" data-testid="reset-view" title="Reset chart view (Alt+R)" aria-label="Reset chart view"
           onClick={resetView}><ResetIcon size={15} /></button>
       )}
-      {payload && (
-        <ChartLegend payload={payload} rows={computed} signals={signals} hover={hover} spotlight={spotlight} onToggle={onToggleIndicator} onRemove={onRemoveIndicator}
+      {payload && legendPayload && (
+        <ChartLegend payload={legendPayload} rows={computed} signals={signals} hover={hover} spotlight={spotlight} onToggle={onToggleIndicator} onRemove={onRemoveIndicator}
           onEdit={onEditIndicator} onMove={onMoveIndicator} onResetView={handleResetView} comparisons={alignedComparisons} onRemoveCompare={props.onRemoveCompare} quickOrder={props.quickOrder}
           paneTops={paneTops} collapsedPanes={collapsedPanes} onToggleCollapsePane={toggleCollapsePane} />
       )}

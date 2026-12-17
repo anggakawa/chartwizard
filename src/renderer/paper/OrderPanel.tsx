@@ -33,6 +33,8 @@ type Props = {
   /** Whether the active chart shows split/dividend-adjusted prices (IDX Fraksi snapping safety rule). */
   adjusted?: boolean;
   showChartWidget: boolean;
+  showTradeMarkers?: boolean;
+  onShowTradeMarkersChange?(on: boolean): void;
   tradeMode?: TradeMode;
   setupPlan?: TradePlan | null;
   draft?: (OrderDraftRequest & { seq: number }) | null;
@@ -63,7 +65,7 @@ function fmtCommas(raw: string): string {
 
 export function OrderPanel({
   code, currentPrice, barTime, state, markPrices, isReplay, adjusted = false,
-  showChartWidget, tradeMode = 'scalp', setupPlan = null, draft = null,
+  showChartWidget, showTradeMarkers = true, onShowTradeMarkersChange, tradeMode = 'scalp', setupPlan = null, draft = null,
   onShowChartWidgetChange, onPlaceOrder, onOpenTicker,
   onClosePosition, onUpdateBracket, onCancelOrder, onResetAccount, onUpdateTradeJournal, onFocusTrade, onClosePanel,
 }: Props) {
@@ -1065,6 +1067,17 @@ export function OrderPanel({
             onChange={e => onShowChartWidgetChange(e.target.checked)}
           />
         </label>
+        {onShowTradeMarkersChange && (
+          <label className="op-toggle-row">
+            <span>Show trade markers on chart</span>
+            <input
+              type="checkbox"
+              data-testid="paper-show-trade-markers"
+              checked={showTradeMarkers}
+              onChange={e => onShowTradeMarkersChange(e.target.checked)}
+            />
+          </label>
+        )}
       </div>
     </aside>
   );
