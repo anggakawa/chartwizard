@@ -123,8 +123,10 @@ export function useBarReplay(
   const cacheRef = useRef(new Map<number, PatternHit[]>());
   const cacheKeyRef = useRef('');
   const pendingResumeRef = useRef<ReplaySessionRecord | null>(null);
-  // Track which ticker+tf replay started on so switching tickers exits cleanly.
+  // Track which ticker+tf replay started on so switching tickers exits cleanly, and the payload it belongs to
+  // (so a ticker-switch flush saves the old session instead of the newly-loaded ticker).
   const originKey = useRef<string | null>(null);
+  const originPayloadRef = useRef<ChartPayload | null>(null);
   const onOpenTickerRef = useRef(options?.onOpenTicker);
   onOpenTickerRef.current = options?.onOpenTicker;
   const engineVersion = options?.engineVersion ?? null;
@@ -156,7 +158,7 @@ export function useBarReplay(
 
   /** Builds the current session record synchronously from the latest refs. */
   const buildRecord = useCallback((): ReplaySessionRecord | null => {
-    const pl = payloadRef.current;
+    const pl = originPayloadRef.current ?? payloadRef.current;
     const sid = sessionIdRef.current;
     if (phaseRef.current !== 'ready' || !pl || !sid || pl.bars.length === 0) return null;
     const state = paperRef.current.getReplayState() ?? paperRef.current.state;
@@ -211,7 +213,7 @@ export function useBarReplay(
 
   const finishReplay = useCallback((showSummaryIfActive: boolean) => {
     const wasReady = phaseRef.current === 'ready';
-    const pl = payloadRef.current;
+    const pl = originPayloadRef.current ?? payloadRef.current;
     const curve = equityRef.current;
     const sIdx = startRef.current;
     const cIdx = cutRef.current;
@@ -219,7 +221,14 @@ export function useBarReplay(
     setPlaying(false);
     setPhase('off');
     originKey.current = null;
-    pendingResumeRef.current = null;
+    originPayloadRef.current = null;
+    // A cross-ticker resume in progress switches the chart (possibly through a null loading payload) while this hook is
+    // still in `picking`; keep the pending record so it can be applied once the new ticker's payload arrives.
+    const pending = pendingResumeRef.current;
+    const active = payloadRef.current;
+    if (!pending || (active !== null && (active.code !== pending.code || active.tf !== pending.tf))) {
+      pendingResumeRef.current = null;
+    }
     if (!wasReady) {
       historyRef.current = [];
       setCanRewind(false);
@@ -270,8 +279,10 @@ export function useBarReplay(
       peakRef.current = 0;
     }
     setPlaying(false);
+    pendingResumeRef.current = null;
     setPane(activePaneRef.current);
     originKey.current = `${pl.code}|${pl.tf}`;
+    originPayloadRef.current = pl;
     setReplayHits([]);
     setPhase('picking');
     void refreshSessions();
@@ -287,6 +298,7 @@ export function useBarReplay(
     setCutIdxState(idx);
     setPlaying(false);
     originKey.current = `${pl.code}|${pl.tf}`;
+    originPayloadRef.current = pl;
     const id = nextSessionId();
     const name = defaultReplaySessionName(pl.code, pl.tf, pl.bars[idx].t);
     sessionIdRef.current = id;
@@ -385,6 +397,7 @@ export function useBarReplay(
       if (e.key === 'Escape') {
         if (phase === 'picking') {
           e.preventDefault();
+          pendingResumeRef.current = null;
           finishReplay(false);
         } else if (playing) {
           e.preventDefault();
@@ -429,7 +442,7 @@ export function useBarReplay(
       setReplayHits([]);
       return;
     }
-    const pl = activePayload;
+    const pl = originPayloadRef.current ?? activePayload;
     if (!pl || pl.bars.length === 0) return;
     const scope = `${pl.code}|${pl.tf}|${engineVersion ?? ''}`;
     if (scope !== cacheKeyRef.current) {
@@ -492,6 +505,7 @@ export function useBarReplay(
     setStartIdxState(start);
     setCutIdxState(cut);
     originKey.current = `${pl.code}|${pl.tf}`;
+    originPayloadRef.current = pl;
     sessionIdRef.current = record.id;
     setSessionIdState(record.id);
     sessionNameRef.current = record.name;
@@ -586,7 +600,10 @@ export function useBarReplay(
     refreshSessions,
     resumeSession,
     deleteSession,
-    exitReplay: useCallback(() => finishReplay(true), [finishReplay]),
+    exitReplay: useCallback(() => {
+      pendingResumeRef.current = null;
+      finishReplay(true);
+    }, [finishReplay]),
     dismissSummary: useCallback(() => setSummary(null), []),
   };
 }

@@ -228,7 +228,7 @@ describe('MCP tool definitions', () => {
     const parsed = parseArgs('run_strategy', { horizon: 5 });
     expect(parsed.ok && 'horizon' in parsed.value).toBe(false);
     const schema = z.toJSONSchema(TOOLS.find(t => t.name === 'run_strategy')!.input) as { properties: Record<string, unknown> };
-    expect(Object.keys(schema.properties).sort()).toEqual(['bias', 'costPct', 'kind', 'maxHold', 'minAvgValue', 'minScore', 'period', 'sector', 'stop', 'target', 'trailPct']);
+    expect(Object.keys(schema.properties).sort()).toEqual(['bias', 'buyCostPct', 'costPct', 'kind', 'longOnly', 'maxHold', 'minAvgValue', 'minScore', 'period', 'respectLimits', 'sector', 'sellCostPct', 'stop', 'target', 'trailPct']);
   });
 
   it('run_strategy says what its numbers leave out and what to judge them against', () => {

@@ -68,7 +68,7 @@ test('places a market buy, adds SL/TP brackets, persists across reload, and clos
   await expect(win.getByTestId('paper-history-table')).toContainText('REGB');
 });
 
-test('Bar Replay cuts bars without lookahead, trades in a sandboxed wallet, steps forward and shows summary', async () => {
+test('Bar Replay cuts bars without lookahead, trades with IDX fees & tags, rewinds, shows summary and resumes session', async () => {
   const chart = win.getByTestId('chart');
   await win.getByTestId('toggle-replay').click();
   await expect(win.getByTestId('replay-bar')).toContainText('Click any candle');
@@ -83,21 +83,89 @@ test('Bar Replay cuts bars without lookahead, trades in a sandboxed wallet, step
   expect(cutCount).toBeGreaterThan(0);
   expect(cutCount).toBeLessThan(102);
 
-  // Place a Buy Market in the sandboxed replay wallet and step forward 2 bars.
-  await win.getByTestId('paper-buy-market').click();
+  // Place an IDX long market buy in the sandboxed replay wallet with a setup tag.
+  const toggle = win.getByTestId('toggle-paper-trading');
+  if (await toggle.getAttribute('aria-pressed') !== 'true') await toggle.click();
+  const panel = win.getByTestId('paper-order-panel');
+  await expect(panel).toBeVisible();
+  await panel.getByRole('tab', { name: 'Order', exact: true }).click();
+  const breakout = panel.getByRole('button', { name: 'Breakout', exact: true });
+  if (!(await breakout.isVisible())) await win.getByTestId('op-tags-toggle').click();
+  await breakout.click();
+  await win.getByTestId('op-submit-order').click();
   await expect(win.getByTestId('paper-position-pill')).toBeVisible();
 
+  // Step forward, rewind 1 bar (restores wallet snapshot), then step forward again.
   await win.getByTestId('replay-step').click();
   await expect(chart).toHaveAttribute('data-candles', String(cutCount + 1));
+  await expect(win.getByTestId('replay-rewind')).toBeEnabled();
+  await win.getByTestId('replay-rewind').click();
+  await expect(chart).toHaveAttribute('data-candles', String(cutCount));
+  await expect(win.getByTestId('paper-position-pill')).toBeVisible();
   await win.getByTestId('replay-step').click();
-  await expect(chart).toHaveAttribute('data-candles', String(cutCount + 2));
+  await expect(chart).toHaveAttribute('data-candles', String(cutCount + 1));
 
-  // Exit replay -> summary modal appears and full 102 bars return with live wallet untouched (0 open).
+  // Realize the tagged trade so fees and the tag breakdown appear in the summary.
+  await win.getByTestId('paper-close-position').click();
+  await expect(win.getByTestId('paper-position-pill')).toBeHidden();
+
+  // Exit replay -> summary modal renders equity curve SVG, fees, and tag breakdown.
+  await win.getByTestId('replay-exit').click();
+  const summary = win.getByTestId('replay-summary');
+  await expect(summary).toBeVisible();
+  await expect(summary.locator('svg[data-testid="replay-equity-chart"]')).toBeVisible();
+  const feesCard = summary.locator('.replay-stat', { hasText: 'Total Fees Paid' });
+  await expect(feesCard).toBeVisible();
+  expect(await feesCard.innerText()).toMatch(/Rp[1-9]/);
+  await expect(summary.getByTestId('replay-tag-breakdown')).toBeVisible();
+  await expect(summary.getByTestId('replay-tag-breakdown')).toContainText('Breakout');
+  await win.getByRole('button', { name: 'Done' }).click();
+  await expect(chart).toHaveAttribute('data-candles', '102');
+  await expect(win.getByTestId('paper-position-pill')).toBeHidden();
+
+  // Reopen Replay and resume the auto-saved session from the Sessions popover.
+  await win.getByTestId('toggle-replay').click();
+  await expect(win.getByTestId('replay-bar')).toContainText('Click any candle');
+  await win.getByTestId('replay-sessions-btn').click();
+  const pop = win.getByTestId('replay-sessions-popover');
+  await expect(pop).toBeVisible();
+  const row = pop.getByTestId('replay-session-row').first();
+  await expect(row).toBeVisible();
+  await expect(row).toContainText('REGB');
+  await row.getByRole('button', { name: 'Resume' }).click();
+  await expect(win.getByTestId('replay-step')).toBeVisible();
+  await expect(chart).toHaveAttribute('data-candles', String(cutCount + 1));
+  await expect(win.getByTestId('replay-session-name')).toHaveValue(/REGB/);
+
+  // Leave replay cleanly, then verify cross-ticker resume from the picking-phase Sessions popover.
   await win.getByTestId('replay-exit').click();
   await expect(win.getByTestId('replay-summary')).toBeVisible();
   await win.getByRole('button', { name: 'Done' }).click();
   await expect(chart).toHaveAttribute('data-candles', '102');
-  await expect(win.getByTestId('paper-position-pill')).toBeHidden();
+
+  const search = win.getByTestId('ticker-search');
+  await search.fill('RWLK');
+  await search.press('Enter');
+  await expect(chart).toHaveAttribute('data-candles', '2700');
+  await search.blur();
+  await win.getByTestId('toggle-replay').click();
+  await expect(win.getByTestId('replay-bar')).toContainText('Click any candle');
+  await win.getByTestId('replay-sessions-btn').click();
+  const pickPop = win.getByTestId('replay-sessions-popover');
+  await expect(pickPop).toBeVisible();
+  await win.getByTestId('replay-sessions-all').click();
+  const regbRow = pickPop.getByTestId('replay-session-row').filter({ hasText: 'REGB' }).first();
+  await expect(regbRow).toBeVisible();
+  await regbRow.getByRole('button', { name: 'Resume' }).click();
+  await expect(win.getByTestId('replay-step')).toBeVisible();
+  await expect(chart).toHaveAttribute('data-candles', String(cutCount + 1));
+  await expect(win.getByTestId('replay-session-name')).toHaveValue(/REGB/);
+
+  // Leave replay cleanly so later tests start from the full REGB chart.
+  await win.getByTestId('replay-exit').click();
+  await expect(win.getByTestId('replay-summary')).toBeVisible();
+  await win.getByRole('button', { name: 'Done' }).click();
+  await expect(chart).toHaveAttribute('data-candles', '102');
 });
 
 test('the price-axis + button stays under the mouse and opens the order menu at that price', async () => {
