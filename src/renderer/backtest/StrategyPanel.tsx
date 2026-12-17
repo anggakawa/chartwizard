@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FEW_SIGNALS, recordKey, type BacktestGroup } from '../../shared/backtest';
 import type { AppStatus } from '../../shared/ipc';
-import type { StrategyFilter, StrategyNumbers, StrategyRequest, StrategyResult, StrategyStat, StrategyTrade, StrategyTrades } from '../../shared/strategy';
+import { IDX_DEFAULT_EXIT_RULES, type StrategyFilter, type StrategyNumbers, type StrategyRequest, type StrategyResult, type StrategyStat, type StrategyTrade, type StrategyTrades } from '../../shared/strategy';
 import { api } from '../api';
 import { biasColor } from '../chart/theme';
 import { useThemeId } from '../chart/useTheme';
@@ -11,8 +11,8 @@ import type { PendingHit } from '../chart/state';
 import { errorText, humanName, ymdToIso } from '../format';
 import { Seg } from './Seg';
 import {
-  DEFAULT_STRATEGY_SORT, EXIT_HINT, STRATEGY_COLUMNS, STRATEGY_FOOTER, TRADE_OUTCOME_LABEL, fmtBars, fmtFactor, leftOutLine, parseExitDraft, sortStrategy,
-  strategyEmpty, type ExitBox, type ExitDraft, type StrategySort, type StrategySortKey,
+  DEFAULT_STRATEGY_SORT, EXIT_HINT, EXIT_PRESET_OPTIONS, STRATEGY_COLUMNS, TRADE_OUTCOME_LABEL, applyFeePreset, fmtBars, fmtFactor, leftOutLine, parseExitDraft,
+  setFeeSide, sortStrategy, strategyEmpty, strategyFooter, type ExitBox, type ExitDraft, type StrategySort, type StrategySortKey,
 } from './strategy-view';
 import { coverageLine, fmtPct, fmtRate, limitLine } from './view';
 
@@ -41,8 +41,9 @@ const groupKey = (g: BacktestGroup): string => recordKey(g.name, g.status, g.bia
 const tone = (x: number | null): string => (x === null || x === 0 ? '' : x > 0 ? 'up' : 'down');
 
 /** One text box of the exit row. Text, not type=number: a number box reports half-typed input as empty, which would read as no rule. */
-function Box({ title, label, box, draft, invalid, unit, placeholder, onDraft }: {
-  title?: string; label: string; box: ExitBox; draft: ExitDraft; invalid: readonly ExitBox[]; unit?: string; placeholder?: string; onDraft(d: ExitDraft): void;
+function Box({ title, label, box, draft, invalid, unit, placeholder, onDraft, onChange }: {
+  title?: string; label: string; box: ExitBox; draft: ExitDraft; invalid: readonly ExitBox[]; unit?: string; placeholder?: string;
+  onDraft(d: ExitDraft): void; onChange?(value: string): void;
 }) {
   const bad = invalid.includes(box);
   return (
@@ -50,7 +51,7 @@ function Box({ title, label, box, draft, invalid, unit, placeholder, onDraft }: 
       {title && <span className="field-label">{title}</span>}
       <span className="input-affix">
         <input type="text" inputMode="decimal" aria-label={label} aria-invalid={bad} value={draft[box]} placeholder={placeholder}
-          onChange={e => onDraft({ ...draft, [box]: e.target.value })} />
+          onChange={e => (onChange ? onChange(e.target.value) : onDraft({ ...draft, [box]: e.target.value }))} />
         {unit && <span>{unit}</span>}
       </span>
       {bad && <span className="scanner-hint" role="status">{EXIT_HINT[box]}</span>}
@@ -213,7 +214,26 @@ export function StrategyPanel({ filter, draft, onDraft, active, reloads, engineV
           {draft.target === 'percent' && <Box label="Target percent" box="targetPct" unit="%" draft={draft} invalid={invalid} onDraft={onDraft} />}
           <Box title="Trailing %" label="Trailing percent" box="trail" placeholder="none" draft={draft} invalid={invalid} onDraft={onDraft} />
           <Box title="Hold (bars)" label="Hold in bars" box="hold" draft={draft} invalid={invalid} onDraft={onDraft} />
-          <Box title="Cost %" label="Cost percent" box="cost" placeholder="0" draft={draft} invalid={invalid} onDraft={onDraft} />
+          <div className="filter-group">
+            <span className="field-label">Fee preset</span>
+            <select aria-label="Fee preset" data-testid="fee-preset" value={draft.preset}
+              onChange={e => onDraft(applyFeePreset(draft, e.target.value as ExitDraft['preset']))}>
+              {EXIT_PRESET_OPTIONS.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
+            </select>
+          </div>
+          <Box title="Buy fee %" label="Buy fee percent" box="buyCost" unit="%" draft={draft} invalid={invalid}
+            onDraft={onDraft} onChange={v => onDraft(setFeeSide(draft, 'buyCost', v))} />
+          <Box title="Sell fee %" label="Sell fee percent" box="sellCost" unit="%" draft={draft} invalid={invalid}
+            onDraft={onDraft} onChange={v => onDraft(setFeeSide(draft, 'sellCost', v))} />
+          <div className="filter-group">
+            <span className="field-label">IDX guards</span>
+            <div className="chips" role="group" aria-label="IDX guards">
+              <button type="button" className="chip" aria-pressed={draft.longOnly}
+                onClick={() => onDraft({ ...draft, longOnly: !draft.longOnly })}>Long-only (IDX)</button>
+              <button type="button" className="chip" aria-pressed={draft.respectLimits}
+                onClick={() => onDraft({ ...draft, respectLimits: !draft.respectLimits })}>ARA/ARB &amp; 0-vol lock</button>
+            </div>
+          </div>
         </div>
       </div>
       <div className="scanner-summary">
@@ -283,7 +303,7 @@ export function StrategyPanel({ filter, draft, onDraft, active, reloads, engineV
           </div>
         </section>
       )}
-      <footer className="bt-foot">{STRATEGY_FOOTER}</footer>
+      <footer className="bt-foot">{strategyFooter(rules ?? { ...IDX_DEFAULT_EXIT_RULES, longOnly: draft.longOnly, respectLimits: draft.respectLimits })}</footer>
     </>
   );
 }
