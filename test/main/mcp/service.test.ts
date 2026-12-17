@@ -790,6 +790,26 @@ describe('run_strategy', () => {
     expect(out).toMatchObject(request);
   });
 
+  it('forwards optional IDX realism args and passes leftOut shortSkipped/locked through', async () => {
+    const { service, runStrategy } = setup();
+    runStrategy.mockResolvedValue({
+      ...strategyResult,
+      leftOut: { open: 1, pending: 0, skipped: 0, noLevel: 0, dropped: 0, shortSkipped: 14, locked: 3 },
+    });
+    const out = json(await service.call('run_strategy', {
+      buyCostPct: 0.0015, sellCostPct: 0.0025, longOnly: true, respectLimits: true,
+    }));
+    expect(runStrategy).toHaveBeenCalledWith({
+      filter: DEFAULT_STRATEGY_REQUEST.filter,
+      exit: {
+        stop: null, target: null, trailPct: null, maxHold: 20, costPct: 0,
+        buyCostPct: 0.0015, sellCostPct: 0.0025, longOnly: true, respectLimits: true,
+      },
+    });
+    expect(out.exit).toMatchObject({ buyCostPct: 0.0015, sellCostPct: 0.0025, longOnly: true, respectLimits: true });
+    expect(out.leftOut).toMatchObject({ shortSkipped: 14, locked: 3 });
+  });
+
   it('a misspelt argument shows in the answer: the rules applied are the defaults', async () => {
     const { service } = setup();
     const out = json(await service.call('run_strategy', { trail: 0.08, horizon: 5 }));

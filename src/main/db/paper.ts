@@ -24,10 +24,12 @@ type AccountRow = {
 type PositionRow = {
   id: string; currency: PaperCurrency; code: string; side: PositionSide; qty: number; avg_entry: number;
   sl: number | null; tp: number | null; opened_at: number; last_eval_bar_time: number;
+  entry_tags_json: string | null; entry_note: string | null;
 };
 type OrderRow = {
   id: string; currency: PaperCurrency; code: string; side: OrderSide; order_type: PendingOrderType; qty: number;
   price: number; sl: number | null; tp: number | null; created_at: number; last_eval_bar_time: number;
+  tags_json: string | null; note: string | null;
 };
 type TradeRow = {
   id: string; currency: PaperCurrency; code: string; side: PositionSide; qty: number; entry_price: number;
@@ -79,37 +81,49 @@ export function readPaperState(db: Db, nowMs = Date.now()): PaperState {
     };
   }
   const posRows = db.prepare(
-    'SELECT id, currency, code, side, qty, avg_entry, sl, tp, opened_at, last_eval_bar_time FROM paper_positions ORDER BY opened_at DESC',
+    'SELECT id, currency, code, side, qty, avg_entry, sl, tp, opened_at, last_eval_bar_time, entry_tags_json, entry_note FROM paper_positions ORDER BY opened_at DESC',
   ).all() as PositionRow[];
-  const positions: PaperPosition[] = posRows.map(r => ({
-    id: r.id,
-    currency: r.currency,
-    code: r.code,
-    side: r.side,
-    qty: r.qty,
-    avgEntry: r.avg_entry,
-    sl: r.sl,
-    tp: r.tp,
-    openedAt: r.opened_at,
-    lastEvalBarTime: r.last_eval_bar_time,
-  }));
+  const positions: PaperPosition[] = posRows.map(r => {
+    const entryTags = parseTagsJson(r.entry_tags_json);
+    const entryNote = typeof r.entry_note === 'string' ? r.entry_note : '';
+    return {
+      id: r.id,
+      currency: r.currency,
+      code: r.code,
+      side: r.side,
+      qty: r.qty,
+      avgEntry: r.avg_entry,
+      sl: r.sl,
+      tp: r.tp,
+      openedAt: r.opened_at,
+      lastEvalBarTime: r.last_eval_bar_time,
+      ...(entryTags.length > 0 ? { entryTags } : {}),
+      ...(entryNote !== '' ? { entryNote } : {}),
+    };
+  });
 
   const ordRows = db.prepare(
-    'SELECT id, currency, code, side, order_type, qty, price, sl, tp, created_at, last_eval_bar_time FROM paper_orders ORDER BY created_at DESC',
+    'SELECT id, currency, code, side, order_type, qty, price, sl, tp, created_at, last_eval_bar_time, tags_json, note FROM paper_orders ORDER BY created_at DESC',
   ).all() as OrderRow[];
-  const orders: PaperOrder[] = ordRows.map(r => ({
-    id: r.id,
-    currency: r.currency,
-    code: r.code,
-    side: r.side,
-    orderType: r.order_type,
-    qty: r.qty,
-    price: r.price,
-    sl: r.sl,
-    tp: r.tp,
-    createdAt: r.created_at,
-    lastEvalBarTime: r.last_eval_bar_time,
-  }));
+  const orders: PaperOrder[] = ordRows.map(r => {
+    const tags = parseTagsJson(r.tags_json);
+    const note = typeof r.note === 'string' ? r.note : '';
+    return {
+      id: r.id,
+      currency: r.currency,
+      code: r.code,
+      side: r.side,
+      orderType: r.order_type,
+      qty: r.qty,
+      price: r.price,
+      sl: r.sl,
+      tp: r.tp,
+      createdAt: r.created_at,
+      lastEvalBarTime: r.last_eval_bar_time,
+      ...(tags.length > 0 ? { tags } : {}),
+      ...(note !== '' ? { note } : {}),
+    };
+  });
 
   const tradeRows = db.prepare(
     `SELECT id, currency, code, side, qty, entry_price, exit_price, entry_time, exit_time,
@@ -181,8 +195,11 @@ export function writePaperState(db: Db, state: PaperState): void {
 
     db.prepare('DELETE FROM paper_positions').run();
     const insPos = db.prepare(
-      `INSERT INTO paper_positions (id, currency, code, side, qty, avg_entry, sl, tp, opened_at, last_eval_bar_time)
-       VALUES (@id, @currency, @code, @side, @qty, @avgEntry, @sl, @tp, @openedAt, @lastEvalBarTime)`,
+      `INSERT INTO paper_positions (
+         id, currency, code, side, qty, avg_entry, sl, tp, opened_at, last_eval_bar_time, entry_tags_json, entry_note
+       ) VALUES (
+         @id, @currency, @code, @side, @qty, @avgEntry, @sl, @tp, @openedAt, @lastEvalBarTime, @entryTagsJson, @entryNote
+       )`,
     );
     for (const p of state.positions) {
       insPos.run({
@@ -196,15 +213,36 @@ export function writePaperState(db: Db, state: PaperState): void {
         tp: p.tp,
         openedAt: p.openedAt,
         lastEvalBarTime: p.lastEvalBarTime,
+        entryTagsJson: JSON.stringify(p.entryTags ?? []),
+        entryNote: p.entryNote ?? '',
       });
     }
 
     db.prepare('DELETE FROM paper_orders').run();
     const insOrd = db.prepare(
-      `INSERT INTO paper_orders (id, currency, code, side, order_type, qty, price, sl, tp, created_at, last_eval_bar_time)
-       VALUES (@id, @currency, @code, @side, @orderType, @qty, @price, @sl, @tp, @createdAt, @lastEvalBarTime)`,
+      `INSERT INTO paper_orders (
+         id, currency, code, side, order_type, qty, price, sl, tp, created_at, last_eval_bar_time, tags_json, note
+       ) VALUES (
+         @id, @currency, @code, @side, @orderType, @qty, @price, @sl, @tp, @createdAt, @lastEvalBarTime, @tagsJson, @note
+       )`,
     );
-    for (const o of state.orders) insOrd.run(o);
+    for (const o of state.orders) {
+      insOrd.run({
+        id: o.id,
+        currency: o.currency,
+        code: o.code,
+        side: o.side,
+        orderType: o.orderType,
+        qty: o.qty,
+        price: o.price,
+        sl: o.sl,
+        tp: o.tp,
+        createdAt: o.createdAt,
+        lastEvalBarTime: o.lastEvalBarTime,
+        tagsJson: JSON.stringify(o.tags ?? []),
+        note: o.note ?? '',
+      });
+    }
 
     db.prepare('DELETE FROM paper_trades').run();
     const insTrade = db.prepare(

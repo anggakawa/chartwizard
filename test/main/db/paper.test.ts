@@ -178,4 +178,22 @@ describe('paper SQLite persistence & service', () => {
     expect(() => updatePaperTradeJournal(db, 'nope', { note: 'x' }, 5000)).toThrow(/not found/i);
     db.close();
   });
+
+  it('persists entryTags/entryNote on open positions and pending orders across SQLite round-trips', () => {
+    const db = openDb(':memory:');
+    placePaperOrder(db, {
+      code: 'BBCA', side: 'buy', orderType: 'market', qty: 1000, price: 9000, currentPrice: 9000,
+      barTime: 20261101, tags: ['Breakout', 'Pattern'], note: 'cup handle',
+    }, 1000);
+    placePaperOrder(db, {
+      code: 'TLKM', side: 'buy', orderType: 'limit', qty: 1000, price: 3000, currentPrice: 3100,
+      barTime: 20261101, tags: ['Pullback'], note: 'ema20 touch',
+    }, 1001);
+    const reloaded = getPaperSnapshot(db, 1500).state;
+    expect(reloaded.positions[0]).toMatchObject({ code: 'BBCA', entryTags: ['Breakout', 'Pattern'], entryNote: 'cup handle' });
+    expect(reloaded.orders[0]).toMatchObject({ code: 'TLKM', tags: ['Pullback'], note: 'ema20 touch' });
+    const closed = closePaperPosition(db, { code: 'BBCA', price: 9400, barTime: 20261102 }, 2000);
+    expect(closed.state.trades[0]).toMatchObject({ code: 'BBCA', tags: ['Breakout', 'Pattern'], note: 'cup handle' });
+    db.close();
+  });
 });

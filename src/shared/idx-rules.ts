@@ -11,7 +11,7 @@
 export type TickSnapMode = 'nearest' | 'floor' | 'ceil';
 
 export function idxTickSize(price: number): number {
-  if (price < 200) return 1;
+  if (!Number.isFinite(price) || price < 200) return 1;
   if (price < 500) return 2;
   if (price < 2000) return 5;
   if (price < 5000) return 10;
@@ -19,7 +19,7 @@ export function idxTickSize(price: number): number {
 }
 
 export function snapToIdxTick(price: number, mode: TickSnapMode = 'nearest'): number {
-  if (!(price > 1)) return 1;
+  if (!Number.isFinite(price) || !(price > 1)) return 1;
   const tick = idxTickSize(price);
   const units = price / tick;
   const snapped =
@@ -33,6 +33,7 @@ export function snapToIdxTick(price: number, mode: TickSnapMode = 'nearest'): nu
 
 export function stepIdxPrice(price: number, ticks: number): number {
   let cur = Number.isFinite(price) ? Math.max(1, price) : 1;
+  if (!Number.isFinite(ticks)) return cur;
   const steps = Math.trunc(ticks);
   if (steps > 0) {
     for (let i = 0; i < steps; i++) cur += idxTickSize(cur);

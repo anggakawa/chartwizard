@@ -15,6 +15,7 @@ export type ReplaySpeed = 0.5 | 1 | 2 | 4;
 export const REPLAY_SPEEDS: readonly ReplaySpeed[] = [0.5, 1, 2, 4];
 
 export type ReplaySessionSummary = {
+  sessionId?: string | null;
   code: string;
   startTime: number;
   endTime: number;
@@ -161,11 +162,12 @@ export function buildReplaySummary(
   endBar: Bar,
   barsPlayed: number,
   equityCurve: readonly ReplayEquityPoint[] = [],
+  sessionId: string | null = null,
 ): ReplaySessionSummary {
   const upper = code.toUpperCase();
   const currency = paperCurrencyOf(upper);
   const markPrices = new Map<string, number>([[upper, endBar.c]]);
-  const stats = accountSummary(state, currency, markPrices);
+  const rawStats = accountSummary(state, currency, markPrices);
   const buyAndHoldPct = startBar.c > 0 ? ((endBar.c - startBar.c) / startBar.c) * 100 : 0;
   const trades = state.trades.filter(t => t.currency === currency);
   const account = state.accounts[currency];
@@ -174,7 +176,10 @@ export function buildReplaySummary(
     .filter(p => p.currency === currency)
     .reduce((sum, p) => sum + calcSideFee(p.qty * p.avgEntry, account, p.side === 'long' ? 'buy' : 'sell'), 0);
   const curve = [...equityCurve];
+  const curveMaxDd = curve.reduce((m, pt) => (pt.ddPct < 0 ? Math.max(m, -pt.ddPct) : m), 0);
+  const stats: AccountSummary = { ...rawStats, maxDrawdownPct: Math.max(rawStats.maxDrawdownPct, curveMaxDd) };
   return {
+    sessionId,
     code: upper,
     startTime: startBar.t,
     endTime: endBar.t,

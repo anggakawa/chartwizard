@@ -141,4 +141,5 @@
 
 .bt-outcome.outcome-stop { color: var(--bear-text); }
 .bt-outcome.outcome-trail,
-.bt-outcome.outcome-time { color: var(--muted); }
+.bt-outcome.outcome-time,
+.bt-outcome.outcome-locked { color: var(--muted); }

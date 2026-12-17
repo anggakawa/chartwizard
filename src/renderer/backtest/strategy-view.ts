@@ -49,7 +49,8 @@ export function applyFeePreset(d: ExitDraft, preset: ExitDraft['preset']): ExitD
   if (preset === 'zero') {
     return { ...d, preset: 'zero', buyCost: '0', sellCost: '0', cost: '0', longOnly: false, respectLimits: false };
   }
-  return { ...d, preset, buyCost: bpsText(p.buyBps), sellCost: bpsText(p.sellBps), cost: bpsText(p.buyBps + p.sellBps) };
+  const restoreGuards = d.preset === 'zero' ? { longOnly: true, respectLimits: true } : {};
+  return { ...d, ...restoreGuards, preset, buyCost: bpsText(p.buyBps), sellCost: bpsText(p.sellBps), cost: bpsText(p.buyBps + p.sellBps) };
 }
 export const applyExitPreset = applyFeePreset;
 
@@ -57,7 +58,16 @@ export const applyExitPreset = applyFeePreset;
 export function setFeeSide(d: ExitDraft, side: 'buyCost' | 'sellCost', value: string): ExitDraft {
   const next: ExitDraft = { ...d, preset: 'custom' };
   next[side] = value;
+  const b = Number(next.buyCost.trim() || '0'), s = Number(next.sellCost.trim() || '0');
+  if (Number.isFinite(b) && Number.isFinite(s) && b >= 0 && s >= 0) {
+    next.cost = String(Math.round((b + s) * 1e4) / 1e4);
+  }
   return next;
+}
+
+/** Toggles one IDX guard; leaving the Parity preset switches preset to Custom so the dropdown stays honest. */
+export function toggleExitGuard(d: ExitDraft, guard: 'longOnly' | 'respectLimits'): ExitDraft {
+  return { ...d, [guard]: !d[guard], preset: d.preset === 'zero' ? 'custom' : d.preset };
 }
 
 /** A plain decimal number, as typed: digits with at most one point (`5`, `5.`, `.5`). No sign, exponent or other notation. */
@@ -199,8 +209,12 @@ export function strategyFooter(rules: ExitRules): string {
   const hasSideFees = rules.buyCostPct !== undefined || rules.sellCostPct !== undefined;
   if (hasSideFees) {
     const buy = rules.buyCostPct ?? 0, sell = rules.sellCostPct ?? 0;
-    if (buy === 0 && sell === 0) parts.push(`Warning: 0% fees (${PARITY_PRESET_LABEL}) — no broker commission or PPh Final tax is deducted.`);
-    else parts.push(`Asymmetric IDX fees: ${pctText(buy)} buy / ${pctText(sell)} sell, applied multiplicatively to the entry and exit value.`);
+    if (buy === 0 && sell === 0) {
+      const parityTag = !rules.longOnly && !rules.respectLimits ? ` (${PARITY_PRESET_LABEL})` : '';
+      parts.push(`Warning: 0% fees${parityTag} — no broker commission or PPh Final tax is deducted.`);
+    } else {
+      parts.push(`Asymmetric IDX fees: ${pctText(buy)} buy / ${pctText(sell)} sell, applied multiplicatively per side.`);
+    }
   } else if (rules.costPct === 0) {
     parts.push('Warning: 0% costs — no broker commission or tax is deducted from trades.');
   } else {

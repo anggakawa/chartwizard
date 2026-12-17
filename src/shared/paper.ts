@@ -90,6 +90,10 @@ export type PaperOrder = {
   tp: number | null;
   createdAt: number;
   lastEvalBarTime: number;
+  /** Optional setup/mistake tags attached to the pending order, carried into the position on fill. */
+  tags?: string[];
+  /** Optional journal note attached to the pending order, carried into the position on fill. */
+  note?: string;
 };
 
 export type PaperTrade = {

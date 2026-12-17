@@ -136,14 +136,21 @@ export function evaluateBars(
   const lockOf = (bar: OhlcBar, prevClose: number | null, side: 'buy' | 'sell'): LimitLockReason | null =>
     guardLimits ? barLockReason(bar, prevClose, side) : null;
 
-  /** Checks one bar against what `due` says is open to it. `seenAt` is when a fill on it happened, if known. */
-  function step(bar: OhlcBar, due: (lastEvalTime: number) => boolean, settled: boolean, prevClose: number | null, seenAt?: number): void {
+  /** Checks one bar against what `due` says is open to it. `lockBar` is the real OHLCV bar checked for ARA/ARB/0-vol limits. */
+  function step(
+    bar: OhlcBar,
+    due: (lastEvalTime: number) => boolean,
+    settled: boolean,
+    prevClose: number | null,
+    seenAt?: number,
+    lockBar: OhlcBar = bar,
+  ): void {
     // 1. Evaluate open position SL/TP first.
     const pos = cur.positions.find(p => p.code === upper && p.currency === currency);
     if (pos && due(pos.lastEvalBarTime)) {
       const hit = checkPositionBar(pos, bar);
       const exitSide = pos.side === 'long' ? 'sell' : 'buy';
-      const lock = hit ? lockOf(bar, prevClose, exitSide) : null;
+      const lock = hit ? lockOf(lockBar, prevClose, exitSide) : null;
       if (hit && lock) {
         // Locked ARB/ARA or zero-volume: defer the fill and surface why.
         events.push({
@@ -191,7 +198,7 @@ export function evaluateBars(
       const liveOrder = cur.orders.find(o => o.id === order.id);
       if (!liveOrder || !due(liveOrder.lastEvalBarTime)) continue;
       const fillPrice = checkOrderBar(liveOrder, bar);
-      const lock = fillPrice !== null ? lockOf(bar, prevClose, liveOrder.side) : null;
+      const lock = fillPrice !== null ? lockOf(lockBar, prevClose, liveOrder.side) : null;
       if (fillPrice !== null && lock) {
         events.push({
           kind: 'blocked',
@@ -219,7 +226,11 @@ export function evaluateBars(
         }
         cur = { ...cur, orders: cur.orders.filter(o => o.id !== liveOrder.id) };
         const barTime = laterKey(bar.t, liveOrder.createdAt);
-        const fill = { code: upper, side: liveOrder.side, qty: liveOrder.qty, fillPrice, barTime, seenAt };
+        const fill = {
+          code: upper, side: liveOrder.side, qty: liveOrder.qty, fillPrice, barTime, seenAt,
+          ...(liveOrder.tags !== undefined ? { tags: liveOrder.tags } : {}),
+          ...(liveOrder.note !== undefined ? { note: liveOrder.note } : {}),
+        };
         try {
           cur = executeFill(cur, { ...fill, sl: liveOrder.sl, tp: liveOrder.tp }, opts);
         } catch {
@@ -254,7 +265,8 @@ export function evaluateBars(
     const c = last.c;
     const lastPrevClose = last.prevClose ?? (bars.length > 1 ? bars[bars.length - 2].c : null);
     // A price older than the entry or the bracket (a chart still showing earlier data) says nothing about it.
-    step({ t: last.t, o: c, h: c, l: c, c }, lastEval => laterKey(seenAt, lastEval) === seenAt, false, lastPrevClose, seenAt);
+    // Evaluate triggers at the latest close point, but check ARA/ARB & zero-volume locks against the real `last` OHLCV bar.
+    step({ t: last.t, o: c, h: c, l: c, c }, lastEval => laterKey(seenAt, lastEval) === seenAt, false, lastPrevClose, seenAt, last);
   }
 
   return { state: cur, events };

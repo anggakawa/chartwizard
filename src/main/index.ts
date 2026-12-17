@@ -581,7 +581,11 @@ async function main(paths: AppPaths): Promise<void> {
     evaluate: req => evaluatePaperTicker(db, req),
     want: codes => addonStream.setWatch(codes),
     push: r => {
-      for (const e of r.events) logger.info(`paper trading: ${e.code} ${e.kind} filled at ${e.price} from a live quote`);
+      for (const e of r.events) {
+        logger.info(e.kind === 'blocked'
+          ? `paper trading: ${e.code} fill deferred (${e.lockReason ?? 'locked'})`
+          : `paper trading: ${e.code} ${e.kind} filled at ${e.price} from a live quote`);
+      }
       if (win && !win.isDestroyed()) win.webContents.send(PAPER_EVENT, r);
     },
     now: Date.now,

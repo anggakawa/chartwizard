@@ -46,4 +46,12 @@ describe('trade-markers', () => {
     ], bars);
     expect(sorted.map(s => s.idx)).toEqual([0, 1, 2, 3]);
   });
+
+  it('preserves same-bar entry and exit markers and keeps trades in chronological order', () => {
+    // state.trades is newest-first: tNew closed on same bar it opened, tOld also traded on that bar.
+    const tNew = trade({ id: 'new', entryTime: 20261102, exitTime: 20261102, returnPct: 3.0, exitReason: 'tp' });
+    const tOld = trade({ id: 'old', entryTime: 20261101, exitTime: 20261102, returnPct: -1.5, netPnl: -15, exitReason: 'sl' });
+    const specs = buildTradeMarkers([tNew, tOld], bars);
+    expect(specs.map(s => `${s.id}@${s.idx}`)).toEqual(['old:entry@0', 'new:entry@1', 'old:exit@1', 'new:exit@1']);
+  });
 });

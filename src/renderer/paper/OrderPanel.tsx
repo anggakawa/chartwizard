@@ -30,6 +30,8 @@ type Props = {
   state: PaperState;
   markPrices: ReadonlyMap<string, number>;
   isReplay: boolean;
+  /** Blind Drill mode: masks ticker codes and dates in the order panel. */
+  hideSymbol?: boolean;
   /** Whether the active chart shows split/dividend-adjusted prices (IDX Fraksi snapping safety rule). */
   adjusted?: boolean;
   showChartWidget: boolean;
@@ -64,7 +66,7 @@ function fmtCommas(raw: string): string {
 }
 
 export function OrderPanel({
-  code, currentPrice, barTime, state, markPrices, isReplay, adjusted = false,
+  code, currentPrice, barTime, state, markPrices, isReplay, hideSymbol = false, adjusted = false,
   showChartWidget, showTradeMarkers = true, onShowTradeMarkersChange, tradeMode = 'scalp', setupPlan = null, draft = null,
   onShowChartWidgetChange, onPlaceOrder, onOpenTicker,
   onClosePosition, onUpdateBracket, onCancelOrder, onResetAccount, onUpdateTradeJournal, onFocusTrade, onClosePanel,
@@ -192,10 +194,13 @@ export function OrderPanel({
   const orders = useMemo(() => state.orders.filter(o => o.currency === currency), [state.orders, currency]);
   const trades = useMemo(() => state.trades.filter(t => t.currency === currency), [state.trades, currency]);
 
-  const idxLongOnlyOn = market === 'IDX' && (account.idxLongOnly ?? currency === 'IDR');
-  const codePos = positions.find(p => p.code.toUpperCase() === code.toUpperCase()) ?? null;
+  const tickerAccount = state.accounts[tickerCurrency];
+  const idxLongOnlyOn = market === 'IDX' && (tickerAccount.idxLongOnly ?? tickerCurrency === 'IDR');
+  const codePos = state.positions.find(p => p.currency === tickerCurrency && p.code.toUpperCase() === code.toUpperCase()) ?? null;
   const heldLongQty = codePos?.side === 'long' ? codePos.qty : 0;
   const sellLocked = idxLongOnlyOn && side === 'sell' && heldLongQty <= 0;
+  const displaySym = (c: string): string => (hideSymbol ? '••••' : bareCode(c));
+  const displayDate = (t: number): string => (hideSymbol ? '••••-••-••' : barLabel(t));
 
   function toggleTag(tag: string) {
     setSelectedTags(prev => (prev.includes(tag)
@@ -450,8 +455,8 @@ export function OrderPanel({
 
   const qtyUnitLabel = market === 'IDX' ? 'Lots' : market === 'US' ? 'Shares' : bareCode(code).split('-')[0];
   const ctaLabel = resolved.ok
-    ? `${side === 'buy' ? 'Buy' : 'Sell'} ${fmtPaperQtyLong(resolved.qty, code)} ${bareCode(code)} ${orderType === 'market' ? 'at market' : `${orderType} @ ${fmtPrice(execPrice)}`}`
-    : `${side === 'buy' ? 'Buy' : 'Sell'} ${bareCode(code)}`;
+    ? `${side === 'buy' ? 'Buy' : 'Sell'} ${fmtPaperQtyLong(resolved.qty, code)} ${displaySym(code)} ${orderType === 'market' ? 'at market' : `${orderType} @ ${fmtPrice(execPrice)}`}`
+    : `${side === 'buy' ? 'Buy' : 'Sell'} ${displaySym(code)}`;
 
   const unrealClass = summary.unrealizedPnl > 0 ? 'up' : summary.unrealizedPnl < 0 ? 'down' : '';
   const realClass = summary.realizedPnl > 0 ? 'up' : summary.realizedPnl < 0 ? 'down' : '';
@@ -479,7 +484,7 @@ export function OrderPanel({
                   <span>Starting Balance ({currency})</span>
                   <input type="number" step="any" min="1" data-testid="paper-start-balance" value={startBalStr} onChange={e => setStartBalStr(e.target.value)} />
                 </label>
-                {market === 'IDX' && (
+                {currency === 'IDR' && (
                   <label>
                     <span>Broker preset</span>
                     <select
@@ -507,7 +512,7 @@ export function OrderPanel({
                     <input type="number" step="0.01" min="0" max="5" data-testid="paper-sell-fee" value={sellFeePctStr} onChange={e => setSellFeePctStr(e.target.value)} />
                   </label>
                 </div>
-                {market === 'IDX' && (
+                {currency === 'IDR' && (
                   <div className="op-settings-checks">
                     <label className="op-settings-check">
                       <input type="checkbox" data-testid="paper-long-only" checked={longOnlyDraft} onChange={e => setLongOnlyDraft(e.target.checked)} />
@@ -583,7 +588,7 @@ export function OrderPanel({
         {tab === 'order' && (
           <form className="op-form" onSubmit={submitOrder}>
             <div className="op-symbol-row">
-              <span className="op-symbol">{bareCode(code)}</span>
+              <span className="op-symbol">{displaySym(code)}</span>
               {draftTag && <span className="op-draft-pill">{draftTag}</span>}
               <span className="op-price">{currentPrice !== null ? fmtPrice(currentPrice) : '—'}</span>
             </div>
@@ -869,7 +874,7 @@ export function OrderPanel({
                 <div key={p.id} className="op-card">
                   <div className="op-card-top">
                     <button type="button" className="link-btn op-card-sym" onClick={() => onOpenTicker(p.code)}>
-                      {bareCode(p.code)}
+                      {displaySym(p.code)}
                     </button>
                     <span className={`paper-side-tag ${p.side === 'long' ? 'is-long' : 'is-short'}`}>
                       {p.side === 'long' ? 'Long' : 'Short'}
@@ -906,7 +911,7 @@ export function OrderPanel({
               <div key={o.id} className="op-card">
                 <div className="op-card-top">
                   <button type="button" className="link-btn op-card-sym" onClick={() => onOpenTicker(o.code)}>
-                    {bareCode(o.code)}
+                    {displaySym(o.code)}
                   </button>
                   <span className={`paper-side-tag ${o.side === 'buy' ? 'is-long' : 'is-short'}`}>
                     {o.side === 'buy' ? 'Buy' : 'Sell'} {o.orderType === 'limit' ? 'Limit' : 'Stop'}
@@ -917,7 +922,7 @@ export function OrderPanel({
                   <span>{fmtPaperQtyLong(o.qty, o.code)}</span>
                   {o.sl !== null && <span>SL {fmtPrice(o.sl)}</span>}
                   {o.tp !== null && <span>TP {fmtPrice(o.tp)}</span>}
-                  <span>{barLabel(o.createdAt)}</span>
+                  <span>{displayDate(o.createdAt)}</span>
                 </div>
                 <div className="op-card-actions">
                   <span />
@@ -960,7 +965,7 @@ export function OrderPanel({
                       className="link-btn op-card-sym"
                       onClick={e => { e.stopPropagation(); onOpenTicker(t.code); }}
                     >
-                      {bareCode(t.code)}
+                      {displaySym(t.code)}
                     </button>
                     <span className={`paper-side-tag ${t.side === 'long' ? 'is-long' : 'is-short'}`}>
                       {t.side === 'long' ? 'Long' : 'Short'}
@@ -975,7 +980,7 @@ export function OrderPanel({
                     <span className={`paper-reason-tag is-${t.exitReason}`}>{t.exitReason.toUpperCase()}</span>
                   </div>
                   <div className="op-card-date op-card-date-row">
-                    <span>{barLabel(t.exitTime)}</span>
+                    <span>{displayDate(t.exitTime)}</span>
                     {onUpdateTradeJournal && !editing && (
                       <button
                         type="button"

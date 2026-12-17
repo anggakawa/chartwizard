@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import {
   applyExitPreset, applyFeePreset, DEFAULT_EXIT_DRAFT, DEFAULT_STRATEGY_SORT, EXIT_HINT, EXIT_PRESET_OPTIONS, fmtBars, fmtFactor, leftOutLine,
   PARITY_PRESET_LABEL, parseExitDraft, setFeeSide, sortStrategy, STRATEGY_COLUMNS, STRATEGY_FOOTER, strategyEmpty, strategyFooter,
-  TRADE_OUTCOME_LABEL, type ExitDraft,
+  toggleExitGuard, TRADE_OUTCOME_LABEL, type ExitDraft,
 } from '../../../src/renderer/backtest/strategy-view';
 import {
   DEFAULT_EXIT_RULES, EXIT_REASONS, IDX_DEFAULT_EXIT_RULES, parseExitRules, type StrategyResult, type StrategyStat,
@@ -51,6 +51,10 @@ it('preset switching fills buy/sell fees, and the parity preset turns fees and I
     buyCostPct: 0, sellCostPct: 0, longOnly: false, respectLimits: false,
   });
   expect(applyExitPreset(DEFAULT_EXIT_DRAFT, 'zero')).toEqual(parity);
+  // Switching back from Parity to an IDX broker preset restores IDX guards.
+  expect(applyFeePreset(parity, 'idx-default')).toMatchObject({ preset: 'idx-default', buyCost: '0.15', sellCost: '0.25', longOnly: true, respectLimits: true });
+  // Toggling a guard while on Parity switches preset to custom so the dropdown stays accurate.
+  expect(toggleExitGuard(parity, 'longOnly')).toMatchObject({ preset: 'custom', longOnly: true, respectLimits: false });
   expect(EXIT_PRESET_OPTIONS[0]).toMatchObject({ id: 'idx-default' });
   expect(EXIT_PRESET_OPTIONS).toContainEqual({ id: 'zero', label: PARITY_PRESET_LABEL });
   expect(EXIT_PRESET_OPTIONS.at(-1)).toEqual({ id: 'custom', label: 'Custom' });
@@ -162,9 +166,13 @@ it('the footer is dynamic and warns about zero fees and IDX shorts', () => {
   const parity = strategyFooter({
     ...IDX_DEFAULT_EXIT_RULES, costPct: 0, buyCostPct: 0, sellCostPct: 0, longOnly: false, respectLimits: false,
   });
-  expect(parity).toContain('Warning: 0% fees');
+  expect(parity).toContain(`Warning: 0% fees (${PARITY_PRESET_LABEL})`);
   expect(parity).toContain('IDX shorting is enabled');
   expect(parity).toContain('Price-limit guards are off');
+  // Custom 0/0 with guards still on should not mislabel itself as Parity.
+  const customZero = strategyFooter({ ...IDX_DEFAULT_EXIT_RULES, costPct: 0, buyCostPct: 0, sellCostPct: 0 });
+  expect(customZero).toContain('Warning: 0% fees —');
+  expect(customZero).not.toContain(PARITY_PRESET_LABEL);
   expect(strategyFooter({ ...IDX_DEFAULT_EXIT_RULES, longOnly: false })).toContain('Warning: IDX shorting is enabled');
   expect(strategyFooter({ ...IDX_DEFAULT_EXIT_RULES, respectLimits: false })).toContain('Price-limit guards are off');
 });

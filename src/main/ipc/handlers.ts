@@ -222,7 +222,7 @@ function parseReplaySessionRecord(raw: unknown): ReplaySessionRecord {
   };
   const state = r.state as Record<string, unknown> | null;
   if (state === null || typeof state !== 'object'
-    || state.accounts === null || typeof state.accounts !== 'object'
+    || state.accounts === null || typeof state.accounts !== 'object' || Array.isArray(state.accounts)
     || !Array.isArray(state.positions) || !Array.isArray(state.orders) || !Array.isArray(state.trades)) {
     throw new Error('Invalid replay session state');
   }

@@ -37,41 +37,51 @@ function visibleIndex(bars: readonly { t: number }[], timeKey: number): number |
 
 /**
  * Builds entry (B/S) and exit (% + reason) markers for closed trades whose times fall inside `bars`.
- * Markers are sorted by bar index and deduplicated per bar (later/exit marker wins), ensuring LWC's
- * strictly ascending marker-time requirement when merged with pattern markers.
+ * Iterates oldest-first (`state.trades` is newest-first) and sorts non-decreasing by bar index (entry before exit
+ * on the same bar), matching LWC 5.2.1's non-decreasing marker-time requirement while preserving stacked markers.
  */
 export function buildTradeMarkers(trades: readonly PaperTrade[], bars: readonly { t: number }[]): TradeMarkerSpec[] {
-  const byIdx = new Map<number, TradeMarkerSpec>();
-  const put = (marker: TradeMarkerSpec): void => { byIdx.set(marker.idx, marker); };
-  for (const trade of trades) {
+  const out: { seq: number; marker: TradeMarkerSpec }[] = [];
+  let seq = 0;
+  for (let i = trades.length - 1; i >= 0; i--) {
+    const trade = trades[i];
     const entryIdx = visibleIndex(bars, trade.entryTime);
     if (entryIdx !== null) {
       const long = trade.side === 'long';
-      put({
-        id: `${trade.id}:entry`,
-        kind: 'entry',
-        idx: entryIdx,
-        timeKey: bars[entryIdx].t,
-        position: long ? 'belowBar' : 'aboveBar',
-        shape: long ? 'arrowUp' : 'arrowDown',
-        color: long ? 'bull' : 'bear',
-        text: long ? 'B' : 'S',
+      out.push({
+        seq: seq++,
+        marker: {
+          id: `${trade.id}:entry`,
+          kind: 'entry',
+          idx: entryIdx,
+          timeKey: bars[entryIdx].t,
+          position: long ? 'belowBar' : 'aboveBar',
+          shape: long ? 'arrowUp' : 'arrowDown',
+          color: long ? 'bull' : 'bear',
+          text: long ? 'B' : 'S',
+        },
       });
     }
     const exitIdx = visibleIndex(bars, trade.exitTime);
     if (exitIdx !== null) {
       const long = trade.side === 'long';
-      put({
-        id: `${trade.id}:exit`,
-        kind: 'exit',
-        idx: exitIdx,
-        timeKey: bars[exitIdx].t,
-        position: long ? 'aboveBar' : 'belowBar',
-        shape: long ? 'arrowDown' : 'arrowUp',
-        color: trade.netPnl >= 0 ? 'bull' : 'bear',
-        text: exitText(trade),
+      out.push({
+        seq: seq++,
+        marker: {
+          id: `${trade.id}:exit`,
+          kind: 'exit',
+          idx: exitIdx,
+          timeKey: bars[exitIdx].t,
+          position: long ? 'aboveBar' : 'belowBar',
+          shape: long ? 'arrowDown' : 'arrowUp',
+          color: trade.netPnl >= 0 ? 'bull' : 'bear',
+          text: exitText(trade),
+        },
       });
     }
   }
-  return [...byIdx.values()].sort((a, b) => a.idx - b.idx || a.timeKey - b.timeKey);
+  const kindRank = (k: TradeMarkerSpec['kind']): number => (k === 'entry' ? 0 : 1);
+  return out
+    .sort((a, b) => a.marker.idx - b.marker.idx || kindRank(a.marker.kind) - kindRank(b.marker.kind) || a.seq - b.seq)
+    .map(x => x.marker);
 }

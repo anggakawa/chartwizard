@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChartPayload, ChartTf, ReplaySessionRecord, ReplaySessionSummaryRow } from '../../shared/ipc';
 import type { PatternHit } from '../../shared/types';
 import { currencyForCode, type PaperState } from '../../shared/paper';
+import { updateTradeJournal as updateTradeJournalEngine } from '../../shared/paper-engine';
+import { tagBreakdown } from '../../shared/paper-stats';
 import { paperCurrencyOf } from '../../shared/paper-sizing';
 import { api } from '../api';
 import {
@@ -43,6 +45,7 @@ export type BarReplayController = {
   refreshSessions(): Promise<void>;
   resumeSession(id: string): Promise<void>;
   deleteSession(id: string): Promise<void>;
+  updateSummaryTradeJournal(tradeId: string, patch: { tags?: string[]; note?: string }): Promise<void>;
   exitReplay(): void;
   dismissSummary(): void;
 };
@@ -122,8 +125,10 @@ export function useBarReplay(
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cacheRef = useRef(new Map<number, PatternHit[]>());
   const cacheKeyRef = useRef('');
-  const pendingResumeRef = useRef<ReplaySessionRecord | null>(null);
-  // Track which ticker+tf replay started on so switching tickers exits cleanly, and the payload it belongs to
+  const prevScanCutRef = useRef(-1);
+  const hasSavedRef = useRef(false);
+  const pendingResumeRef = useRef<{ rec: ReplaySessionRecord; fromKey: string | null } | null>(null);
+  // Track which ticker+tf+adjusted replay started on so switching exits cleanly, and the payload it belongs to
   // (so a ticker-switch flush saves the old session instead of the newly-loaded ticker).
   const originKey = useRef<string | null>(null);
   const originPayloadRef = useRef<ChartPayload | null>(null);
@@ -156,6 +161,26 @@ export function useBarReplay(
     setEquityCurveState(curve);
   }, []);
 
+  /** Refreshes the tail equity-curve point at `cutRef` so manual orders/closes on the current bar show up immediately. */
+  const syncTailEquity = useCallback((state: PaperState): ReplayEquityPoint[] => {
+    const pl = originPayloadRef.current ?? payloadRef.current;
+    if (!pl || pl.bars.length === 0) return equityRef.current;
+    const cut = Math.max(0, Math.min(pl.bars.length - 1, cutRef.current));
+    const start = Math.max(0, Math.min(pl.bars.length - 1, startRef.current));
+    const curBar = pl.bars[cut];
+    const startBar = pl.bars[start];
+    const prevCurve = equityRef.current;
+    const baseCurve = prevCurve.length > 0 && prevCurve[prevCurve.length - 1].t === curBar.t
+      ? prevCurve.slice(0, -1)
+      : prevCurve;
+    const prevPeak = peakOfCurve(baseCurve, state, pl.code);
+    const eq = makeEquityPoint(state, pl.code, startBar, curBar, prevPeak);
+    const next = [...baseCurve, eq.point];
+    peakRef.current = eq.peak;
+    applyEquity(next);
+    return next;
+  }, [applyEquity]);
+
   /** Builds the current session record synchronously from the latest refs. */
   const buildRecord = useCallback((): ReplaySessionRecord | null => {
     const pl = originPayloadRef.current ?? payloadRef.current;
@@ -166,6 +191,7 @@ export function useBarReplay(
     const start = Math.max(0, Math.min(pl.bars.length - 1, startRef.current));
     const currency = currencyForCode(pl.code);
     const account = state.accounts[currency];
+    const curve = syncTailEquity(state);
     return {
       id: sid,
       name: sessionNameRef.current || defaultReplaySessionName(pl.code, pl.tf, pl.bars[start].t),
@@ -180,11 +206,11 @@ export function useBarReplay(
       idxLongOnly: account?.idxLongOnly ?? (currency === 'IDR'),
       respectLimits: account?.respectLimits ?? (currency === 'IDR'),
       state,
-      equityCurve: [...equityRef.current],
+      equityCurve: [...curve],
       createdAt: sessionCreatedRef.current || Date.now(),
       updatedAt: Date.now(),
     };
-  }, []);
+  }, [syncTailEquity]);
 
   const refreshSessions = useCallback(async () => {
     try {
@@ -202,9 +228,12 @@ export function useBarReplay(
     }
     const rec = buildRecord();
     if (!rec) return;
-    if (!(rec.barsPlayed > 0 || rec.state.trades.length > 0 || rec.state.positions.length > 0)) return;
+    const hasActivity = rec.barsPlayed > 0 || rec.state.trades.length > 0
+      || rec.state.positions.length > 0 || rec.state.orders.length > 0;
+    if (!hasActivity && !hasSavedRef.current) return;
     try {
       await api.paperSaveReplaySession(rec);
+      hasSavedRef.current = true;
     } catch {
       return;
     }
@@ -214,10 +243,15 @@ export function useBarReplay(
   const finishReplay = useCallback((showSummaryIfActive: boolean) => {
     const wasReady = phaseRef.current === 'ready';
     const pl = originPayloadRef.current ?? payloadRef.current;
-    const curve = equityRef.current;
+    const sid = sessionIdRef.current;
     const sIdx = startRef.current;
     const cIdx = cutRef.current;
-    if (wasReady) void saveNow();
+    let curve = equityRef.current;
+    if (wasReady) {
+      const curState = paperRef.current.getReplayState() ?? paperRef.current.state;
+      curve = syncTailEquity(curState);
+      void saveNow();
+    }
     setPlaying(false);
     setPhase('off');
     originKey.current = null;
@@ -226,7 +260,7 @@ export function useBarReplay(
     // still in `picking`; keep the pending record so it can be applied once the new ticker's payload arrives.
     const pending = pendingResumeRef.current;
     const active = payloadRef.current;
-    if (!pending || (active !== null && (active.code !== pending.code || active.tf !== pending.tf))) {
+    if (!pending || (active !== null && (active.code !== pending.rec.code || active.tf !== pending.rec.tf))) {
       pendingResumeRef.current = null;
     }
     if (!wasReady) {
@@ -238,6 +272,7 @@ export function useBarReplay(
     historyRef.current = [];
     setCanRewind(false);
     setReplayHits([]);
+    hasSavedRef.current = false;
     sessionIdRef.current = null;
     setSessionIdState(null);
     sessionNameRef.current = '';
@@ -247,14 +282,14 @@ export function useBarReplay(
       const eBar = pl.bars[Math.max(0, Math.min(pl.bars.length - 1, cIdx))];
       const played = Math.max(0, cIdx - sIdx);
       if (finalState.trades.length > 0 || finalState.positions.length > 0 || played > 0) {
-        setSummary(buildReplaySummary(finalState, pl.code, sBar, eBar, played, curve));
+        setSummary(buildReplaySummary(finalState, pl.code, sBar, eBar, played, curve, sid));
       }
     }
     applyEquity([]);
     peakRef.current = 0;
-  }, [saveNow, setPhase, applyEquity]);
+  }, [saveNow, setPhase, applyEquity, syncTailEquity]);
 
-  const currentKey = activePayload ? `${activePayload.code}|${activePayload.tf}` : null;
+  const currentKey = activePayload ? `${activePayload.code}|${activePayload.tf}|${activePayload.adjusted ? 1 : 0}` : null;
 
   // If the user switches ticker/timeframe while in Replay, exit cleanly.
   useEffect(() => {
@@ -281,8 +316,9 @@ export function useBarReplay(
     setPlaying(false);
     pendingResumeRef.current = null;
     setPane(activePaneRef.current);
-    originKey.current = `${pl.code}|${pl.tf}`;
+    originKey.current = `${pl.code}|${pl.tf}|${pl.adjusted ? 1 : 0}`;
     originPayloadRef.current = pl;
+    hasSavedRef.current = false;
     setReplayHits([]);
     setPhase('picking');
     void refreshSessions();
@@ -297,8 +333,9 @@ export function useBarReplay(
     setStartIdxState(idx);
     setCutIdxState(idx);
     setPlaying(false);
-    originKey.current = `${pl.code}|${pl.tf}`;
+    originKey.current = `${pl.code}|${pl.tf}|${pl.adjusted ? 1 : 0}`;
     originPayloadRef.current = pl;
+    hasSavedRef.current = false;
     const id = nextSessionId();
     const name = defaultReplaySessionName(pl.code, pl.tf, pl.bars[idx].t);
     sessionIdRef.current = id;
@@ -339,7 +376,7 @@ export function useBarReplay(
     setCutIdxState(next);
     const bar = pl.bars[next];
     const prevClose = next > 0 ? pl.bars[next - 1].c : null;
-    paperRef.current.evaluateReplayBar(pl.code, bar, prevClose);
+    paperRef.current.evaluateReplayBar(pl.code, bar, prevClose, hideSymbolRef.current);
     const state = paperRef.current.getReplayState() ?? paperRef.current.state;
     const startBar = pl.bars[Math.max(0, Math.min(pl.bars.length - 1, startRef.current))];
     const eq = makeEquityPoint(state, pl.code, startBar, bar, peakRef.current);
@@ -444,12 +481,15 @@ export function useBarReplay(
     }
     const pl = originPayloadRef.current ?? activePayload;
     if (!pl || pl.bars.length === 0) return;
-    const scope = `${pl.code}|${pl.tf}|${engineVersion ?? ''}`;
+    const scope = `${pl.code}|${pl.tf}|${pl.adjusted ? 1 : 0}|${engineVersion ?? ''}`;
     if (scope !== cacheKeyRef.current) {
       cacheKeyRef.current = scope;
       cacheRef.current.clear();
+      prevScanCutRef.current = -1;
       setReplayHits([]);
     }
+    const prevCut = prevScanCutRef.current;
+    prevScanCutRef.current = cutIdx;
     const cached = cacheRef.current.get(cutIdx);
     if (cached !== undefined) {
       cacheRef.current.delete(cutIdx);
@@ -457,6 +497,7 @@ export function useBarReplay(
       setReplayHits(cached);
       return;
     }
+    if (prevCut >= 0 && cutIdx < prevCut) setReplayHits([]);
     const bars = pl.bars.slice(0, cutIdx + 1);
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -504,8 +545,9 @@ export function useBarReplay(
     cutRef.current = cut;
     setStartIdxState(start);
     setCutIdxState(cut);
-    originKey.current = `${pl.code}|${pl.tf}`;
+    originKey.current = `${pl.code}|${pl.tf}|${pl.adjusted ? 1 : 0}`;
     originPayloadRef.current = pl;
+    hasSavedRef.current = true;
     sessionIdRef.current = record.id;
     setSessionIdState(record.id);
     sessionNameRef.current = record.name;
@@ -528,13 +570,16 @@ export function useBarReplay(
     setPhase('ready');
   }, [applyEquity, setPhase]);
 
-  // Applies a cross-ticker/timeframe resume once its chart payload loads.
+  // Applies a cross-ticker/timeframe resume once its chart payload loads; clears stale pending resume if user navigates elsewhere.
   useEffect(() => {
-    const rec = pendingResumeRef.current;
-    if (!rec || !activePayload) return;
-    if (activePayload.code === rec.code && activePayload.tf === rec.tf) {
+    const pending = pendingResumeRef.current;
+    if (!pending || !activePayload) return;
+    const activeKey = `${activePayload.code}|${activePayload.tf}`;
+    if (activePayload.code === pending.rec.code && activePayload.tf === pending.rec.tf) {
       pendingResumeRef.current = null;
-      applyResumeRecord(rec, activePayload);
+      applyResumeRecord(pending.rec, activePayload);
+    } else if (pending.fromKey !== null && activeKey !== pending.fromKey) {
+      pendingResumeRef.current = null;
     }
   }, [activePayload, applyResumeRecord]);
 
@@ -553,10 +598,37 @@ export function useBarReplay(
       applyResumeRecord(rec, pl);
       return;
     }
+    const fromKey = pl ? `${pl.code}|${pl.tf}` : null;
     if (phaseRef.current === 'ready') finishReplay(false);
-    pendingResumeRef.current = rec;
+    pendingResumeRef.current = { rec, fromKey };
     onOpenTickerRef.current?.(rec.code, rec.tf);
   }, [applyResumeRecord, finishReplay, saveNow]);
+
+  const updateSummaryTradeJournal = useCallback(async (tradeId: string, patch: { tags?: string[]; note?: string }) => {
+    let targetSid: string | null = null;
+    setSummary(prev => {
+      if (!prev) return prev;
+      targetSid = prev.sessionId ?? null;
+      const nextTrades = prev.trades.map(t => (t.id === tradeId
+        ? {
+          ...t,
+          ...(patch.tags !== undefined ? { tags: [...patch.tags] } : {}),
+          ...(patch.note !== undefined ? { note: patch.note } : {}),
+        }
+        : t));
+      return { ...prev, trades: nextTrades, tagStats: tagBreakdown(nextTrades) };
+    });
+    if (!targetSid) return;
+    try {
+      const rec = await api.paperLoadReplaySession(targetSid);
+      if (!rec) return;
+      const nextState = updateTradeJournalEngine(rec.state, tradeId, patch);
+      await api.paperSaveReplaySession({ ...rec, state: nextState, updatedAt: Date.now() });
+      await refreshSessions();
+    } catch {
+      // ignore transient IPC failures
+    }
+  }, [refreshSessions]);
 
   const deleteSession = useCallback(async (id: string) => {
     try {
@@ -600,6 +672,7 @@ export function useBarReplay(
     refreshSessions,
     resumeSession,
     deleteSession,
+    updateSummaryTradeJournal,
     exitReplay: useCallback(() => {
       pendingResumeRef.current = null;
       finishReplay(true);

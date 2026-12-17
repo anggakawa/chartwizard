@@ -222,6 +222,14 @@ describe('MCP tool definitions', () => {
     for (const trailPct of [0, 0.0009, 0.6, '0.1']) expect(refusal('run_strategy', { trailPct })).toBe('trailPct must be 0.001–0.5');
     for (const maxHold of [0, 251, 2.5, '20', null]) expect(refusal('run_strategy', { maxHold })).toBe('maxHold must be a whole number from 1 to 250');
     for (const costPct of [-0.001, 0.051, '0', null]) expect(refusal('run_strategy', { costPct })).toBe('costPct must be 0–0.05');
+    // Optional IDX realism arguments: valid values pass, invalid bounds/types refuse cleanly.
+    expect(parseArgs('run_strategy', { buyCostPct: 0.0015, sellCostPct: 0.0025, longOnly: true, respectLimits: true })).toMatchObject({
+      ok: true, value: { buyCostPct: 0.0015, sellCostPct: 0.0025, longOnly: true, respectLimits: true },
+    });
+    for (const buyCostPct of [-0.001, 0.051, '0.0015', null]) expect(refusal('run_strategy', { buyCostPct })).toBe('buyCostPct must be 0–0.05');
+    for (const sellCostPct of [-0.001, 0.051, '0.0025', null]) expect(refusal('run_strategy', { sellCostPct })).toBe('sellCostPct must be 0–0.05');
+    for (const longOnly of ['true', 1, null]) expect(refusal('run_strategy', { longOnly })).toBe('longOnly must be true or false');
+    for (const respectLimits of ['false', 0, null]) expect(refusal('run_strategy', { respectLimits })).toBe('respectLimits must be true or false');
   });
 
   it('a strategy takes no horizon: its hold is maxHold', () => {

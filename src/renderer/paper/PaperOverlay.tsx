@@ -363,7 +363,7 @@ export function PaperOverlay({
     if (px === null || markPrice === null) return;
     if (marketOf(code) === 'IDX') {
       const snapped = snapToIdxTick(px, 'nearest');
-      if (snapped !== markPrice) px = snapped;
+      if (snapped !== markPrice && (snapped < markPrice) === (px < markPrice)) px = snapped;
     }
     setQuickMenu({ price: px, y: plusYRef.current });
   }

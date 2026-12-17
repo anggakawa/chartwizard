@@ -94,6 +94,7 @@ const MARKET_FILTERS: { id: MarketFilter; label: string }[] = [
 ];
 const NO_DRAWINGS: Drawing[] = [];
 const NO_ORDERS: readonly PaperOrder[] = [];
+const NO_TRADES: readonly PaperTrade[] = [];
 
 /** Where the drawings are kept, by ticker code; and the magnet setting. */
 const DRAWINGS_KEY = 'idx-chart.drawings.v1';
@@ -299,6 +300,16 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
     }
     return map;
   }, [paper.state.orders]);
+  const tradesByCode = useMemo(() => {
+    const map = new Map<string, PaperTrade[]>();
+    for (const tr of paper.state.trades) {
+      const key = tr.code.toUpperCase();
+      let arr = map.get(key);
+      if (!arr) { arr = []; map.set(key, arr); }
+      arr.push(tr);
+    }
+    return map;
+  }, [paper.state.trades]);
   const activatePane = useCallback((slot: number) => dispatch({ type: 'activate', pane: slot }), []);
 
   // Evaluate live paper positions / pending orders against what the visible panes show. The live quote must be in it: the loaded
@@ -887,7 +898,7 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
       <div className="toolbar chart-toolbar">
         <div className="search">
           <SearchIcon />
-          <input data-testid="ticker-search" type="search" placeholder={replay.hideSymbol ? '••••' : code} aria-label="Search ticker" value={query} spellCheck={false}
+          <input data-testid="ticker-search" type="search" placeholder={replay.phase !== 'off' && replay.hideSymbol ? '••••' : code} aria-label="Search ticker" value={query} spellCheck={false}
             onChange={e => { setQuery(e.target.value); setSearchIdx(0); }} onKeyDown={onSearchKey} onFocus={() => { setSearching(true); setSearchIdx(0); }} onBlur={() => setSearching(false)} />
           <button
             type="button"
@@ -1218,14 +1229,7 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
             const panePref = paper.sizePrefs[paneMarket];
             const handlers = paneHandlers[i];
             const req = paneRequest(state, i);
-            const paneTrades = paper.state.trades.filter(t => t.code.toUpperCase() === p.code.toUpperCase());
-            const chartExtras: Record<string, unknown> = {
-              paperTrades: paneTrades,
-              showTradeMarkers,
-              hideSymbol: replay.phase !== 'off' && replay.pane === i && replay.hideSymbol,
-              focusTrade: i === state.active ? focusTrade?.trade ?? null : null,
-              focusTradeSeq: i === state.active ? focusTrade?.seq ?? 0 : 0,
-            };
+            const paneTrades = tradesByCode.get(p.code.toUpperCase()) ?? NO_TRADES;
             return (
               <ChartPane key={i} pane={i} code={p.code} expectedKey={chartKey(req)} resetSeq={resetSeqs[i]} error={paneError(req, loads[i])} loading={loadingText(req, loads[i])}
                 active={i === state.active} outlined={state.layout > 1 && i === state.active} compact={state.layout === 4}
@@ -1251,7 +1255,11 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
                 onPaperModifyOrder={handlers.onPaperModifyOrder}
                 onPaperCancelOrder={handlers.onPaperCancelOrder}
                 onPaperQuickPending={handlers.onPaperQuickPending}
-                {...({ ...chartExtras } as object)}
+                paperTrades={paneTrades}
+                showTradeMarkers={showTradeMarkers}
+                hideSymbol={replay.phase !== 'off' && replay.pane === i && replay.hideSymbol}
+                focusTrade={i === state.active ? focusTrade?.trade ?? null : null}
+                focusTradeSeq={i === state.active ? focusTrade?.seq ?? 0 : 0}
               />
             );
           })}
@@ -1270,6 +1278,7 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
             state={paper.state}
             markPrices={markPrices}
             isReplay={paper.isReplay}
+            hideSymbol={replay.phase !== 'off' && replay.hideSymbol}
             adjusted={payload?.adjusted ?? adjusted}
             showChartWidget={showChartWidget}
             showTradeMarkers={showTradeMarkers}
@@ -1445,7 +1454,7 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
       {replay.summary && (
         <ReplaySummaryModal
           summary={replay.summary}
-          onUpdateTradeJournal={paper.updateTradeJournal}
+          onUpdateTradeJournal={replay.updateSummaryTradeJournal}
           onClose={replay.dismissSummary}
         />
       )}

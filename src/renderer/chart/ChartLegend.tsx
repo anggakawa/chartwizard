@@ -43,6 +43,8 @@ type Props = {
   /** Sub-pane indicator uids currently collapsed to a compact header bar. */
   collapsedPanes?: ReadonlySet<string>;
   onToggleCollapsePane?(uid: string): void;
+  /** Blind Drill mode: hides date labels alongside the masked ticker. */
+  hideSymbol?: boolean;
 };
 
 /** Where a row shows: in the top-left legend, or at the top of its own pane. A drag reorders rows within one of them. */
@@ -57,7 +59,7 @@ const NO_COLLAPSED: ReadonlySet<string> = new Set();
 
 export const ChartLegend = memo(function ChartLegend({
   payload, rows, signals, hover, spotlight, onToggle, onRemove, onEdit, onMove, onResetView, comparisons, onRemoveCompare, quickOrder,
-  paneTops = NO_PANES, collapsedPanes = NO_COLLAPSED, onToggleCollapsePane,
+  paneTops = NO_PANES, collapsedPanes = NO_COLLAPSED, onToggleCollapsePane, hideSymbol = false,
 }: Props) {
   const hoverIdx = useSyncExternalStore(hover.subscribe, hover.get);
   // Subscribe only to `pinned` (a primitive string | null) so Clear-lines hover changes never re-render the legend.
@@ -227,7 +229,7 @@ export const ChartLegend = memo(function ChartLegend({
             <b className={`legend-delta ${legend.changeUp ? 'up' : 'down'}`}>{legend.change}</b>
             <span className="legend-vol">Vol<b className={barTone}>{legend.vol}</b></span>
             {signal && <span data-testid="legend-volume-signal" style={{ color: SIGNAL_COLORS[signal.kind] }}>{signalText(signal)}</span>}
-            <span className="legend-date" data-testid="legend-date">{legend.date}</span>
+            <span className="legend-date" data-testid="legend-date">{hideSymbol ? '••••-••-••' : legend.date}</span>
           </span>
         )}
       </div>

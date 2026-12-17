@@ -2,7 +2,7 @@
 import { Fragment, memo, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { PatternHit } from '../../engine/index';
 import type { ChartPayload, ChartTf } from '../../shared/ipc';
-import type { OrderSide, PaperOrder, PaperPosition, PendingOrderType, SizeUnit } from '../../shared/paper';
+import type { OrderSide, PaperOrder, PaperPosition, PaperTrade, PendingOrderType, SizeUnit } from '../../shared/paper';
 import { ChartView } from './ChartView';
 import type { CompareBarSeries } from './compare';
 import type { CrosshairBus, RangeBus } from './crosshair-sync';
@@ -53,6 +53,11 @@ type Props = {
   onPaperModifyOrder?(id: string, price: number): void;
   onPaperCancelOrder?(id: string): void;
   onPaperQuickPending?(side: OrderSide, orderType: PendingOrderType, qty: number, price: number): void;
+  paperTrades?: readonly PaperTrade[];
+  showTradeMarkers?: boolean;
+  hideSymbol?: boolean;
+  focusTrade?: PaperTrade | null;
+  focusTradeSeq?: number;
 };
 
 export const ChartPane = memo(function ChartPane({
@@ -97,7 +102,7 @@ export const ChartPane = memo(function ChartPane({
             <span className="hit-card-title">{card.title}</span>
             <span className={`badge status-${card.status}`}>{card.statusText}</span>
           </div>
-          <div className="hit-card-when">{card.when}</div>
+          <div className="hit-card-when">{rest.hideSymbol ? '••••-••-••' : card.when}</div>
           {card.rows.length > 0 && (
             <dl className="hit-card-rows">
               {card.rows.map(r => (

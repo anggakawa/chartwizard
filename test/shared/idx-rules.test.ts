@@ -94,4 +94,13 @@ describe('idx-rules fee presets', () => {
     expect(findIdxFeePreset('zero')).toMatchObject({ buyBps: 0, sellBps: 0 });
     expect(IDX_FEE_PRESETS.length).toBeGreaterThanOrEqual(8);
   });
+
+  it('handles non-finite inputs defensively in tick helpers', () => {
+    expect(idxTickSize(NaN)).toBe(1);
+    expect(idxTickSize(Infinity)).toBe(1);
+    expect(snapToIdxTick(Infinity)).toBe(1);
+    expect(snapToIdxTick(NaN)).toBe(1);
+    expect(stepIdxPrice(1000, Infinity)).toBe(1000);
+    expect(stepIdxPrice(1000, NaN)).toBe(1000);
+  });
 });

@@ -156,7 +156,7 @@ export type PaperController = {
   restoreReplayWallet(state: PaperState): void;
   /** Current sandboxed replay wallet synchronously (null when not replaying). */
   getReplayState(): PaperState | null;
-  evaluateReplayBar(code: string, bar: OhlcBar, prevClose?: number | null): PaperFillEvent[];
+  evaluateReplayBar(code: string, bar: OhlcBar, prevClose?: number | null, maskSymbol?: boolean): PaperFillEvent[];
   endReplayWallet(): PaperState;
   updateTradeJournal(tradeId: string, patch: { tags?: string[]; note?: string }): Promise<void>;
   updateReplaySettings(patch: {
@@ -429,20 +429,22 @@ export function usePaperTrading(syncVersion: string): PaperController {
 
   const getReplayState = useCallback((): PaperState | null => replayRef.current, []);
 
-  const evaluateReplayBar = useCallback((code: string, bar: OhlcBar, prevClose?: number | null): PaperFillEvent[] => {
+  const evaluateReplayBar = useCallback((code: string, bar: OhlcBar, prevClose?: number | null, maskSymbol = false): PaperFillEvent[] => {
     const cur = replayRef.current;
     if (!cur) return [];
     const evalBar: OhlcBar = prevClose !== undefined && prevClose !== null && Number.isFinite(prevClose) && prevClose > 0
       ? { ...bar, prevClose }
       : bar;
-    const { state: next, events } = evaluateBars(cur, code, [evalBar]);
+    const { state: next, events } = evaluateBars(cur, code, [evalBar], { settledBefore: evalBar.t + 1 });
     if (next !== cur) {
       replayRef.current = next;
       setReplayState(next);
     }
     if (events.length > 0) {
       const currency: PaperCurrency = marketOf(code) === 'IDX' ? 'IDR' : 'USD';
-      showNotice('info', formatFillNotice(events[events.length - 1], currency));
+      const ev = events[events.length - 1];
+      const shown = maskSymbol ? { ...ev, code: '••••' } : ev;
+      showNotice('info', formatFillNotice(shown, currency));
     }
     return events;
   }, [showNotice]);
@@ -489,10 +491,9 @@ export function usePaperTrading(syncVersion: string): PaperController {
     if (clean.sellFeeBps !== undefined) nextIdr.sellFeeBps = clean.sellFeeBps;
     if (clean.idxLongOnly !== undefined) nextIdr.idxLongOnly = clean.idxLongOnly;
     if (clean.respectLimits !== undefined) nextIdr.respectLimits = clean.respectLimits;
-    if (clean.startingBalance !== undefined) {
-      const delta = clean.startingBalance - idr.startingBalance;
+    if (clean.startingBalance !== undefined && cur.trades.length === 0 && cur.positions.length === 0) {
       nextIdr.startingBalance = clean.startingBalance;
-      nextIdr.balance = idr.balance + delta;
+      nextIdr.balance = clean.startingBalance;
     }
     const next: PaperState = { ...cur, accounts: { ...cur.accounts, IDR: nextIdr } };
     replayRef.current = next;

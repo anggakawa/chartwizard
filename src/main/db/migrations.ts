@@ -184,7 +184,11 @@ ALTER TABLE paper_accounts ADD COLUMN sell_fee_bps INTEGER;
 ALTER TABLE paper_accounts ADD COLUMN idx_long_only INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE paper_accounts ADD COLUMN respect_limits INTEGER NOT NULL DEFAULT 1;
 
--- Optional setup/mistake tags and note on closed trades
+-- Optional setup/mistake tags and note on open positions, pending orders, and closed trades
+ALTER TABLE paper_positions ADD COLUMN entry_tags_json TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE paper_positions ADD COLUMN entry_note TEXT NOT NULL DEFAULT '';
+ALTER TABLE paper_orders ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE paper_orders ADD COLUMN note TEXT NOT NULL DEFAULT '';
 ALTER TABLE paper_trades ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]';
 ALTER TABLE paper_trades ADD COLUMN note TEXT NOT NULL DEFAULT '';
 

@@ -12,7 +12,7 @@ import { errorText, humanName, ymdToIso } from '../format';
 import { Seg } from './Seg';
 import {
   DEFAULT_STRATEGY_SORT, EXIT_HINT, EXIT_PRESET_OPTIONS, STRATEGY_COLUMNS, TRADE_OUTCOME_LABEL, applyFeePreset, fmtBars, fmtFactor, leftOutLine, parseExitDraft,
-  setFeeSide, sortStrategy, strategyEmpty, strategyFooter, type ExitBox, type ExitDraft, type StrategySort, type StrategySortKey,
+  setFeeSide, sortStrategy, strategyEmpty, strategyFooter, toggleExitGuard, type ExitBox, type ExitDraft, type StrategySort, type StrategySortKey,
 } from './strategy-view';
 import { coverageLine, fmtPct, fmtRate, limitLine } from './view';
 
@@ -229,9 +229,9 @@ export function StrategyPanel({ filter, draft, onDraft, active, reloads, engineV
             <span className="field-label">IDX guards</span>
             <div className="chips" role="group" aria-label="IDX guards">
               <button type="button" className="chip" aria-pressed={draft.longOnly}
-                onClick={() => onDraft({ ...draft, longOnly: !draft.longOnly })}>Long-only (IDX)</button>
+                onClick={() => onDraft(toggleExitGuard(draft, 'longOnly'))}>Long-only (IDX)</button>
               <button type="button" className="chip" aria-pressed={draft.respectLimits}
-                onClick={() => onDraft({ ...draft, respectLimits: !draft.respectLimits })}>ARA/ARB &amp; 0-vol lock</button>
+                onClick={() => onDraft(toggleExitGuard(draft, 'respectLimits'))}>ARA/ARB &amp; 0-vol lock</button>
             </div>
           </div>
         </div>
@@ -303,7 +303,7 @@ export function StrategyPanel({ filter, draft, onDraft, active, reloads, engineV
           </div>
         </section>
       )}
-      <footer className="bt-foot">{strategyFooter(rules ?? { ...IDX_DEFAULT_EXIT_RULES, longOnly: draft.longOnly, respectLimits: draft.respectLimits })}</footer>
+      <footer className="bt-foot">{strategyFooter(rules ?? request?.exit ?? { ...IDX_DEFAULT_EXIT_RULES, longOnly: draft.longOnly, respectLimits: draft.respectLimits })}</footer>
     </>
   );
 }

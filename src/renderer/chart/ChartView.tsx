@@ -588,7 +588,10 @@ export const ChartView = memo(function ChartView(props: Props) {
     // Minute bars show the time on the axis. Their times are WIB wall-clock times as UTC seconds, and lightweight-charts
     // formats in UTC, so the axis reads WIB.
     const intraday = payload !== null && isIntradayTf(payload.tf);
-    h.chart.applyOptions({ timeScale: { timeVisible: intraday, secondsVisible: false } });
+    h.chart.applyOptions({
+      timeScale: { timeVisible: intraday, secondsVisible: false, visible: !props.hideSymbol },
+      localization: props.hideSymbol ? { timeFormatter: () => '••••-••-••' } : { timeFormatter: undefined },
+    });
     // Day strings and minute timestamps cannot share the time scale: a crosshair put here by another pane on the previous
     // chart's bars goes with them. Daily and weekly share one kind, so switching between them keeps it as before.
     if (intraday !== shownIntraday.current) {
@@ -699,7 +702,7 @@ export const ChartView = memo(function ChartView(props: Props) {
       }
     }
     shown.current = next;
-  }, [payload, themeId, chartType]);
+  }, [payload, themeId, chartType, props.hideSymbol]);
 
   // Explicit symbol click (even re-clicking the already-open ticker) refreshes & recenters the chart once its bars are shown.
   useEffect(() => {
@@ -728,7 +731,6 @@ export const ChartView = memo(function ChartView(props: Props) {
       name: '',
       live: null,
       historyVendor: undefined,
-      bars: payload.bars.map(b => ({ ...b, t: 0 })),
     };
   }, [payload, props.hideSymbol]);
   useEffect(() => {
@@ -904,32 +906,29 @@ export const ChartView = memo(function ChartView(props: Props) {
     h.priceOverlay.setModel(model, focus, props.hoverKey);
     h.rsiOverlay.setModel(model, focus, props.hoverKey);
     // The hit key is the marker's id, so hovering or clicking a focus-mode dot names its hit.
-    const patternMarkers: { idx: number; marker: SeriesMarker<Time> }[] = model.markers
+    const patternMarkers: { idx: number; order: number; marker: SeriesMarker<Time> }[] = model.markers
       .filter(m => list[m.idx] !== undefined)
       .map(m => ({
         idx: m.idx,
+        order: 0,
         marker: {
           id: m.key, time: chartTime(list[m.idx].t) as Time, position: m.position, shape: m.shape, text: m.text, size: m.size,
           color: isFaded(m.key, focus, props.hoverKey) ? `${m.color}26` : m.color,
         },
       }));
-    const tradeMarkers: { idx: number; marker: SeriesMarker<Time> }[] = paperMarkers
+    const tradeMarkers: { idx: number; order: number; marker: SeriesMarker<Time> }[] = paperMarkers
       .filter(m => list[m.idx] !== undefined)
       .map(m => ({
         idx: m.idx,
+        order: m.kind === 'entry' ? 1 : 2,
         marker: {
           id: m.id, time: chartTime(list[m.idx].t) as Time, position: m.position, shape: m.shape, text: m.text,
           size: 1, color: COLORS[m.color],
         },
       }));
-    // LWC 5.2.1 requires markers sorted ascending by time; bar indexes are strictly ascending with bar time.
-    const merged = [...patternMarkers, ...tradeMarkers].sort((a, b) => a.idx - b.idx);
-    const strict: { idx: number; marker: SeriesMarker<Time> }[] = [];
-    for (const item of merged) {
-      if (strict.length > 0 && strict[strict.length - 1].idx === item.idx) strict[strict.length - 1] = item;
-      else strict.push(item);
-    }
-    h.markers.setMarkers(strict.map(x => x.marker));
+    // LWC 5.2.1 requires markers sorted non-decreasing by time and stacks same-bar markers cleanly.
+    const merged = [...patternMarkers, ...tradeMarkers].sort((a, b) => a.idx - b.idx || a.order - b.order);
+    h.markers.setMarkers(merged.map(x => x.marker));
     el.dataset.overlays = String(model.segments.length + model.zones.length + model.markers.length);
     el.dataset.paperMarkers = String(paperMarkers.length);
   }, [payload, model, selected, props.hoverKey, paperMarkers, themeId]);
@@ -1170,7 +1169,7 @@ export const ChartView = memo(function ChartView(props: Props) {
       {payload && legendPayload && (
         <ChartLegend payload={legendPayload} rows={computed} signals={signals} hover={hover} spotlight={spotlight} onToggle={onToggleIndicator} onRemove={onRemoveIndicator}
           onEdit={onEditIndicator} onMove={onMoveIndicator} onResetView={handleResetView} comparisons={alignedComparisons} onRemoveCompare={props.onRemoveCompare} quickOrder={props.quickOrder}
-          paneTops={paneTops} collapsedPanes={collapsedPanes} onToggleCollapsePane={toggleCollapsePane} />
+          paneTops={paneTops} collapsedPanes={collapsedPanes} onToggleCollapsePane={toggleCollapsePane} hideSymbol={props.hideSymbol} />
       )}
     </div>
   );

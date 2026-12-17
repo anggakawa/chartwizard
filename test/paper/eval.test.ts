@@ -183,4 +183,39 @@ describe('paper bar evaluator', () => {
     }], { idGen });
     expect(legacy.events).toMatchObject([{ kind: 'sl', price: 7650 }]);
   });
+
+  it('live seenAt close check evaluates ARA/ARB & 0-vol locks against the real OHLCV bar, not a synthetic flat bar', () => {
+    // Bought same day on a liquid, wide-range -8% bar (h > l, high volume): must NOT falsely block as arb_locked.
+    let s = createEmptyPaperState(1000);
+    s = placeOrder(s, {
+      code: 'BBCA', side: 'buy', orderType: 'market', qty: 1000, price: 9600, currentPrice: 9600,
+      barTime: 20261102, seenAt: 202611021000, sl: 9300,
+    }, { idGen });
+    const liquidDown: OhlcBar[] = [
+      { t: 20261101, o: 10000, h: 10050, l: 9950, c: 10000, v: 50_000_000 },
+      { t: 20261102, o: 10000, h: 10000, l: 9200, c: 9200, v: 50_000_000 },
+    ];
+    const filled = evaluateBars(s, 'BBCA', liquidDown, { idGen, respectLimits: true, seenAt: 202611021400 });
+    expect(filled.events).toMatchObject([{ kind: 'sl', price: 9200 }]);
+    expect(filled.state.positions).toHaveLength(0);
+
+    // Conversely, if the real bar has v === 0, seenAt close check still respects zero_volume.
+    const zeroVol = evaluateBars(s, 'BBCA', [liquidDown[0], { ...liquidDown[1], v: 0 }], {
+      idGen, respectLimits: true, seenAt: 202611021400,
+    });
+    expect(zeroVol.events).toMatchObject([{ kind: 'blocked', lockReason: 'zero_volume' }]);
+    expect(zeroVol.state.positions).toHaveLength(1);
+  });
+
+  it('forwards tags and note from a pending limit order into the filled position and closed trade', () => {
+    let s = createEmptyPaperState(1000);
+    s = placeOrder(s, {
+      code: 'BBCA', side: 'buy', orderType: 'limit', qty: 1000, price: 8800, currentPrice: 9000,
+      barTime: 20261101, sl: 8600, tp: 9400, tags: ['Pullback'], note: 'support retest',
+    }, { idGen });
+    const filled = evaluateBars(s, 'BBCA', [{ t: 20261102, o: 8900, h: 8950, l: 8750, c: 8850, v: 100_000 }], { idGen });
+    expect(filled.state.positions[0]).toMatchObject({ entryTags: ['Pullback'], entryNote: 'support retest' });
+    const closed = evaluateBars(filled.state, 'BBCA', [{ t: 20261103, o: 8900, h: 9500, l: 8850, c: 9450, v: 100_000 }], { idGen });
+    expect(closed.state.trades[0]).toMatchObject({ tags: ['Pullback'], note: 'support retest', exitReason: 'tp' });
+  });
 });

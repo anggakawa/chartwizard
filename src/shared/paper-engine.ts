@@ -213,7 +213,7 @@ export function executeFill(
     const entryFee = calcSideFee(qty * fillPrice, account, params.side);
     nextBalance -= entryFee;
     const tags = mergeTags(existing.entryTags, params.tags);
-    const note = existing.entryNote ?? params.note;
+    const note = existing.entryNote && existing.entryNote !== '' ? existing.entryNote : params.note;
     nextPositions = [
       ...nextPositions,
       {
@@ -358,6 +358,8 @@ export function placeOrder(
     tp: req.tp ?? null,
     createdAt: req.barTime,
     lastEvalBarTime: req.seenAt === undefined ? req.barTime : laterKey(req.barTime, req.seenAt),
+    ...(req.tags !== undefined ? { tags: [...req.tags] } : {}),
+    ...(req.note !== undefined ? { note: req.note } : {}),
   };
   return { ...state, orders: [order, ...state.orders] };
 }
@@ -417,6 +419,9 @@ export function modifyPendingOrder(state: PaperState, req: ModifyOrderRequest, c
   const tp = req.tp !== undefined ? req.tp : order.tp;
   if (currentPrice !== undefined && Number.isFinite(currentPrice) && currentPrice > 0) {
     validatePendingPrice(order.side, order.orderType, price, currentPrice);
+  }
+  if (order.side === 'sell') {
+    assertLongOnlySell(state, order.code, order.currency, state.accounts[order.currency], qty);
   }
   validateBrackets(orderToPositionSide(order.side), price, sl, tp);
   return {
