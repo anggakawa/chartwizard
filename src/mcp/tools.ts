@@ -152,6 +152,16 @@ const SCHEMAS = {
         + 'A signal counts as a trade only once that bar exists, even if a stop or target was hit earlier; until then it is in leftOut.open.'),
     costPct: z.number({ error: 'must be 0–0.05' }).min(0, 'must be 0–0.05').max(MAX_COST, 'must be 0–0.05').default(0)
       .describe('The round trip\'s cost as a fraction of the entry value, taken off every trade once (default 0; 0.004 is 0.4%)'),
+    buyCostPct: z.number({ error: 'must be 0–0.05' }).min(0, 'must be 0–0.05').max(MAX_COST, 'must be 0–0.05').optional()
+      .describe('Optional explicit entry-side fee as a fraction of the entry value (e.g. 0.0015 = 0.15% buy). When buyCostPct or '
+        + 'sellCostPct is given, fees are applied multiplicatively per side instead of costPct; omitted sides default to 0.'),
+    sellCostPct: z.number({ error: 'must be 0–0.05' }).min(0, 'must be 0–0.05').max(MAX_COST, 'must be 0–0.05').optional()
+      .describe('Optional explicit exit-side fee as a fraction of the exit value (e.g. 0.0025 = 0.25% sell incl. PPh Final). '
+        + 'When buyCostPct or sellCostPct is given, fees are applied multiplicatively per side instead of costPct.'),
+    longOnly: z.boolean({ error: 'must be true or false' }).optional()
+      .describe('Skip bearish (short) signals when true; omitted/false trades them as shorts, as the legacy engine does'),
+    respectLimits: z.boolean({ error: 'must be true or false' }).optional()
+      .describe('Block entries on zero-volume or ARA/ARB limit-locked bars and defer exits past locks when true; omitted/false ignores limits'),
   }),
   get_broker_flow: z.object({
     stock: code.optional().describe('An IDX stock: who sells and buys it, and where each of those brokers moved'),

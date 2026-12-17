@@ -356,7 +356,13 @@ export function createMcpService(d: McpServiceDeps): McpService {
     async run_strategy(a) {
       const request = parseStrategyRequest({
         filter: { kind: a.kind, period: a.period, bias: a.bias, minAvgValue: a.minAvgValue ?? DEFAULT_MIN_AVG_VALUE.IDX, minScore: a.minScore, sector: a.sector ?? null },
-        exit: { stop: a.stop, target: a.target, trailPct: a.trailPct, maxHold: a.maxHold, costPct: a.costPct },
+        exit: {
+          stop: a.stop, target: a.target, trailPct: a.trailPct, maxHold: a.maxHold, costPct: a.costPct,
+          ...(a.buyCostPct !== undefined ? { buyCostPct: a.buyCostPct } : {}),
+          ...(a.sellCostPct !== undefined ? { sellCostPct: a.sellCostPct } : {}),
+          ...(a.longOnly !== undefined ? { longOnly: a.longOnly } : {}),
+          ...(a.respectLimits !== undefined ? { respectLimits: a.respectLimits } : {}),
+        },
       });
       // The schema has already checked every field; this is the request's own validator as a second lock.
       if (request === null) throw new McpError('invalid_input', 'Invalid strategy request');
