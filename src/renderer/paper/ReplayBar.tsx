@@ -138,13 +138,94 @@ export function ReplayBar({
     if (Number.isFinite(bal) && bal > 0) onUpdateReplaySettings?.({ startingBalance: bal });
   }
 
+  const sessionsControl = (
+    <div className="replay-pop-wrap" ref={sessionsRef}>
+      <button
+        type="button"
+        className="chip replay-sessions-btn"
+        data-testid="replay-sessions-btn"
+        aria-expanded={sessionsOpen}
+        title="Saved replay sessions"
+        onClick={openSessions}
+      >
+        Sessions{savedSessions.length > 0 ? ` (${sessions.length})` : ''}
+      </button>
+      {sessionsOpen && (
+        <div className="replay-pop replay-sessions-pop" data-testid="replay-sessions-popover" onMouseDown={e => e.stopPropagation()}>
+          <div className="replay-pop-head">
+            <span className="replay-pop-title">Saved sessions</span>
+            <button
+              type="button"
+              className={`chip${allTickers ? ' is-active' : ''}`}
+              aria-pressed={allTickers}
+              data-testid="replay-sessions-all"
+              onClick={() => { setAllTickers(a => !a); onRefreshSessions?.(); }}
+            >
+              All tickers
+            </button>
+          </div>
+          {sessionId && (
+            <label className="replay-pop-field replay-pop-rename">
+              <span>Active session name</span>
+              <input
+                type="text"
+                data-testid="replay-session-rename"
+                value={hideSymbol ? masked : sessionName}
+                readOnly={hideSymbol}
+                maxLength={80}
+                onChange={e => onSetSessionName?.(e.target.value)}
+              />
+            </label>
+          )}
+          {sessions.length === 0 ? (
+            <div className="replay-pop-empty">No saved replay sessions yet.</div>
+          ) : (
+            <div className="replay-session-list">
+              {sessions.map(s => (
+                <div key={s.id} className={`replay-session-row${s.id === sessionId ? ' is-active' : ''}`} data-testid="replay-session-row">
+                  <div className="replay-session-info">
+                    <b>{hideSymbol ? masked : s.name}</b>
+                    <span>
+                      {hideSymbol ? '••••-••-•• → ••••-••-••' : `${barLabel(s.startTime)} → ${barLabel(s.cutTime)}`}
+                      {' · '}{s.tf} · {s.tradeCount} {s.tradeCount === 1 ? 'trade' : 'trades'} · {fmtSignedPct(s.netReturnPct)}
+                    </span>
+                  </div>
+                  <div className="replay-session-actions">
+                    <button
+                      type="button"
+                      className="replay-session-btn"
+                      data-testid={`replay-resume-${s.id}`}
+                      onClick={() => { onResumeSession?.(s.id); setSessionsOpen(false); }}
+                    >
+                      Resume
+                    </button>
+                    <button
+                      type="button"
+                      className="replay-session-btn is-danger"
+                      onClick={() => { void onDeleteSession?.(s.id); }}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div className="replay-strip" data-testid="replay-bar" role="region" aria-label="Bar replay controls">
       {phase === 'picking' ? (
         <div className="replay-strip-inner">
           <span className="replay-strip-badge"><ScissorsIcon size={13} />Bar Replay</span>
           <span className="replay-prompt">Click any candle on the chart to set the starting bar (Esc to cancel)</span>
-          <button type="button" className="replay-exit" onClick={onExit}>Cancel</button>
+          <div className="replay-right">
+            {sessionsControl}
+            <button type="button" className="replay-exit" onClick={onExit}>Cancel</button>
+          </div>
         </div>
       ) : (
         <div className="replay-strip-inner">
@@ -310,81 +391,7 @@ export function ReplayBar({
               </div>
             )}
 
-            <div className="replay-pop-wrap" ref={sessionsRef}>
-              <button
-                type="button"
-                className="chip replay-sessions-btn"
-                data-testid="replay-sessions-btn"
-                aria-expanded={sessionsOpen}
-                title="Saved replay sessions"
-                onClick={openSessions}
-              >
-                Sessions{savedSessions.length > 0 ? ` (${sessions.filter(s => allTickers || code === undefined || s.code === code.toUpperCase()).length})` : ''}
-              </button>
-              {sessionsOpen && (
-                <div className="replay-pop replay-sessions-pop" data-testid="replay-sessions-popover" onMouseDown={e => e.stopPropagation()}>
-                  <div className="replay-pop-head">
-                    <span className="replay-pop-title">Saved sessions</span>
-                    <button
-                      type="button"
-                      className={`chip${allTickers ? ' is-active' : ''}`}
-                      aria-pressed={allTickers}
-                      data-testid="replay-sessions-all"
-                      onClick={() => { setAllTickers(a => !a); onRefreshSessions?.(); }}
-                    >
-                      All tickers
-                    </button>
-                  </div>
-                  {sessionId && (
-                    <label className="replay-pop-field replay-pop-rename">
-                      <span>Active session name</span>
-                      <input
-                        type="text"
-                        data-testid="replay-session-rename"
-                        value={hideSymbol ? masked : sessionName}
-                        readOnly={hideSymbol}
-                        maxLength={80}
-                        onChange={e => onSetSessionName?.(e.target.value)}
-                      />
-                    </label>
-                  )}
-                  {sessions.length === 0 ? (
-                    <div className="replay-pop-empty">No saved replay sessions yet.</div>
-                  ) : (
-                    <div className="replay-session-list">
-                      {sessions.map(s => (
-                        <div key={s.id} className={`replay-session-row${s.id === sessionId ? ' is-active' : ''}`} data-testid="replay-session-row">
-                          <div className="replay-session-info">
-                            <b>{hideSymbol ? masked : s.name}</b>
-                            <span>
-                              {hideSymbol ? '••••-••-•• → ••••-••-••' : `${barLabel(s.startTime)} → ${barLabel(s.cutTime)}`}
-                              {' · '}{s.tf} · {s.tradeCount} {s.tradeCount === 1 ? 'trade' : 'trades'} · {fmtSignedPct(s.netReturnPct)}
-                            </span>
-                          </div>
-                          <div className="replay-session-actions">
-                            <button
-                              type="button"
-                              className="replay-session-btn"
-                              data-testid={`replay-resume-${s.id}`}
-                              onClick={() => { onResumeSession?.(s.id); setSessionsOpen(false); }}
-                            >
-                              Resume
-                            </button>
-                            <button
-                              type="button"
-                              className="replay-session-btn is-danger"
-                              onClick={() => { void onDeleteSession?.(s.id); }}
-                            >
-                              Delete
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
+            {sessionsControl}
 
             <button
               type="button"
