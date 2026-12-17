@@ -1251,6 +1251,7 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
             state={paper.state}
             markPrices={markPrices}
             isReplay={paper.isReplay}
+            adjusted={payload?.adjusted ?? adjusted}
             showChartWidget={showChartWidget}
             tradeMode={tradeMode}
             setupPlan={activePlan}
@@ -1276,6 +1277,7 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
             }}
             onCancelOrder={id => { void paper.cancelOrder(id); }}
             onResetAccount={req => { void paper.resetAccount(req); }}
+            onUpdateTradeJournal={paper.updateTradeJournal}
             onClosePanel={() => setRightPanel(null)}
           />
         )}
@@ -1395,11 +1397,26 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
           playing={replay.playing}
           speed={replay.speed}
           hidePatterns={replay.hidePatterns}
+          hideSymbol={replay.hideSymbol}
+          canRewind={replay.canRewind}
+          sessionId={replay.sessionId}
+          sessionName={replay.sessionName}
+          savedSessions={replay.savedSessions}
+          code={code}
+          account={paper.state.accounts[paperCurrencyOf(code)]}
           onRepick={replay.enterPicking}
           onTogglePlay={replay.togglePlay}
           onStep={replay.stepForward}
+          onRewind={replay.stepBack}
+          onJumpDate={replay.jumpToDate}
           onSpeed={replay.setSpeed}
           onHidePatterns={replay.setHidePatterns}
+          onHideSymbol={replay.setHideSymbol}
+          onSetSessionName={replay.setSessionName}
+          onRefreshSessions={() => { void replay.refreshSessions(); }}
+          onResumeSession={id => { void replay.resumeSession(id); }}
+          onDeleteSession={id => { void replay.deleteSession(id); }}
+          onUpdateReplaySettings={paper.updateReplaySettings}
           onExit={replay.exitReplay}
         />
       )}

@@ -1,22 +1,23 @@
 // Vela-style right-side Order Panel: account snapshot, inline Market/Limit/Stop ticket with
 // IDR/Lots/% equity/Risk sizing, SL/TP quick shortcuts, and card-based Positions/Orders/History tabs.
 import { useEffect, useMemo, useState } from 'react';
-import { unrealizedPnl } from '../../shared/paper-engine';
+import { effectiveSellFeeBps, unrealizedPnl, validateBrackets, validatePendingPrice } from '../../shared/paper-engine';
 import {
   fmtPaperMoney, fmtPaperQtyLong, fmtSignedPct, paperCurrencyOf, resolveOrderSize, roundQtyForMarket,
 } from '../../shared/paper-sizing';
-import { accountSummary, tradesToCsv } from '../../shared/paper-stats';
+import { accountSummary, MISTAKE_TAG_PRESETS, SETUP_TAG_PRESETS, tradesToCsv } from '../../shared/paper-stats';
 import { barLabel } from '../../shared/bar-time';
 import { bareCode, marketOf } from '../../shared/markets';
+import { IDX_FEE_PRESETS, findIdxFeePreset, snapToIdxTick, type TickSnapMode } from '../../shared/idx-rules';
 import {
-  DEFAULT_PAPER_BALANCE, IDX_LOT_SIZE, PAPER_CURRENCIES, type OrderSide, type OrderType,
-  type PaperCurrency, type PaperState, type PlaceOrderRequest, type ResetAccountRequest,
+  DEFAULT_PAPER_BALANCE, IDX_LOT_SIZE, MAX_TRADE_TAG_LEN, MAX_TRADE_TAGS, PAPER_CURRENCIES,
+  type OrderSide, type OrderType, type PaperCurrency, type PaperState, type PaperTrade, type PlaceOrderRequest, type ResetAccountRequest,
 } from '../../shared/paper';
 import type { TradeMode, TradePlan } from '../../shared/signal-check';
 import type { OrderDraftRequest } from '../chart/OrderbookPanel';
 import { api } from '../api';
 import { fmtPrice } from '../format';
-import { CloseIcon, DownloadIcon, GearIcon } from '../icons';
+import { CloseIcon, DownloadIcon, GearIcon, LockIcon } from '../icons';
 
 type PanelTab = 'order' | 'positions' | 'orders' | 'history';
 type QtyMode = 'notional' | 'qty' | 'pct' | 'risk';
@@ -29,6 +30,8 @@ type Props = {
   state: PaperState;
   markPrices: ReadonlyMap<string, number>;
   isReplay: boolean;
+  /** Whether the active chart shows split/dividend-adjusted prices (IDX Fraksi snapping safety rule). */
+  adjusted?: boolean;
   showChartWidget: boolean;
   tradeMode?: TradeMode;
   setupPlan?: TradePlan | null;
@@ -40,7 +43,14 @@ type Props = {
   onUpdateBracket(code: string, which: 'sl' | 'tp', value: number | null): void;
   onCancelOrder(id: string): void;
   onResetAccount(req: ResetAccountRequest): void;
+  onUpdateTradeJournal?(tradeId: string, patch: { tags?: string[]; note?: string }): Promise<void>;
+  onFocusTrade?(trade: PaperTrade): void;
   onClosePanel(): void;
+};
+
+const pctToBps = (raw: string, fallback: number): number => {
+  const v = Number(raw);
+  return Number.isFinite(v) && v >= 0 ? Math.min(500, Math.round(v * 100)) : fallback;
 };
 
 function fmtCommas(raw: string): string {
@@ -52,10 +62,10 @@ function fmtCommas(raw: string): string {
 }
 
 export function OrderPanel({
-  code, currentPrice, barTime, state, markPrices, isReplay,
+  code, currentPrice, barTime, state, markPrices, isReplay, adjusted = false,
   showChartWidget, tradeMode = 'scalp', setupPlan = null, draft = null,
   onShowChartWidgetChange, onPlaceOrder, onOpenTicker,
-  onClosePosition, onUpdateBracket, onCancelOrder, onResetAccount, onClosePanel,
+  onClosePosition, onUpdateBracket, onCancelOrder, onResetAccount, onUpdateTradeJournal, onFocusTrade, onClosePanel,
 }: Props) {
   const market = marketOf(code);
   const tickerCurrency = paperCurrencyOf(code);
@@ -74,13 +84,69 @@ export function OrderPanel({
   const [draftTag, setDraftTag] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  // Journal tags / note attached to a new order.
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [noteInput, setNoteInput] = useState('');
+  const [tagsOpen, setTagsOpen] = useState(true);
+  const [customTag, setCustomTag] = useState('');
+
   // Account settings popover
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [startBalStr, setStartBalStr] = useState('');
-  const [feePctStr, setFeePctStr] = useState('');
+  const [buyFeePctStr, setBuyFeePctStr] = useState('');
+  const [sellFeePctStr, setSellFeePctStr] = useState('');
+  const [longOnlyDraft, setLongOnlyDraft] = useState(true);
+  const [respectLimitsDraft, setRespectLimitsDraft] = useState(true);
 
   // Inline SL/TP editing in Positions tab
   const [editingBracket, setEditingBracket] = useState<{ code: string; which: 'sl' | 'tp'; value: string } | null>(null);
+  // Inline journal editing on closed trades in History.
+  const [editingTrade, setEditingTrade] = useState<{ id: string; tags: string[]; note: string; custom: string } | null>(null);
+
+  /** Snaps an IDX price to a tick only when the snapped price still passes the caller's validity constraint. */
+  function snapPriceMode(raw: number, mode: TickSnapMode, valid: (v: number) => boolean): number {
+    const fallback = Number(raw.toPrecision(6));
+    if (market !== 'IDX') return fallback;
+    const snapped = snapToIdxTick(raw, mode);
+    return valid(snapped) ? snapped : fallback;
+  }
+
+  function snapPendingSuggestion(raw: number, s: OrderSide, t: OrderType): number {
+    if (market !== 'IDX') return Number(raw.toPrecision(6));
+    const pendingType = t === 'limit' ? 'limit' : 'stop';
+    const mode: TickSnapMode = t === 'limit' ? (s === 'buy' ? 'floor' : 'ceil') : (s === 'buy' ? 'ceil' : 'floor');
+    let snapped = snapToIdxTick(raw, mode);
+    const check = (v: number): boolean => {
+      try {
+        validatePendingPrice(s, pendingType, v, currentPrice && currentPrice > 0 ? currentPrice : raw);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    if (!check(snapped)) snapped = snapToIdxTick(raw, 'nearest');
+    if (!check(snapped)) return Number(raw.toPrecision(6));
+    return snapped;
+  }
+
+  function snapBracket(raw: number, which: 'sl' | 'tp', s: OrderSide, entry: number): number {
+    if (market !== 'IDX') return Number(raw.toPrecision(6));
+    const side = s === 'buy' ? 'long' : 'short';
+    const mode: TickSnapMode = which === 'sl' ? (s === 'buy' ? 'floor' : 'ceil') : (s === 'buy' ? 'ceil' : 'floor');
+    const check = (v: number): boolean => {
+      try {
+        validateBrackets(side, entry, which === 'sl' ? v : null, which === 'tp' ? v : null);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const snapped = snapToIdxTick(raw, mode);
+    if (check(snapped)) return snapped;
+    const nearest = snapToIdxTick(raw, 'nearest');
+    if (check(nearest)) return nearest;
+    return Number(raw.toPrecision(6));
+  }
 
   // Sync displayed currency and sensible default notional when switching market (e.g. IDX <-> US/Crypto).
   useEffect(() => {
@@ -91,9 +157,13 @@ export function OrderPanel({
     setSlInput('');
     setTpInput('');
     setDraftTag(null);
+    setSelectedTags([]);
+    setNoteInput('');
+    setCustomTag('');
+    setEditingTrade(null);
     if (currentPrice !== null) {
       const mult = orderType === 'limit' ? (side === 'buy' ? 0.98 : 1.02) : (side === 'buy' ? 1.02 : 0.98);
-      setLimitPriceStr(String(Number((currentPrice * mult).toPrecision(6))));
+      setLimitPriceStr(String(snapPendingSuggestion(currentPrice * mult, side, orderType)));
     }
   }, [code]);
 
@@ -120,6 +190,24 @@ export function OrderPanel({
   const orders = useMemo(() => state.orders.filter(o => o.currency === currency), [state.orders, currency]);
   const trades = useMemo(() => state.trades.filter(t => t.currency === currency), [state.trades, currency]);
 
+  const idxLongOnlyOn = market === 'IDX' && (account.idxLongOnly ?? currency === 'IDR');
+  const codePos = positions.find(p => p.code.toUpperCase() === code.toUpperCase()) ?? null;
+  const heldLongQty = codePos?.side === 'long' ? codePos.qty : 0;
+  const sellLocked = idxLongOnlyOn && side === 'sell' && heldLongQty <= 0;
+
+  function toggleTag(tag: string) {
+    setSelectedTags(prev => (prev.includes(tag)
+      ? prev.filter(t => t !== tag)
+      : prev.length >= MAX_TRADE_TAGS ? prev : [...prev, tag]));
+  }
+
+  function addCustomTag() {
+    const tag = customTag.trim().slice(0, MAX_TRADE_TAG_LEN);
+    if (tag === '') return;
+    if (!selectedTags.includes(tag) && selectedTags.length < MAX_TRADE_TAGS) setSelectedTags(prev => [...prev, tag]);
+    setCustomTag('');
+  }
+
   // Total open notional exposure for the wallet.
   const marginUsed = useMemo(
     () => positions.reduce((sum, p) => sum + p.qty * (markPrices.get(p.code) ?? p.avgEntry), 0),
@@ -137,8 +225,8 @@ export function OrderPanel({
     if (!Number.isFinite(v) || v <= 0) return NaN;
     if (bracketMode === 'price') return v;
     if (execPrice <= 0) return NaN;
-    return Number((execPrice * (1 - dir * (v / 100))).toPrecision(6));
-  }, [slInput, bracketMode, execPrice, dir]);
+    return snapBracket(execPrice * (1 - dir * (v / 100)), 'sl', side, execPrice);
+  }, [slInput, bracketMode, execPrice, dir, side, market]);
 
   const tpPrice = useMemo(() => {
     const raw = tpInput.trim().replace(/,/g, '');
@@ -147,8 +235,8 @@ export function OrderPanel({
     if (!Number.isFinite(v) || v <= 0) return NaN;
     if (bracketMode === 'price') return v;
     if (execPrice <= 0) return NaN;
-    return Number((execPrice * (1 + dir * (v / 100))).toPrecision(6));
-  }, [tpInput, bracketMode, execPrice, dir]);
+    return snapBracket(execPrice * (1 + dir * (v / 100)), 'tp', side, execPrice);
+  }, [tpInput, bracketMode, execPrice, dir, side, market]);
 
   // Resolve quantity from the 4 sizing modes (`notional`, `qty`, `pct`, `risk`).
   const walletEquity = accountSummary(state, tickerCurrency, markPrices).equity;
@@ -185,6 +273,10 @@ export function OrderPanel({
   const validationError = useMemo(() => {
     if (currentPrice === null || barTime === null) return 'No bars loaded on active chart';
     if (!Number.isFinite(execPrice) || execPrice <= 0) return 'Enter a valid order price';
+    if (idxLongOnlyOn && side === 'sell') {
+      if (heldLongQty <= 0) return 'IDX long-only mode is enabled (no short selling)';
+      if (resolved.ok && resolved.qty > heldLongQty + 1e-9) return 'IDX long-only mode is enabled (no short selling)';
+    }
     if (orderType === 'limit') {
       if (side === 'buy' && execPrice >= currentPrice) return `Buy Limit must be below ${fmtPrice(currentPrice)}`;
       if (side === 'sell' && execPrice <= currentPrice) return `Sell Limit must be above ${fmtPrice(currentPrice)}`;
@@ -204,21 +296,22 @@ export function OrderPanel({
     }
     if (!resolved.ok) return resolved.error;
     return null;
-  }, [currentPrice, barTime, execPrice, orderType, side, slPrice, tpPrice, resolved]);
+  }, [currentPrice, barTime, execPrice, orderType, side, slPrice, tpPrice, resolved, idxLongOnlyOn, heldLongQty]);
 
   function switchOrderType(t: OrderType) {
     setOrderType(t);
     if (currentPrice !== null && t !== 'market') {
       const mult = t === 'limit' ? (side === 'buy' ? 0.98 : 1.02) : (side === 'buy' ? 1.02 : 0.98);
-      setLimitPriceStr(String(Number((currentPrice * mult).toPrecision(6))));
+      setLimitPriceStr(String(snapPendingSuggestion(currentPrice * mult, side, t)));
     }
   }
 
   function switchSide(s: OrderSide) {
+    if (s === 'sell' && idxLongOnlyOn && heldLongQty <= 0) return;
     setSide(s);
     if (currentPrice !== null && orderType !== 'market') {
       const mult = orderType === 'limit' ? (s === 'buy' ? 0.98 : 1.02) : (s === 'buy' ? 1.02 : 0.98);
-      setLimitPriceStr(String(Number((currentPrice * mult).toPrecision(6))));
+      setLimitPriceStr(String(snapPendingSuggestion(currentPrice * mult, s, orderType)));
     }
   }
 
@@ -237,19 +330,21 @@ export function OrderPanel({
       return;
     }
     if (execPrice <= 0) return;
-    const px = which === 'sl'
-      ? Number((execPrice * (1 - dir * (pct / 100))).toPrecision(6))
-      : Number((execPrice * (1 + dir * (pct / 100))).toPrecision(6));
+    const raw = which === 'sl'
+      ? execPrice * (1 - dir * (pct / 100))
+      : execPrice * (1 + dir * (pct / 100));
+    const px = snapBracket(raw, which, side, execPrice);
     if (which === 'sl') setSlInput(String(px));
     else setTpInput(String(px));
   }
 
   function applyPlanBrackets() {
     if (!setupPlan) return;
+    const refPrice = execPrice > 0 ? execPrice : (currentPrice ?? setupPlan.entry);
     setBracketMode('price');
     setSide(setupPlan.side);
-    setSlInput(String(setupPlan.sl));
-    setTpInput(String(setupPlan.tp1));
+    setSlInput(String(snapBracket(setupPlan.sl, 'sl', setupPlan.side, refPrice)));
+    setTpInput(String(snapBracket(setupPlan.tp1, 'tp', setupPlan.side, refPrice)));
     setDraftTag(setupPlan.mode === 'scalp' ? 'Scalp Plan' : 'Swing Plan');
   }
 
@@ -268,6 +363,8 @@ export function OrderPanel({
         barTime,
         sl: slPrice,
         tp: tpPrice,
+        ...(selectedTags.length > 0 ? { tags: selectedTags } : {}),
+        ...(noteInput.trim() !== '' ? { note: noteInput.trim() } : {}),
       });
     } finally {
       setSubmitting(false);
@@ -276,17 +373,23 @@ export function OrderPanel({
 
   function openSettings() {
     setStartBalStr(String(account.startingBalance));
-    setFeePctStr((account.feeBps / 100).toFixed(2));
+    setBuyFeePctStr((account.feeBps / 100).toFixed(2));
+    setSellFeePctStr((effectiveSellFeeBps(account) / 100).toFixed(2));
+    setLongOnlyDraft(account.idxLongOnly ?? currency === 'IDR');
+    setRespectLimitsDraft(account.respectLimits ?? currency === 'IDR');
     setSettingsOpen(s => !s);
   }
 
   function applyReset(e: React.FormEvent) {
     e.preventDefault();
     const bal = Number(startBalStr.replace(/,/g, ''));
-    const feePct = Number(feePctStr);
     const startingBalance = Number.isFinite(bal) && bal > 0 ? bal : DEFAULT_PAPER_BALANCE[currency];
-    const feeBps = Number.isFinite(feePct) && feePct >= 0 ? Math.min(500, Math.round(feePct * 100)) : 0;
-    onResetAccount({ currency, startingBalance, feeBps });
+    const feeBps = pctToBps(buyFeePctStr, account.feeBps);
+    const sellFeeBps = pctToBps(sellFeePctStr, effectiveSellFeeBps(account));
+    onResetAccount({
+      currency, startingBalance, feeBps, sellFeeBps,
+      idxLongOnly: longOnlyDraft, respectLimits: respectLimitsDraft,
+    });
     setSettingsOpen(false);
   }
 
@@ -303,6 +406,25 @@ export function OrderPanel({
   function exportHistory() {
     if (trades.length === 0) return;
     api.exportCsv(tradesToCsv(trades), `paper-trades-${currency.toLowerCase()}${isReplay ? '-replay' : ''}.csv`).catch(() => {});
+  }
+
+  function toggleEditTradeTag(tag: string) {
+    setEditingTrade(prev => {
+      if (!prev) return prev;
+      if (prev.tags.includes(tag)) return { ...prev, tags: prev.tags.filter(t => t !== tag) };
+      if (prev.tags.length >= MAX_TRADE_TAGS) return prev;
+      return { ...prev, tags: [...prev.tags, tag] };
+    });
+  }
+
+  function addEditTradeCustomTag() {
+    setEditingTrade(prev => {
+      if (!prev) return prev;
+      const tag = prev.custom.trim().slice(0, MAX_TRADE_TAG_LEN);
+      if (tag === '') return prev;
+      const tags = prev.tags.includes(tag) || prev.tags.length >= MAX_TRADE_TAGS ? prev.tags : [...prev.tags, tag];
+      return { ...prev, tags, custom: '' };
+    });
   }
 
   const presets: { label: string; value: string }[] = qtyMode === 'notional'
@@ -353,12 +475,48 @@ export function OrderPanel({
                 <div className="paper-settings-title">{currency} Paper Wallet</div>
                 <label>
                   <span>Starting Balance ({currency})</span>
-                  <input type="number" step="any" min="1" value={startBalStr} onChange={e => setStartBalStr(e.target.value)} />
+                  <input type="number" step="any" min="1" data-testid="paper-start-balance" value={startBalStr} onChange={e => setStartBalStr(e.target.value)} />
                 </label>
-                <label>
-                  <span>Commission per side (%)</span>
-                  <input type="number" step="0.01" min="0" max="5" value={feePctStr} onChange={e => setFeePctStr(e.target.value)} />
-                </label>
+                {market === 'IDX' && (
+                  <label>
+                    <span>Broker preset</span>
+                    <select
+                      data-testid="paper-broker-preset"
+                      value={IDX_FEE_PRESETS.find(p => p.buyBps === pctToBps(buyFeePctStr, -1) && p.sellBps === pctToBps(sellFeePctStr, -1))?.id ?? 'custom'}
+                      onChange={e => {
+                        const preset = findIdxFeePreset(e.target.value);
+                        if (!preset) return;
+                        setBuyFeePctStr((preset.buyBps / 100).toFixed(2));
+                        setSellFeePctStr((preset.sellBps / 100).toFixed(2));
+                      }}
+                    >
+                      {IDX_FEE_PRESETS.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+                      <option value="custom">Custom</option>
+                    </select>
+                  </label>
+                )}
+                <div className="op-settings-fee-row">
+                  <label>
+                    <span>Buy fee (%)</span>
+                    <input type="number" step="0.01" min="0" max="5" data-testid="paper-buy-fee" value={buyFeePctStr} onChange={e => setBuyFeePctStr(e.target.value)} />
+                  </label>
+                  <label>
+                    <span>Sell fee (%)</span>
+                    <input type="number" step="0.01" min="0" max="5" data-testid="paper-sell-fee" value={sellFeePctStr} onChange={e => setSellFeePctStr(e.target.value)} />
+                  </label>
+                </div>
+                {market === 'IDX' && (
+                  <div className="op-settings-checks">
+                    <label className="op-settings-check">
+                      <input type="checkbox" data-testid="paper-long-only" checked={longOnlyDraft} onChange={e => setLongOnlyDraft(e.target.checked)} />
+                      <span>IDX long-only (no short selling)</span>
+                    </label>
+                    <label className="op-settings-check">
+                      <input type="checkbox" data-testid="paper-respect-limits" checked={respectLimitsDraft} onChange={e => setRespectLimitsDraft(e.target.checked)} />
+                      <span>Respect ARA/ARB &amp; 0-vol limits</span>
+                    </label>
+                  </div>
+                )}
                 <div className="paper-settings-warn">
                   Resets {currency} balance, open positions, orders and history.
                 </div>
@@ -429,11 +587,28 @@ export function OrderPanel({
             </div>
 
             <div className="op-sides">
-              <button type="button" className={`op-side-btn is-sell${side === 'sell' ? ' is-selected' : ''}`}
-                onClick={() => switchSide('sell')}>Sell</button>
+              <button
+                type="button"
+                className={`op-side-btn is-sell${side === 'sell' ? ' is-selected' : ''}`}
+                data-testid="op-side-sell"
+                disabled={sellLocked}
+                title={sellLocked ? 'IDX long-only mode is enabled (no short selling)' : undefined}
+                onClick={() => switchSide('sell')}
+              >
+                {sellLocked && <LockIcon size={11} />}Sell
+              </button>
               <button type="button" className={`op-side-btn is-buy${side === 'buy' ? ' is-selected' : ''}`}
                 onClick={() => switchSide('buy')}>Buy</button>
             </div>
+            {market === 'IDX' && idxLongOnlyOn && (
+              <div className="op-longonly-hint" data-testid="op-idx-longonly-hint">
+                <LockIcon size={11} />
+                <span>
+                  IDX long-only
+                  {heldLongQty > 0 ? ` · sell up to ${fmtPaperQtyLong(heldLongQty, code)} to close` : ' · no short selling'}
+                </span>
+              </div>
+            )}
 
             <div className="op-types" role="group" aria-label="Order type">
               {(['market', 'limit', 'stop'] as const).map(t => (
@@ -549,6 +724,80 @@ export function OrderPanel({
               )}
             </div>
 
+            <div className="op-tags-section">
+              <button
+                type="button"
+                className="op-tags-toggle"
+                data-testid="op-tags-toggle"
+                aria-expanded={tagsOpen}
+                onClick={() => setTagsOpen(o => !o)}
+              >
+                <span>Setup / mistake tags</span>
+                {selectedTags.length > 0 && <span className="op-tags-count">{selectedTags.length}</span>}
+              </button>
+              {tagsOpen && (
+                <div className="op-tags-body">
+                  <div className="op-tag-group">
+                    <span className="op-tag-lbl">Setups</span>
+                    <div className="op-tag-chips">
+                      {SETUP_TAG_PRESETS.map(tag => (
+                        <button
+                          key={tag}
+                          type="button"
+                          className={`op-tag-chip${selectedTags.includes(tag) ? ' is-on' : ''}`}
+                          aria-pressed={selectedTags.includes(tag)}
+                          onClick={() => toggleTag(tag)}
+                        >
+                          {tag}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="op-tag-group">
+                    <span className="op-tag-lbl">Mistakes</span>
+                    <div className="op-tag-chips">
+                      {MISTAKE_TAG_PRESETS.map(tag => (
+                        <button
+                          key={tag}
+                          type="button"
+                          className={`op-tag-chip is-mistake${selectedTags.includes(tag) ? ' is-on' : ''}`}
+                          aria-pressed={selectedTags.includes(tag)}
+                          onClick={() => toggleTag(tag)}
+                        >
+                          {tag}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="op-tag-custom">
+                    <input
+                      type="text"
+                      className="paper-inline-input"
+                      placeholder="Add custom tag"
+                      aria-label="Add custom tag"
+                      maxLength={MAX_TRADE_TAG_LEN}
+                      value={customTag}
+                      onChange={e => setCustomTag(e.target.value)}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addCustomTag(); }
+                      }}
+                    />
+                    <button type="button" className="paper-drawer-btn" onClick={addCustomTag}>Add</button>
+                  </div>
+                  <input
+                    type="text"
+                    className="op-note-input"
+                    data-testid="op-trade-note"
+                    placeholder="Trade note (optional)"
+                    aria-label="Trade note"
+                    maxLength={500}
+                    value={noteInput}
+                    onChange={e => setNoteInput(e.target.value)}
+                  />
+                </div>
+              )}
+            </div>
+
             {validationError && <div className="op-error">{validationError}</div>}
 
             <button
@@ -562,7 +811,9 @@ export function OrderPanel({
 
             <div className="op-footnote">
               Paper — fills are simulated.
-              {market === 'IDX' && side === 'sell' && ' IDX does not offer short selling in practice.'}
+              {market === 'IDX' && side === 'sell' && (idxLongOnlyOn
+                ? ' IDX long-only: selling reduces or closes your long position.'
+                : ' IDX does not offer short selling in practice.')}
             </div>
           </form>
         )}
@@ -692,10 +943,21 @@ export function OrderPanel({
               <div className="op-empty">No closed {currency} trades yet.</div>
             ) : trades.map(t => {
               const cls = t.netPnl > 0 ? 'up' : t.netPnl < 0 ? 'down' : '';
+              const editing = editingTrade?.id === t.id;
               return (
-                <div key={t.id} className="op-card">
+                <div
+                  key={t.id}
+                  className={`op-card op-history-card${editing ? ' is-editing' : ''}`}
+                  data-testid={`paper-history-trade-${t.id}`}
+                  title="Click to focus this trade on the chart"
+                  onClick={() => onFocusTrade?.(t)}
+                >
                   <div className="op-card-top">
-                    <button type="button" className="link-btn op-card-sym" onClick={() => onOpenTicker(t.code)}>
+                    <button
+                      type="button"
+                      className="link-btn op-card-sym"
+                      onClick={e => { e.stopPropagation(); onOpenTicker(t.code); }}
+                    >
                       {bareCode(t.code)}
                     </button>
                     <span className={`paper-side-tag ${t.side === 'long' ? 'is-long' : 'is-short'}`}>
@@ -710,7 +972,82 @@ export function OrderPanel({
                     <span>{fmtPrice(t.entryPrice)} → {fmtPrice(t.exitPrice)}</span>
                     <span className={`paper-reason-tag is-${t.exitReason}`}>{t.exitReason.toUpperCase()}</span>
                   </div>
-                  <div className="op-card-date">{barLabel(t.exitTime)}</div>
+                  <div className="op-card-date op-card-date-row">
+                    <span>{barLabel(t.exitTime)}</span>
+                    {onUpdateTradeJournal && !editing && (
+                      <button
+                        type="button"
+                        className="paper-drawer-btn op-tag-edit-btn"
+                        data-testid={`op-edit-trade-${t.id}`}
+                        onClick={e => {
+                          e.stopPropagation();
+                          setEditingTrade({ id: t.id, tags: [...(t.tags ?? [])], note: t.note ?? '', custom: '' });
+                        }}
+                      >
+                        Tags
+                      </button>
+                    )}
+                  </div>
+                  {t.tags && t.tags.length > 0 && (
+                    <div className="op-card-tags">
+                      {t.tags.map(tag => <span key={tag} className="op-tag-pill">{tag}</span>)}
+                    </div>
+                  )}
+                  {t.note && <div className="op-card-note">{t.note}</div>}
+                  {editing && editingTrade && (
+                    <div className="op-trade-editor" onClick={e => e.stopPropagation()}>
+                      <div className="op-tag-chips">
+                        {[...SETUP_TAG_PRESETS, ...MISTAKE_TAG_PRESETS].map(tag => (
+                          <button
+                            key={tag}
+                            type="button"
+                            className={`op-tag-chip${editingTrade.tags.includes(tag) ? ' is-on' : ''}`}
+                            aria-pressed={editingTrade.tags.includes(tag)}
+                            onClick={() => toggleEditTradeTag(tag)}
+                          >
+                            {tag}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="op-tag-custom">
+                        <input
+                          type="text"
+                          className="paper-inline-input"
+                          placeholder="Add custom tag"
+                          maxLength={MAX_TRADE_TAG_LEN}
+                          value={editingTrade.custom}
+                          onChange={e => setEditingTrade(prev => (prev ? { ...prev, custom: e.target.value } : prev))}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addEditTradeCustomTag(); }
+                          }}
+                        />
+                        <button type="button" className="paper-drawer-btn" onClick={addEditTradeCustomTag}>Add</button>
+                      </div>
+                      <input
+                        type="text"
+                        className="op-note-input"
+                        data-testid="op-edit-note"
+                        placeholder="Trade note"
+                        maxLength={500}
+                        value={editingTrade.note}
+                        onChange={e => setEditingTrade(prev => (prev ? { ...prev, note: e.target.value } : prev))}
+                      />
+                      <div className="op-trade-editor-actions">
+                        <button type="button" onClick={() => setEditingTrade(null)}>Cancel</button>
+                        <button
+                          type="button"
+                          className="btn-primary"
+                          data-testid="op-save-trade-tags"
+                          onClick={() => {
+                            void onUpdateTradeJournal?.(t.id, { tags: editingTrade.tags, note: editingTrade.note });
+                            setEditingTrade(null);
+                          }}
+                        >
+                          Save
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}

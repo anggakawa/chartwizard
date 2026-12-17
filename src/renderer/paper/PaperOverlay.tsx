@@ -1,7 +1,9 @@
 // Interactive on-chart pills for open positions, draggable SL/TP brackets, draggable pending Limit/Stop orders,
 // and the price-axis `+` quick-order button. Synced imperatively to PaperTradePrimitive for 60fps zero-rerender feel.
 import { useEffect, useRef, useState, type PointerEvent, type RefObject } from 'react';
-import { defaultBracketPrice, projectedPnl, unrealizedPnl } from '../../shared/paper-engine';
+import { defaultBracketPrice, projectedPnl, unrealizedPnl, validateBrackets, validatePendingPrice } from '../../shared/paper-engine';
+import { snapToIdxTick } from '../../shared/idx-rules';
+import { marketOf } from '../../shared/markets';
 import {
   fmtPaperQty, fmtPillPnl, fmtSignedPct, paperCurrencyOf, resolveOrderSize,
 } from '../../shared/paper-sizing';
@@ -247,6 +249,38 @@ export function PaperOverlay({
     };
   }, [quickMenu]);
 
+  /**
+   * Snaps a dragged IDX price to a Fraksi Harga tick only when the snapped price remains a valid bracket/order level
+   * (preserving raw precision on deep pre-split adjusted bars instead of collapsing SL onto entry).
+   */
+  function snapDragPrice(raw: number, target: DragKind): number {
+    if (marketOf(code) !== 'IDX' || !Number.isFinite(raw) || raw <= 0) return raw;
+    const snapped = snapToIdxTick(raw, 'nearest');
+    if (target.kind === 'order') {
+      const ref = markPrice ?? target.order.price;
+      try {
+        validatePendingPrice(target.order.side, target.order.orderType, snapped, ref);
+        return snapped;
+      } catch {
+        return raw;
+      }
+    }
+    if (!position) return raw;
+    const ref = markPrice ?? position.avgEntry;
+    try {
+      validateBrackets(
+        position.side,
+        ref,
+        target.kind === 'sl' ? snapped : position.sl,
+        target.kind === 'tp' ? snapped : position.tp,
+      );
+      if (snapped === position.avgEntry) return raw;
+      return snapped;
+    } catch {
+      return raw;
+    }
+  }
+
   function startDrag(e: PointerEvent<HTMLElement>, target: DragKind, initialPrice: number, color: string, lineKind: PaperLineKind) {
     if (e.button !== 0) return;
     e.stopPropagation();
@@ -265,8 +299,9 @@ export function PaperOverlay({
     if (!d.moved) return;
     const rect = chartEl.getBoundingClientRect();
     const y = Math.max(8, Math.min(prim.paneHeight() - 8, e.clientY - rect.top));
-    const px = prim.coordinateToPrice(y);
-    if (px === null || !Number.isFinite(px) || px <= 0) return;
+    const pxRaw = prim.coordinateToPrice(y);
+    if (pxRaw === null || !Number.isFinite(pxRaw) || pxRaw <= 0) return;
+    const px = snapDragPrice(pxRaw, d.target);
     d.lastPrice = px;
     prim.setDragOverride({ id: d.target.lineId, price: px, color: d.color, kind: d.lineKind, dashed: true });
 
@@ -310,7 +345,8 @@ export function PaperOverlay({
     if (!position) return;
     const refPrice = markPrice ?? position.avgEntry;
     if (d.target.isNew && !d.moved) {
-      const suggested = defaultBracketPrice(position.side, d.target.kind, refPrice);
+      const rawSuggested = defaultBracketPrice(position.side, d.target.kind, refPrice);
+      const suggested = snapDragPrice(rawSuggested, d.target);
       if (d.target.kind === 'sl') onUpdateBrackets(suggested, position.tp);
       else onUpdateBrackets(position.sl, suggested);
       return;
@@ -323,8 +359,12 @@ export function PaperOverlay({
 
   function handlePlusClick(e: React.MouseEvent) {
     e.stopPropagation();
-    const px = plusPriceRef.current;
+    let px = plusPriceRef.current;
     if (px === null || markPrice === null) return;
+    if (marketOf(code) === 'IDX') {
+      const snapped = snapToIdxTick(px, 'nearest');
+      if (snapped !== markPrice) px = snapped;
+    }
     setQuickMenu({ price: px, y: plusYRef.current });
   }
 

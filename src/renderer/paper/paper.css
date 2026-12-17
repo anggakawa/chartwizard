@@ -1856,3 +1856,438 @@
   border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
   background: var(--accent-soft);
 }
+
+/* Phase 1: Replay bar upgrades, IDX realism popovers, trade tags & journal */
+.replay-strip {
+  height: auto;
+  min-height: 38px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+.replay-strip-inner {
+  flex-wrap: wrap;
+  row-gap: 5px;
+}
+
+.replay-session-name {
+  width: 150px;
+  min-width: 100px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text-strong);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.replay-jump-date {
+  height: 26px;
+  width: 112px;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 11px;
+}
+
+.replay-rewind-btn {
+  min-width: 56px;
+}
+
+.replay-pop-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.replay-pop {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 0;
+  z-index: 60;
+  width: 330px;
+  max-height: 420px;
+  overflow: auto;
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--text);
+  font-size: 11.5px;
+}
+
+.replay-sessions-pop {
+  width: 380px;
+}
+
+.replay-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.replay-pop-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-strong);
+}
+
+.replay-pop-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.replay-pop-field input,
+.replay-pop-field select {
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text-strong);
+  font-size: 11px;
+}
+
+.replay-pop-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.replay-pop-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text);
+}
+
+.replay-pop-note {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.replay-pop-empty {
+  color: var(--muted);
+  font-size: 11px;
+  padding: 6px 0;
+}
+
+.replay-session-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.replay-session-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 8px;
+  border: 1px solid var(--border-soft);
+  border-radius: 6px;
+  background: var(--panel-2);
+}
+
+.replay-session-row.is-active {
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+}
+
+.replay-session-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.replay-session-info b {
+  color: var(--text-strong);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.replay-session-info span {
+  color: var(--muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.replay-session-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.replay-session-btn {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.replay-session-btn:hover {
+  border-color: var(--accent);
+  color: var(--text-strong);
+}
+
+.replay-session-btn.is-danger:hover {
+  border-color: var(--bear);
+  color: var(--bear-text);
+}
+
+.replay-sessions-btn,
+.replay-realism-pill {
+  height: 24px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.replay-realism-pill {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.replay-hide-symbol-chip.is-active {
+  border-color: var(--accent);
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+
+/* Order panel: long-only, IDX realism settings, tags & journal */
+.op-sides .op-side-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.op-longonly-hint {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 7px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
+}
+
+.op-settings-fee-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.op-settings-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.op-settings-check {
+  flex-direction: row !important;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  color: var(--text) !important;
+}
+
+.op-settings-check input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.op-settings-pop select {
+  height: 26px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text-strong);
+  font-size: 11px;
+}
+
+.op-tags-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.op-tags-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  height: 24px;
+  padding: 0 2px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.op-tags-count {
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.op-tags-body,
+.op-trade-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px;
+  border: 1px solid var(--border-soft);
+  border-radius: 6px;
+  background: var(--panel-2);
+}
+
+.op-tag-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.op-tag-lbl {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.op-tag-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.op-tag-chip {
+  height: 21px;
+  padding: 0 7px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.op-tag-chip:hover {
+  border-color: var(--accent);
+}
+
+.op-tag-chip.is-on {
+  border-color: color-mix(in srgb, var(--bull) 55%, var(--border));
+  background: color-mix(in srgb, var(--bull) 16%, transparent);
+  color: var(--bull-text);
+}
+
+.op-tag-chip.is-mistake.is-on {
+  border-color: color-mix(in srgb, var(--bear) 55%, var(--border));
+  background: color-mix(in srgb, var(--bear) 16%, transparent);
+  color: var(--bear-text);
+}
+
+.op-tag-custom {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.op-tag-custom .paper-inline-input {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0 5px;
+  font-size: 10.5px;
+}
+
+.op-note-input {
+  width: 100%;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text-strong);
+  font-size: 10.5px;
+}
+
+.op-trade-editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.op-trade-editor-actions button {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 4px;
+  font-size: 10.5px;
+}
+
+.op-history-card {
+  cursor: pointer;
+}
+
+.op-history-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+}
+
+.op-card-date-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.op-card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.op-tag-pill {
+  padding: 1px 6px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.op-card-note {
+  margin-top: 4px;
+  font-size: 10.5px;
+  color: var(--muted);
+  font-style: italic;
+  overflow-wrap: anywhere;
+}
