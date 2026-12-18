@@ -13,7 +13,11 @@ const { DataSection } = await import('../../../src/renderer/settings/DataSection
 const view = (over: Partial<FlowView>): FlowView => ({ enabled: true, stored: 57, wanted: 60, through: 20261109, lastAttempt: null, ...over });
 /** A Settings view with nothing but the price provider and foreign flow: the other rows are not drawn. */
 const settingsWith = (flow: FlowView): SettingsView =>
-  ({ provider: 'yahoo', hasToken: true, tokenMask: null, acceptedNotices: ['yahoo'], flow, extraSource: 'arthara', arthara: null, invezgo: null, orderflow: null, fundamentals: null }) as unknown as SettingsView;
+  ({
+    provider: 'yahoo', hasToken: true, tokenMask: null, acceptedNotices: ['yahoo'], flow, extraSource: 'arthara', arthara: null, invezgo: null,
+    orderflow: null, fundamentals: null,
+    intradayStore: { enabled: false, available: false, refusal: null, stocks: 0, firstDay: null, bytes: 0, source: null, lastRun: null },
+  }) as unknown as SettingsView;
 const section = (flow: FlowView) => renderToStaticMarkup(createElement(DataSection, { settings: settingsWith(flow), onSettings: () => {} }));
 const ON = '<option value="idx" selected="">idx.co.id</option>';
 

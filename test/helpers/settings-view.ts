@@ -18,6 +18,7 @@ export type ViewOver = {
   fundamentals?: FundamentalsView | null;
   invezgoMode?: InvezgoMode; invezgoAccount?: null; invezgoRemaining?: number;
   orderflowMode?: OrderflowMode; orderflowLiquidCount?: OrderflowLiquidCount; orderflowStored?: number; orderflowSource?: OrderflowSource;
+  intradayStore?: Partial<SettingsView['intradayStore']>;
 };
 
 export function settingsView(over: ViewOver = {}): SettingsView {
@@ -64,7 +65,7 @@ export function settingsView(over: ViewOver = {}): SettingsView {
     extraSource: over.extraSource ?? 'invezgo',
     artharaAddonEnabled: over.artharaAddonEnabled ?? false,
     intradaySource: over.intradaySource ?? 'yahoo',
-    intradayStore: { enabled: false, available: false, refusal: 'The intraday store could not be opened; see the log.', stocks: 0, firstDay: null, bytes: 0, source: null, lastRun: null },
+    intradayStore: { enabled: false, available: false, refusal: 'The intraday store could not be opened; see the log.', stocks: 0, firstDay: null, bytes: 0, source: null, lastRun: null, ...over.intradayStore },
     invezgo: over.invezgo === null ? null : invezgo,
     orderflow: over.orderflow === null ? null : orderflow,
     fundamentals: over.fundamentals ?? null,

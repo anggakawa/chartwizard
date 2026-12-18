@@ -38,6 +38,11 @@ still saved. After that the
 app syncs once a day after the market closes (17:00 WIB by default; change it under **Settings → Auto-sync**), or when
 you choose **Sync now**.
 
+**Store intraday history** (Settings → Data) keeps 5m and 1h bars of the stocks above the scanner's traded-value floor on
+this PC; it is opt-in, needs Pro Research, and tops them up after each sync. With the Arthara add-on, the first fill
+takes everything Arthara holds (about 16 months of 5m and 13 years of 1h) and can take a day or two. The bars are in
+the daily backups.
+
 A **Sync now** on a weekday from 09:00 WIB until the day's final data arrives also stores today's bars from EODHD's live
 quotes (about 15 minutes delayed; about 920 API calls for the whole market). The chart draws them hollow and labels the
 quote time, the Scanner, Screener and Sectors include them, and the end-of-day sync replaces them with the final bars.
@@ -58,8 +63,9 @@ and licence):
 
 - `market.sqlite`: prices, tickers, settings and the pattern cache;
 - `journal.sqlite`: paper-trading books, closed trades, Journal reviews, playbooks and checklists;
+- `intraday.sqlite`: stored 5m and 1h bars of liquid stocks, kept when **Store intraday history** is on;
 - `logs\`: the app's log files;
-- `backups\`: a daily copy of the database, keeping the 3 newest.
+- `backups\`: a daily copy of the databases, keeping the 3 newest.
 
 Uninstalling keeps this folder. Delete it by hand to remove the data.
 

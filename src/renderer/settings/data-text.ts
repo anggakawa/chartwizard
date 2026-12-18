@@ -1,6 +1,7 @@
 // The wording of Settings → Providers and Data that the vendor text files do not already hold.
 import type { ArtharaAccount } from '../../shared/arthara';
 import type { FundamentalsView } from '../../shared/fundamentals';
+import type { StoreSource } from '../../shared/intraday';
 import type { Ask, Planned } from './planned';
 
 const count = (n: number): string => n.toLocaleString('en-US');
@@ -95,4 +96,46 @@ export function fundamentalsLackText(name: string, has: { fundamentals: boolean;
     !has.sectors && 'sectors (the Sectors tab stays empty)',
   ].filter(Boolean);
   return missing.length === 0 ? `${name} supplies fundamentals and sectors itself.` : `${name} has no ${missing.join('; no ')}.`;
+}
+
+/** The intraday history store's setting row: its label and what the feature does. */
+export const INTRADAY_STORE_LABEL = 'Store intraday history';
+export const INTRADAY_STORE_HELP =
+  'Keeps 5m and 1h bars of liquid stocks on this PC and tops them up after each sync. With the Arthara add-on the first fill takes'
+  + ' everything Arthara holds (about 16 months of 5m and 13 years of 1h) and can take a day or two.';
+export const INTRADAY_STORE_NEEDS_PRO = 'Needs Pro Research';
+export const INTRADAY_STORE_UNOPENED = 'The intraday store could not be opened; see the log.';
+
+const STORE_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** `20250908` → `'8 Sep 2025'`; null → `'—'`. */
+export function storeDayText(day: number | null): string {
+  if (day === null) return '—';
+  const year = Math.floor(day / 10000);
+  const month = Math.floor((day % 10000) / 100);
+  const date = day % 100;
+  return `${date} ${STORE_MONTHS[month - 1]} ${year}`;
+}
+
+const KB = 1024;
+const MB = KB * 1024;
+const GB = MB * 1024;
+
+/** A store's size, 1024-based: `512 KB`, `1.5 MB`, `2.5 GB`. */
+export function bytesText(bytes: number): string {
+  if (bytes < MB) return `${Math.round(bytes / KB)} KB`;
+  if (bytes < GB) return `${(bytes / MB).toFixed(1)} MB`;
+  return `${(bytes / GB).toFixed(1)} GB`;
+}
+
+/** '240 stocks since 8 Sep 2025 · 1.5 MB · from Arthara'; '' with nothing stored. */
+export function intradayStoreSummaryText(v: { stocks: number; firstDay: number | null; bytes: number; source: StoreSource | null }): string {
+  if (v.stocks <= 0) return '';
+  const source = v.source === 'arthara' ? 'Arthara' : 'Yahoo Finance';
+  return `${count(v.stocks)} stocks since ${storeDayText(v.firstDay)} · ${bytesText(v.bytes)} · from ${source}`;
+}
+
+/** 'Storing intraday bars: 12 of 240' */
+export function intradayStoreProgressText(done: number, total: number): string {
+  return `Storing intraday bars: ${count(done)} of ${count(total)}`;
 }

@@ -6,7 +6,8 @@ import type { AppStatus } from '../../../src/shared/ipc';
 import { settingsView as view, type ViewOver } from '../../helpers/settings-view';
 
 // The renderer's api module reads the preload bridge (window.idx) when it loads, and there is no window under Node.
-vi.mock('../../../src/renderer/api', () => ({ api: {} }));
+const apiMock = vi.hoisted(() => ({ setIntradayStore: vi.fn() }));
+vi.mock('../../../src/renderer/api', () => ({ api: apiMock }));
 const { DataSection } = await import('../../../src/renderer/settings/DataSection');
 
 const section = (over: ViewOver = {}, status: AppStatus | null = null): string =>
@@ -211,6 +212,88 @@ it('offers the "Intraday prices" choice only while the developer switch is on, a
   const addon = section({ artharaAddonEnabled: true, intradaySource: 'artharaAddon' });
   expect(select(addon, 'intraday-source').value).toBe('artharaAddon');
   expect(addon).toMatch(/data-testid="intraday-credit"[^>]*>Data: Arthara</);
+});
+
+/** A status with only what the Data section's rows read, plus the intraday store run. */
+const storeStatus = (store: AppStatus['intradayStore']): AppStatus => ({
+  flow: { enabled: false, stored: 0, wanted: 0, through: null, lastAttempt: null },
+  arthara: { running: false, calls: 0, done: 0, total: 0, lastAttempt: null, flowVersion: 0 },
+  invezgo: { running: false, calls: 0, done: 0, total: 0, lastAttempt: null },
+  orderflow: { running: false, part: null, calls: 0, done: 0, total: 0, lastAttempt: null, version: 0 },
+  intradayStore: store,
+}) as unknown as AppStatus;
+
+it('the store row shows the label, help and a disabled box without Pro Research', () => {
+  const help = 'Keeps 5m and 1h bars of liquid stocks on this PC and tops them up after each sync. With the Arthara add-on the first fill takes everything Arthara holds (about 16 months of 5m and 13 years of 1h) and can take a day or two.';
+  const html = section({ intradayStore: { available: false, refusal: null } });
+  expect(html).toContain('Store intraday history');
+  expect(html).toContain(help);
+  expect(html).toMatch(/data-testid="intraday-store"[^>]*disabled/);
+  expect(html).toContain('Needs Pro Research');
+  // A store that could not be opened says so instead of naming Pro Research.
+  const unopened = section();
+  expect(unopened).toContain('The intraday store could not be opened; see the log.');
+  expect(unopened).not.toContain('Needs Pro Research');
+  // A refusal while available is a note under the box; the box stays usable.
+  const refused = section({ intradayStore: { available: true, refusal: 'Yahoo Finance has no intraday bars.' } });
+  expect(refused).toContain('Yahoo Finance has no intraday bars.');
+  expect(refused).not.toContain('Needs Pro Research');
+  expect(refused).toMatch(/data-testid="intraday-store"[^>]*>/);
+  expect(refused).not.toMatch(/data-testid="intraday-store"[^>]*disabled/);
+});
+
+it('the summary line names stocks, first day, size and source', () => {
+  const arthara = section({ intradayStore: { available: true, refusal: null, stocks: 240, firstDay: 20250908, bytes: 1536 * 1024, source: 'arthara' } });
+  expect(arthara).toContain('240 stocks since 8 Sep 2025 · 1.5 MB · from Arthara');
+  const yahoo = section({ intradayStore: { available: true, refusal: null, stocks: 12, firstDay: 20250102, bytes: 512 * 1024, source: 'yahoo' } });
+  expect(yahoo).toContain('12 stocks since 2 Jan 2025 · 512 KB · from Yahoo Finance');
+  expect(section({ intradayStore: { available: true, refusal: null, stocks: 0, firstDay: null, bytes: 0, source: null } }))
+    .not.toContain('stocks since');
+});
+
+it('the progress line shows while storing', () => {
+  const running = section({}, storeStatus({ running: true, done: 12, total: 240 }));
+  expect(running).toContain('Storing intraday bars: 12 of 240');
+  const idle = section({}, storeStatus({ running: false, done: 12, total: 240 }));
+  expect(idle).not.toContain('Storing intraday bars');
+});
+
+it('ticking the box calls setIntradayStore(true)', async () => {
+  vi.resetModules();
+  apiMock.setIntradayStore.mockResolvedValue(view());
+  let reads = 0;
+  let slots: unknown[] = [];
+  vi.doMock('react', () => ({
+    useState(init: unknown) {
+      const i = reads++;
+      if (slots.length <= i) slots[i] = typeof init === 'function' ? (init as () => unknown)() : init;
+      return [slots[i], (next: unknown) => { slots[i] = typeof next === 'function' ? (next as (old: unknown) => unknown)(slots[i]) : next; }];
+    },
+    useRef(init: unknown) { const i = reads++; if (slots.length <= i) slots[i] = { current: init }; return slots[i]; },
+    useEffect() {},
+    __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE: { recentlyCreatedOwnerStacks: 0 },
+  }));
+  type El = { type?: unknown; props?: Record<string, unknown> };
+  const walk = (node: unknown, out: El[] = []): El[] => {
+    if (Array.isArray(node)) { for (const n of node) walk(n, out); return out; }
+    if (node === null || typeof node !== 'object') return out;
+    const el = node as El;
+    if (el.type === undefined || el.props === undefined) return out;
+    out.push(el);
+    walk(el.props.children, out);
+    return out;
+  };
+  const { DataSection } = await import('../../../src/renderer/settings/DataSection');
+  const tree = DataSection({ settings: view({ intradayStore: { available: true, refusal: null } }), status: null, onSettings: () => {} });
+  const rowEl = walk(tree).find(el => typeof el.type === 'function' && (el.type as { name?: string }).name === 'IntradayStoreRow');
+  expect(rowEl).toBeDefined();
+  reads = 0;
+  slots = [];
+  const row = (rowEl!.type as (p: unknown) => unknown)(rowEl!.props);
+  const box = walk(row).find(el => el.type === 'input' && el.props?.type === 'checkbox');
+  expect(box).toBeDefined();
+  (box!.props!.onChange as (e: { target: { checked: boolean } }) => void)({ target: { checked: true } });
+  expect(apiMock.setIntradayStore).toHaveBeenCalledWith(true);
 });
 
 it('offers the add-on as a brokers source only while the developer switch is on', () => {

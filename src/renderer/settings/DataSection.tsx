@@ -23,7 +23,9 @@ import {
   liquidText,
 } from './arthara-text';
 import {
-  COST_DIALOG_AGREE, COST_DIALOG_TITLE, FUNDAMENTALS_SECTORS_NOTE, costDialogParagraphs, fundamentalsCostText, fundamentalsLackText, fundamentalsStatusText, noKeyText,
+  COST_DIALOG_AGREE, COST_DIALOG_TITLE, FUNDAMENTALS_SECTORS_NOTE, INTRADAY_STORE_HELP, INTRADAY_STORE_LABEL, INTRADAY_STORE_NEEDS_PRO,
+  INTRADAY_STORE_UNOPENED, costDialogParagraphs, fundamentalsCostText, fundamentalsLackText, fundamentalsStatusText, intradayStoreProgressText,
+  intradayStoreSummaryText, noKeyText,
 } from './data-text';
 import { flowStatusText } from './flow-text';
 import { INVEZGO_MODE_LABEL, SOURCE_NOTE, invezgoEstimateText, invezgoHistoryLabel, invezgoLastRunText, invezgoStoredText } from './invezgo-text';
@@ -161,6 +163,33 @@ function IntradayRow({ settings, onSettings }: Props) {
         {source === 'artharaAddon' && <span className="data-cost" data-testid="intraday-credit">{ADDON_ATTRIBUTION}</span>}
       </div>
       <p className="settings-note">Intraday charts only. The intraday scanner always uses Yahoo Finance.</p>
+      {error !== null && <p className="settings-error">{error}</p>}
+    </div>
+  );
+}
+
+/** Keeps 5m and 1h intraday bars on this PC: an opt-in switch that needs Pro Research and the store opened. */
+function IntradayStoreRow({ settings, status, onSettings }: Props) {
+  const { busy, error, run } = useSaver(settings, onSettings);
+  const store = settings.intradayStore;
+  const note = store.available
+    ? store.refusal
+    : store.refusal === INTRADAY_STORE_UNOPENED ? store.refusal : INTRADAY_STORE_NEEDS_PRO;
+  const summary = intradayStoreSummaryText(store);
+  const progress = status?.intradayStore?.running
+    ? intradayStoreProgressText(status.intradayStore.done, status.intradayStore.total)
+    : '';
+  return (
+    <div className="data-row" data-testid="data-intraday-store">
+      <label className="settings-row">
+        <input type="checkbox" data-testid="intraday-store" checked={store.enabled} disabled={busy || !store.available}
+          onChange={e => run(() => api.setIntradayStore(e.target.checked))} />
+        <span>{INTRADAY_STORE_LABEL}</span>
+      </label>
+      <p className="settings-note">{INTRADAY_STORE_HELP}</p>
+      {note !== null && <p className="settings-note" data-testid="intraday-store-note">{note}</p>}
+      {summary !== '' && <p className="settings-note" data-testid="intraday-store-summary">{summary}</p>}
+      {progress !== '' && <p className="settings-note" data-testid="intraday-store-progress">{progress}</p>}
       {error !== null && <p className="settings-error">{error}</p>}
     </div>
   );
@@ -491,6 +520,7 @@ export function DataSection(p: Props) {
       <p className="settings-note">What is collected, and which provider supplies it. Keys, plans and reserves are under Providers, above.</p>
       <PricesRow {...p} />
       {p.settings.artharaAddonEnabled && <IntradayRow {...p} />}
+      <IntradayStoreRow {...p} />
       {fundamentals !== null && <FundamentalsRow {...p} view={fundamentals} />}
       <FlowRow {...p} />
       {(arthara !== null || invezgo !== null) && <BrokersRow {...p} />}

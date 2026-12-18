@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import {
   costDialogParagraphs, EODHD_TOKEN_NOTE, FUNDAMENTALS_SECTORS_NOTE, financialsPlannedText, fundamentalsCostText, fundamentalsStatusText, noKeyText, overBudgetNote, plannedText,
+  bytesText, INTRADAY_STORE_HELP, INTRADAY_STORE_LABEL, INTRADAY_STORE_NEEDS_PRO, INTRADAY_STORE_UNOPENED, intradayStoreProgressText, intradayStoreSummaryText, storeDayText,
 } from '../../../src/renderer/settings/data-text';
 
 it('words what is planned', () => {
@@ -49,6 +50,23 @@ it('words the Financials cost, what was read and the Financials line', () => {
     "Sectors come from Arthara's IDX-IC classification, which is read with the fundamentals when it is missing or a week old (about 2"
     + " Market requests); until it is read the price provider's sectors are kept.",
   );
+});
+
+it('words the intraday store setting and its summary', () => {
+  expect(INTRADAY_STORE_LABEL).toBe('Store intraday history');
+  expect(INTRADAY_STORE_HELP).toBe('Keeps 5m and 1h bars of liquid stocks on this PC and tops them up after each sync. With the Arthara add-on the first fill takes everything Arthara holds (about 16 months of 5m and 13 years of 1h) and can take a day or two.');
+  expect(INTRADAY_STORE_NEEDS_PRO).toBe('Needs Pro Research');
+  expect(INTRADAY_STORE_UNOPENED).toBe('The intraday store could not be opened; see the log.');
+  expect(bytesText(512 * 1024)).toBe('512 KB');
+  expect(bytesText(1536 * 1024)).toBe('1.5 MB');
+  expect(bytesText(2.5 * 1024 ** 3)).toBe('2.5 GB');
+  expect(storeDayText(20250908)).toBe('8 Sep 2025');
+  expect(intradayStoreSummaryText({ stocks: 240, firstDay: 20250908, bytes: 1536 * 1024, source: 'arthara' }))
+    .toBe('240 stocks since 8 Sep 2025 · 1.5 MB · from Arthara');
+  expect(intradayStoreSummaryText({ stocks: 5, firstDay: 20250102, bytes: 1024, source: null }))
+    .toBe('5 stocks since 2 Jan 2025 · 1 KB · from Yahoo Finance');
+  expect(intradayStoreSummaryText({ stocks: 0, firstDay: null, bytes: 0, source: null })).toBe('');
+  expect(intradayStoreProgressText(3, 240)).toBe('Storing intraday bars: 3 of 240');
 });
 
 it('words the fundamentals dialog as the Financials budget', () => {
