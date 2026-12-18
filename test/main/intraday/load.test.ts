@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
+import { fromStore } from '../../../src/main/intraday/bars';
 import { createIntraday, IDX_ONLY, INTRADAY_BACKOFF_MAX_MS, NEEDS_NOTICE, NEEDS_YAHOO } from '../../../src/main/intraday/load';
 import type { IntradayDeps } from '../../../src/main/intraday/load';
 import type { DataProvider } from '../../../src/main/providers/types';
+import type { IntradayTf, StoreSource } from '../../../src/shared/intraday';
 import type { Bar } from '../../../src/shared/types';
 
 const BARS: Bar[] = [{ t: 202611101000, o: 1, h: 2, l: 1, c: 2, v: 3 }];
@@ -188,6 +190,63 @@ describe('createIntraday', () => {
       const m5 = await intraday.load('BBCA', '5m');
       expect(m5).toMatchObject({ bars: ADDON_BARS, vendor: 'arthara' });
       expect(addonFetch).toHaveBeenCalledWith('BBCA', '5m');
+    });
+  });
+
+  describe('stored history', () => {
+    const OLDER: Bar[] = [
+      { t: 202611090900, o: 10, h: 11, l: 9, c: 10, v: 100 },
+      { t: 202611090905, o: 11, h: 12, l: 10, c: 11, v: 200 },
+    ];
+
+    it('a load prepends stored bars older than the fetched window', async () => {
+      const stored = vi.fn((_code: string, _tf: IntradayTf, _source: StoreSource) => [
+        ...OLDER,
+        BARS[0],                                                          // same minute as the fetch: dropped
+        { t: BARS[0].t + 5, o: 9, h: 9, l: 9, c: 9, v: 9 },               // newer than the fetch: dropped
+      ]);
+      const { intraday, fetch } = make({ stored });
+      expect((await intraday.load('BBCA', '5m')).bars).toEqual([...OLDER, ...BARS]);
+      expect(stored).toHaveBeenCalledWith('BBCA', '5m', 'yahoo');
+      // The merged bars are kept, so a refresh inside the TTL does not read the store again.
+      expect((await intraday.load('BBCA', '5m')).bars).toEqual([...OLDER, ...BARS]);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(stored).toHaveBeenCalledTimes(1);
+    });
+
+    it('a load ignores stored bars from the other source', async () => {
+      const stored = vi.fn((_code: string, _tf: IntradayTf, source: StoreSource) => (source === 'arthara' ? OLDER : []));
+      const viaProvider = make({ stored });
+      expect((await viaProvider.intraday.load('BBCA', '5m')).bars).toEqual(BARS);
+      expect(stored).toHaveBeenCalledWith('BBCA', '5m', 'yahoo');
+      const viaAddon = make({ stored, addon: () => async () => ({ bars: BARS, asOf: 100 }) });
+      expect((await viaAddon.intraday.load('BBCA', '5m')).bars).toEqual([...OLDER, ...BARS]);
+      expect(stored).toHaveBeenLastCalledWith('BBCA', '5m', 'arthara');
+    });
+
+    it('a 15m load builds stored history from stored 5m', async () => {
+      const fiveMin: Bar[] = [
+        { t: 202612180900, o: 100, h: 102, l: 99, c: 101, v: 10 },
+        { t: 202612180905, o: 101, h: 105, l: 100, c: 104, v: 20 },
+        { t: 202612180910, o: 104, h: 104, l: 98, c: 99, v: 30 },
+        { t: 202612180915, o: 99, h: 101, l: 97, c: 100, v: 40 },
+      ];
+      const fetched15m: Bar[] = [{ t: 202612180930, o: 100, h: 103, l: 99, c: 102, v: 50 }];
+      const stored = vi.fn((_code: string, tf: IntradayTf, source: StoreSource) => (source === 'yahoo' ? fromStore(fiveMin, tf) : []));
+      const { intraday, fetch } = make({ stored });
+      fetch.mockResolvedValueOnce({ bars: fetched15m, asOf: 100 });
+      const r = await intraday.load('BBCA', '15m');
+      expect(r.bars).toEqual([...fromStore(fiveMin, '15m'), ...fetched15m]);
+      expect(r.bars.map(b => b.t)).toEqual([202612180900, 202612180915, 202612180930]);
+      expect(fetch).toHaveBeenCalledWith('BBCA', '15m');
+      expect(stored).toHaveBeenCalledWith('BBCA', '15m', 'yahoo');
+    });
+
+    it('a 1m load never reads the store', async () => {
+      const stored = vi.fn((_code: string, _tf: IntradayTf, _source: StoreSource) => OLDER);
+      const { intraday } = make({ stored });
+      expect((await intraday.load('BBCA', '1m')).bars).toEqual(BARS);
+      expect(stored).not.toHaveBeenCalled();
     });
   });
 });

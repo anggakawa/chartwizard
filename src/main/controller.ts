@@ -10,9 +10,10 @@ import { noticeText } from '../shared/data-notice';
 import { INDEX_CODE } from '../shared/data-types';
 import type { FundamentalsAttempt } from '../shared/fundamentals';
 import type { FlowSource } from '../shared/foreign-flow';
-import { INTRADAY_SCAN_DEFAULT_VALUE, SCAN_INTRADAY_TFS, SCAN_RUNNING, type IntradayTf, type ScanIntradayTf } from '../shared/intraday';
+import { INTRADAY_SCAN_DEFAULT_VALUE, SCAN_INTRADAY_TFS, SCAN_RUNNING, type IntradayTf, type ScanIntradayTf, type StoreSource } from '../shared/intraday';
 import type { ArtharaAddonClient } from './arthara-addon/arthara-client';
 import type { AppStatus, IntradayScanOutcome, SettingsView, SyncOutcome, SyncOutcomeStatus } from '../shared/ipc';
+import type { Bar } from '../shared/types';
 import { isProState, type LicenseStatus } from '../shared/license';
 import type { UpdateStatus } from '../shared/update';
 import { needsToken, providerInfo, type ProviderId } from '../shared/providers';
@@ -40,13 +41,14 @@ import { avgTradedValue20, latestDate } from './db/bars';
 import { getSnapshotInfo, setSnapshotInfo } from './db/companies';
 import { liveInfo, pruneLiveBars } from './db/live';
 import type { Db } from './db/open';
-import { getStoreStamp, setStoreStamp, storeSummary } from './db/intraday-store';
+import { getStoreStamp, readStoredBars, seriesInfo, setStoreStamp, storeSummary } from './db/intraday-store';
 import { getIntradayScan } from './db/patterns';
 import { deleteSetting, getSetting, setSetting } from './db/settings';
 import { universeCodes } from './db/tickers';
 import { addRunCalls, callsUsedToday, lastRun } from './db/sync-runs';
 import { backtestVersion, cacheVersion, getEngineOverrides, setEngineOverrides } from './engine-settings';
 import { flowView } from './flow/settings';
+import { fromStore, storedBaseOf } from './intraday/bars';
 import { createIntraday, NEEDS_NOTICE, NEEDS_YAHOO, type IntradayLoad } from './intraday/load';
 import { createIntradayScanHost } from './intraday/scan-host';
 import { createStoreRun, STORE_RUNNING, type StoreRun } from './intraday/store-run';
@@ -432,8 +434,27 @@ export function createController(d: ControllerDeps): Controller {
     };
   }
 
+  /**
+   * Stored history for a chart load: the setting is on, the store is open, and the stored series has the load's source. Errors
+   * are logged and answer [] so a chart never fails because of the store.
+   */
+  function storedBars(code: string, tf: IntradayTf, source: StoreSource): Bar[] {
+    if (getSetting(db, KEYS.intradayStore) !== 'on' || d.intradayStore === undefined) return [];
+    try {
+      const base = storedBaseOf(tf);
+      if (base === null) return [];
+      const store = d.intradayStore.store;
+      const info = seriesInfo(store, code, base);
+      if (info === null || info.source !== source) return [];
+      return fromStore(readStoredBars(store, code, base), tf);
+    } catch (e) {
+      log.warn('reading stored intraday bars failed', e);
+      return [];
+    }
+  }
+
   /** One instance, so its kept bars outlast a single chart open. */
-  const intraday = createIntraday({ now: d.now, log, provider: intradayProvider, addon: chartAddonIntraday });
+  const intraday = createIntraday({ now: d.now, log, provider: intradayProvider, addon: chartAddonIntraday, stored: storedBars });
 
   /** The traded-value floor of the store run: the higher of the intraday scans' floors, or the default. */
   function storeFloor(): number {

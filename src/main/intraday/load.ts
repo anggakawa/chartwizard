@@ -1,8 +1,9 @@
 import { bareCode, marketOf } from '../../shared/markets';
-import { NEEDS_YAHOO, type IntradayTf } from '../../shared/intraday';
+import { NEEDS_YAHOO, type IntradayTf, type StoreSource } from '../../shared/intraday';
 import type { Bar } from '../../shared/types';
 import type { Log } from '../log';
 import type { DataProvider, IntradayBars } from '../providers/types';
+import { storedBaseOf } from './bars';
 
 /** How long a fetched result is served without a new request; the chart refreshes about once a minute. */
 export const INTRADAY_TTL_MS = 55_000;
@@ -26,6 +27,11 @@ export type IntradayDeps = {
    * REST does not serve (e.g. `1m`) can still use the provider's history.
    */
   addon?: (tf: IntradayTf) => ((code: string, tf: IntradayTf) => Promise<IntradayBars>) | null;
+  /**
+   * Stored unadjusted bars of `tf` from `source`, or [] when none is stored or the series has another source. Optional: absent,
+   * a load shows only what the request returns.
+   */
+  stored?: (code: string, tf: IntradayTf, source: StoreSource) => Bar[];
 };
 
 /** `vendor`: 'arthara' when the bars came from the add-on, which the chart's legend credits. */
@@ -58,19 +64,25 @@ export function createIntraday(d: IntradayDeps): Intraday {
 
   const noticeOf = (code: string, error: unknown): string => `Could not refresh ${bareCode(code)}: ${error instanceof Error ? error.message : String(error)}`;
 
-  async function fetchOne(key: string, code: string, tf: IntradayTf, fetchBars: (code: string, tf: IntradayTf) => Promise<IntradayBars>): Promise<IntradayLoad> {
+  async function fetchOne(key: string, code: string, tf: IntradayTf, fetchBars: (code: string, tf: IntradayTf) => Promise<IntradayBars>, source: StoreSource): Promise<IntradayLoad> {
     const startedAt = d.now().getTime();
     try {
       const r = await fetchBars(code, tf);
+      let bars = r.bars;
+      if (bars.length > 0 && storedBaseOf(tf) !== null) {
+        const firstT = bars[0].t;
+        const older = (d.stored?.(code, tf, source) ?? []).filter((b) => b.t < firstT);
+        bars = [...older, ...bars];
+      }
       failed.delete(key);
       kept.delete(key);
-      kept.set(key, { bars: r.bars, asOf: r.asOf, fetchedAt: startedAt });
+      kept.set(key, { bars, asOf: r.asOf, fetchedAt: startedAt });
       while (kept.size > INTRADAY_KEEP) {
         const oldest = kept.keys().next().value as string;
         kept.delete(oldest);
         failed.delete(oldest); // its wait goes with it, so the next load of that key asks
       }
-      return { bars: r.bars, asOf: r.asOf, notice: null };
+      return { bars, asOf: r.asOf, notice: null };
     } catch (e) {
       const count = (failed.get(key)?.count ?? 0) + 1;
       failed.delete(key);
@@ -120,7 +132,7 @@ export function createIntraday(d: IntradayDeps): Intraday {
         return Promise.reject(failure.error);
       }
       if (hit !== undefined && now - hit.fetchedAt < INTRADAY_TTL_MS) return credit(Promise.resolve({ bars: hit.bars, asOf: hit.asOf, notice: null }));
-      const attempt = fetchOne(key, code, tf, fetchBars).finally(() => running.delete(key));
+      const attempt = fetchOne(key, code, tf, fetchBars, viaAddon === null ? 'yahoo' : 'arthara').finally(() => running.delete(key));
       running.set(key, attempt);
       return credit(attempt);
     },
