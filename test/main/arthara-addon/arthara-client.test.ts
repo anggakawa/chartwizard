@@ -140,6 +140,47 @@ describe('the add-on Arthara client', () => {
     expect(stored).toEqual({ day: '2026-11-17', calls: 1 });
   });
 
+  it('intradayHistory asks /v1/prices/intraday with the batch, interval, dates and page limit', async () => {
+    const { relay, calls } = fakeRelay(() => ok([]));
+    const c = createArtharaAddonClient({ relay, now: () => NOW });
+    await c.intradayHistory({ codes: ['BBCA', 'TLKM'], interval: '5m', from: 20261201, to: 20261218 });
+    expect(calls[0].path).toBe('/v1/prices/intraday');
+    expect(calls[0].query).toEqual({ ticker: 'BBCA,TLKM', interval: '5m', from: '2026-12-01', to: '2026-12-18', limit: '5000' });
+  });
+
+  it('intradayHistory omits from when not given', async () => {
+    const { relay, calls } = fakeRelay(() => ok([]));
+    const c = createArtharaAddonClient({ relay, now: () => NOW });
+    await c.intradayHistory({ codes: ['BBCA', 'TLKM'], interval: '1h', to: 20261218 });
+    expect(calls[0].query).toEqual({ ticker: 'BBCA,TLKM', interval: '1h', to: '2026-12-18', limit: '5000' });
+  });
+
+  it('intradayHistory maps rows to codes and WIB minute keys', async () => {
+    const { relay } = fakeRelay(() => ok([
+      { ticker: 'bbca', opened_at: '2026-12-18T02:00:00Z', open: 1, high: 2, low: 1, close: 2, volume: 300 },
+    ]));
+    const c = createArtharaAddonClient({ relay, now: () => NOW });
+    const page = await c.intradayHistory({ codes: ['BBCA'], interval: '5m', from: 20261218, to: 20261218 });
+    expect(page.rows).toEqual([{ code: 'BBCA', bar: { t: 202612180900, o: 1, h: 2, l: 1, c: 2, v: 300 } }]);
+  });
+
+  it('intradayHistory counts against the daily cap', async () => {
+    const { relay } = fakeRelay(() => ok([]));
+    const c = createArtharaAddonClient({ relay, now: () => NOW, dailyCap: 1 });
+    const query = { codes: ['BBCA'], interval: '5m' as const, from: 20261218, to: 20261218 };
+    await c.intradayHistory(query);
+    await expect(c.intradayHistory(query)).rejects.toMatchObject({ code: 'daily_cap', stop: true });
+  });
+
+  it('intradayHistory refuses more than 25 codes', async () => {
+    const { relay, calls } = fakeRelay(() => ok([]));
+    const c = createArtharaAddonClient({ relay, now: () => NOW });
+    const codes = Array.from({ length: 26 }, (_, i) => `C${i}`);
+    await expect(c.intradayHistory({ codes, interval: '5m', to: 20261218 })).rejects.toBeInstanceOf(RangeError);
+    await expect(c.intradayHistory({ codes: [], interval: '5m', to: 20261218 })).rejects.toBeInstanceOf(RangeError);
+    expect(calls).toHaveLength(0);
+  });
+
   it('turns a relay or Arthara refusal into an ArtharaError that stops when no later call can succeed', async () => {
     const answers: ({ status: number; body: unknown } | RelayError)[] = [
       { status: 403, body: { error: { code: 'forbidden', message: 'no' } } },

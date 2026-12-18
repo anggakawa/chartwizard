@@ -1,12 +1,15 @@
-// An ArtharaClient over the data relay: broker summary and foreign flow for the add-on, without the user's own key (spec §6.5).
+// An ArtharaClient over the data relay: broker summary, foreign flow and intraday history for the add-on, without the user's own key (spec §6.5).
 // The relay passes through only GETs on /v1/prices/intraday, /v1/broker-summary, /v1/foreign-flow, /v1/foreign-flow/market,
 // /v1/tickers and /v1/brokers, so this client never asks for anything else: no /v1/status, /v1/usage, /v1/sectors or fundamentals.
-import { ARTHARA_BATCH, type ArtharaAccount, type ArtharaDataset, ARTHARA_PAGE_LIMIT } from '../../shared/arthara';
+import { ARTHARA_BATCH, type ArtharaAccount, type ArtharaDataset, ARTHARA_INTRADAY_BATCH, ARTHARA_PAGE_LIMIT } from '../../shared/arthara';
+import type { StoredTf } from '../../shared/intraday';
+import type { Bar } from '../../shared/types';
 import { addDaysYmd, fromYmd, weekdaysBetween, wibDate } from '../sync/dates';
 import {
   ArtharaError, format, isObj, pageMeta, parseBrokerNames, parseBrokerSummary, parseForeignFlow, parseTickers, str, TICKERS_PAGE_LIMIT, ymd,
-  type ArtharaClient, type EodStatus,
+  type ArtharaClient, type ArtharaPage, type EodStatus,
 } from '../arthara/client';
+import { intradayRow } from './intraday';
 import { RelayError, type RelayClient } from './relay-client';
 
 export const ADDON_MAX_IN_FLIGHT = 4;
@@ -26,13 +29,20 @@ const dayOf = (at: Date): string => fromYmd(wibDate(at));
 /** An HTTP status after which no later call can succeed. */
 const STOPPING_STATUS = new Set([401, 402, 403, 429]);
 
+export type IntradayHistoryQuery = { codes: readonly string[]; interval: StoredTf; from?: number; to: number; cursor?: string };
+
+export type ArtharaAddonClient = ArtharaClient & {
+  unmetered: true;
+  intradayHistory(q: IntradayHistoryQuery): Promise<ArtharaPage<{ code: string; bar: Bar }>>;
+};
+
 export function createArtharaAddonClient(d: {
   relay: RelayClient;
   maxInFlight?: number;
   dailyCap?: number;
   now: () => Date;
   counter?: AddonCounter;
-}): ArtharaClient & { unmetered: true } {
+}): ArtharaAddonClient {
   const maxInFlight = d.maxInFlight ?? ADDON_MAX_IN_FLIGHT;
   const cap = d.dailyCap ?? ADDON_DAILY_CAP;
   let inFlight = 0;
@@ -162,6 +172,23 @@ export function createArtharaAddonClient(d: {
       if (q.cursor !== undefined) Object.assign(params, { cursor: q.cursor });
       const { data, meta } = await call('/v1/foreign-flow', params);
       return { rows: parseForeignFlow(data), meta: pageMeta(meta) };
+    },
+
+    async intradayHistory(q) {
+      if (q.codes.length === 0 || q.codes.length > ARTHARA_INTRADAY_BATCH) {
+        throw new RangeError(`Intraday history takes 1 to ${ARTHARA_INTRADAY_BATCH} tickers per call`);
+      }
+      const params: Record<string, string> = { ticker: q.codes.join(','), interval: q.interval, to: fromYmd(q.to), limit: String(ARTHARA_PAGE_LIMIT) };
+      if (q.from !== undefined) params.from = fromYmd(q.from);
+      if (q.cursor !== undefined) params.cursor = q.cursor;
+      const { data, meta } = await call('/v1/prices/intraday', params);
+      if (!Array.isArray(data)) throw format('/v1/prices/intraday');
+      const rows: { code: string; bar: Bar }[] = [];
+      for (const raw of data) {
+        const row = intradayRow(raw);
+        if (row !== null) rows.push(row);
+      }
+      return { rows, meta: pageMeta(meta) };
     },
 
     fundamentals: () => Promise.reject(refused('Fundamentals')),

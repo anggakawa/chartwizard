@@ -38,6 +38,19 @@ function toBar(raw: unknown): Bar | null {
 }
 
 /**
+ * One `/v1/prices/intraday` row as a ticker code and a bar, or null when the ticker or the bar is unusable. The code is trimmed
+ * and upper-cased; the bar is keyed on WIB wall-clock minutes as the charts expect.
+ */
+export function intradayRow(raw: unknown): { code: string; bar: Bar } | null {
+  if (!isObj(raw)) return null;
+  const ticker = typeof raw.ticker === 'string' ? raw.ticker.trim() : '';
+  if (ticker === '') return null;
+  const bar = toBar(raw);
+  if (bar === null) return null;
+  return { code: ticker.toUpperCase(), bar };
+}
+
+/**
  * Builds 4h bars from 1h bars: each 1h bar joins the bucket `bucketMinuteKey` gives it (09:00 and 13:00 WIB, the grid the live
  * bars use), with the first open, the highest high, the lowest low, the last close and the summed volume. Oldest first.
  */
