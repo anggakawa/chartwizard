@@ -8,7 +8,7 @@ import type { ArtharaAttempt, ArtharaSettings, ArtharaView, BrokerSummaryPayload
 import type { BacktestFilter, BacktestGroup, BacktestOccurrences, BacktestStats, BacktestSummary } from './backtest';
 import type { BrokerRotationOverview, RotationBrokerPayload, RotationStockPayload } from './broker-rotation';
 import type { Bar, PatternHit, Timeframe } from './types';
-import type { IntradaySource, IntradayTf, ScanIntradayTf, StoreSource } from './intraday';
+import type { IntradaySource, IntradayTf, ScanIntradayTf, StoredTf, StoreSource } from './intraday';
 import type { EngineConfig } from '../engine/index';
 import type { ChartFlow, FlowView } from './foreign-flow';
 import type { FundamentalsSource, FundamentalsView } from './fundamentals';
@@ -108,7 +108,8 @@ export type SettingsView = {
    * fetch now, and what is stored. `bytes` counts `intraday.sqlite` plus its `-wal`; `lastRun` is the newest run's outcome.
    */
   intradayStore: {
-    enabled: boolean; available: boolean; refusal: string | null; stocks: number; firstDay: number | null; bytes: number;
+    enabled: boolean; available: boolean; refusal: string | null; stocks: number; firstDay: number | null;
+    firstDays: Record<StoredTf, number | null>; bytes: number;
     source: StoreSource | null;
     lastRun: { ended: 'done' | 'stopped' | 'aborted' | 'refused'; source: StoreSource | null; series: number; stored: number; failed: number; message: string | null; at: number } | null;
   };
@@ -134,8 +135,8 @@ export type AppStatus = {
   backtest: { running: boolean; done: number; total: number };
   /** The user-started intraday scan: its timeframe and the stocks finished of `total` while it runs, else idle (`tf` null, zeros). */
   intradayScan: { running: boolean; tf: ScanIntradayTf | null; done: number; total: number };
-  /** The intraday store run: the stocks finished of `total` while it runs, else idle (zeros). */
-  intradayStore: { running: boolean; done: number; total: number };
+  /** The intraday store run: the stocks finished of `total` while it runs, else idle (zeros); `startedAt` is when it started, null when idle. */
+  intradayStore: { running: boolean; done: number; total: number; startedAt: number | null };
   lastRun: { status: string; message: string | null; finished: string | null } | null;
   banner: Banner | null;
   /** Whether chart intraday bars come from the add-on now: the pick is the add-on and it serves. Then Pro, Yahoo and its notice are not needed. */

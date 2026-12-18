@@ -245,7 +245,7 @@ it('setIntradayStore stores the choice, refuses without Pro Research, and settin
   const history: ArtharaAddonClient['intradayHistory'] = async () => ({ rows: [], meta: { asOf: null, cost: 0, nextCursor: null, from: null, to: null } });
   const h = setup({}, { deps: { intradayStore: { store, file, arthara: () => history } } });
   expect((await h.getSettings()).intradayStore).toEqual({
-    enabled: false, available: true, refusal: null, stocks: 2, firstDay: 20261012, bytes: 5, source: 'arthara',
+    enabled: false, available: true, refusal: null, stocks: 2, firstDay: 20261012, firstDays: { '5m': 20261012, '1h': 20261012 }, bytes: 5, source: 'arthara',
     lastRun: { ended: 'done', source: 'arthara', series: 2, stored: 2, failed: 0, message: null, at: 123 },
   });
   const on = await h.setIntradayStore(true);
@@ -413,7 +413,7 @@ it('the traded-value map is computed once per sync run, and again when that run 
 });
 it('settings round-trip: masked token, validated auto-sync time, normalised watchlist', async () => {
   const h = setup();
-  expect(await h.getSettings()).toEqual({ provider: 'eodhd', hasToken: true, tokenMask: '••••••••T123', acceptedNotices: ['eodhd', 'yahoo'], autoSyncTime: '17:00', engineOverrides: {}, watchlist: [], appVersion: '0.1.0', sectorMinValue: 1e9, sectorLevel: 'sector', flow: { enabled: false, stored: 0, wanted: 0, through: null, lastAttempt: null }, arthara: null, extraSource: 'arthara', artharaAddonEnabled: false, intradaySource: 'yahoo', intradayStore: { enabled: false, available: false, refusal: 'The intraday store could not be opened; see the log.', stocks: 0, firstDay: null, bytes: 0, source: null, lastRun: null }, invezgo: null, orderflow: null, fundamentals: null });
+  expect(await h.getSettings()).toEqual({ provider: 'eodhd', hasToken: true, tokenMask: '••••••••T123', acceptedNotices: ['eodhd', 'yahoo'], autoSyncTime: '17:00', engineOverrides: {}, watchlist: [], appVersion: '0.1.0', sectorMinValue: 1e9, sectorLevel: 'sector', flow: { enabled: false, stored: 0, wanted: 0, through: null, lastAttempt: null }, arthara: null, extraSource: 'arthara', artharaAddonEnabled: false, intradaySource: 'yahoo', intradayStore: { enabled: false, available: false, refusal: 'The intraday store could not be opened; see the log.', stocks: 0, firstDay: null, firstDays: { '5m': null, '1h': null }, bytes: 0, source: null, lastRun: null }, invezgo: null, orderflow: null, fundamentals: null });
   expect((await h.setAutoSyncTime('18:30')).autoSyncTime).toBe('18:30');
   await expect(h.setAutoSyncTime('6pm')).rejects.toThrow('Auto-sync time must be HH:MM (24-hour, WIB)');
   await expect(h.setAutoSyncTime(1830 as never)).rejects.toThrow('Auto-sync time must be HH:MM (24-hour, WIB)');

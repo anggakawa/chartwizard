@@ -16,7 +16,7 @@ const settingsWith = (flow: FlowView): SettingsView =>
   ({
     provider: 'yahoo', hasToken: true, tokenMask: null, acceptedNotices: ['yahoo'], flow, extraSource: 'arthara', arthara: null, invezgo: null,
     orderflow: null, fundamentals: null,
-    intradayStore: { enabled: false, available: false, refusal: null, stocks: 0, firstDay: null, bytes: 0, source: null, lastRun: null },
+    intradayStore: { enabled: false, available: false, refusal: null, stocks: 0, firstDay: null, firstDays: { '5m': null, '1h': null }, bytes: 0, source: null, lastRun: null },
   }) as unknown as SettingsView;
 const section = (flow: FlowView) => renderToStaticMarkup(createElement(DataSection, { settings: settingsWith(flow), onSettings: () => {} }));
 const ON = '<option value="idx" selected="">idx.co.id</option>';

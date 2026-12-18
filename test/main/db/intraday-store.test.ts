@@ -71,8 +71,15 @@ describe('intraday.sqlite', () => {
     upsertBars(store, 'BBCA', '5m', 'arthara', [bar(202612180900)]);
     upsertBars(store, 'BBCA', '1h', 'arthara', [bar(202612170900)]);
     upsertBars(store, 'TLKM', '5m', 'yahoo', [bar(202612180900)]);
-    expect(storeSummary(store)).toEqual({ stocks: 2, firstDay: 20261217, sources: { arthara: 2, yahoo: 1 } });
-    expect(storeSummary(openIntradayStoreDb(':memory:'))).toEqual({ stocks: 0, firstDay: null, sources: { arthara: 0, yahoo: 0 } });
+    expect(storeSummary(store)).toEqual({ stocks: 2, firstDay: 20261217, firstDays: { '5m': 20261218, '1h': 20261217 }, sources: { arthara: 2, yahoo: 1 } });
+    expect(storeSummary(openIntradayStoreDb(':memory:'))).toEqual({ stocks: 0, firstDay: null, firstDays: { '5m': null, '1h': null }, sources: { arthara: 0, yahoo: 0 } });
+  });
+
+  it('storeSummary gives the median first day per timeframe', () => {
+    upsertBars(store, 'BBCA', '1h', 'arthara', [bar(201401020900)]);
+    upsertBars(store, 'TLKM', '1h', 'arthara', [bar(201401020900)]);
+    upsertBars(store, 'ASII', '1h', 'arthara', [bar(200902020900)]);
+    expect(storeSummary(store).firstDays).toEqual({ '5m': null, '1h': 20140102 });
   });
 
   it('migrations set user_version to INTRADAY_STORE_MIGRATIONS.length', () => {

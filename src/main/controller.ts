@@ -252,7 +252,7 @@ const idleSync = (): SyncState => ({ running: false, phase: null, done: 0, total
 const idleScan = (): ScanState => ({ running: false, done: 0, total: 0 });
 const idleBacktest = (): BacktestState => ({ running: false, done: 0, total: 0 });
 const idleIntradayScan = (): IntradayScanState => ({ running: false, tf: null, done: 0, total: 0 });
-const idleIntradayStore = (): IntradayStoreState => ({ running: false, done: 0, total: 0 });
+const idleIntradayStore = (): IntradayStoreState => ({ running: false, done: 0, total: 0, startedAt: null });
 const INTRADAY_STORE_UNOPENED = 'The intraday store could not be opened; see the log.';
 type ArtharaState = Omit<AppStatus['arthara'], 'lastAttempt' | 'flowVersion'>;
 const idleArthara = (): ArtharaState => ({ running: false, calls: 0, done: 0, total: 0 });
@@ -488,7 +488,7 @@ export function createController(d: ControllerDeps): Controller {
   /** The store run's progress callback: pushes the start, the final count, and otherwise at most every `SCAN_PUSH_MS`. */
   const onStoreProgress = (done: number, total: number): void => {
     try {
-      intradayStore = { running: true, done, total };
+      intradayStore = { running: true, done, total, startedAt: intradayStore.startedAt ?? d.now().getTime() };
       const t = performance.now();
       if (done > 0 && done < total && t - intradayStorePushedAt < SCAN_PUSH_MS) return;
       intradayStorePushedAt = t;
@@ -1213,7 +1213,8 @@ export function createController(d: ControllerDeps): Controller {
     const dep = d.intradayStore;
     if (dep === undefined) {
       return {
-        enabled, available: false, refusal: INTRADAY_STORE_UNOPENED, stocks: 0, firstDay: null, bytes: 0, source: null, lastRun: null,
+        enabled, available: false, refusal: INTRADAY_STORE_UNOPENED, stocks: 0, firstDay: null, firstDays: { '5m': null, '1h': null },
+        bytes: 0, source: null, lastRun: null,
       };
     }
     const summary = storeSummary(dep.store);
@@ -1243,6 +1244,7 @@ export function createController(d: ControllerDeps): Controller {
       refusal,
       stocks: summary.stocks,
       firstDay: summary.firstDay,
+      firstDays: summary.firstDays,
       bytes: sizeOf(dep.file) + sizeOf(`${dep.file}-wal`),
       source,
       lastRun,

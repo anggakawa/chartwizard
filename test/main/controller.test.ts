@@ -869,7 +869,7 @@ it('the store does not run when the setting is off', async () => {
   await env.ctrl.whenIdle();
   expect(h.calls).toEqual([]);
   expect(getStoreStamp(h.store, 'lastRun')).toBeNull();
-  expect(env.ctrl.status().intradayStore).toEqual({ running: false, done: 0, total: 0 });
+  expect(env.ctrl.status().intradayStore).toEqual({ running: false, done: 0, total: 0, startedAt: null });
 });
 it('turning the store on starts a run and status shows its progress', async () => {
   let release!: () => void;
@@ -885,12 +885,12 @@ it('turning the store on starts a run and status shows its progress', async () =
   env.statuses.length = 0;
   env.ctrl.setIntradayStore(true);
   expect(getSetting(env.db, KEYS.intradayStore)).toBe('on');
-  expect(env.ctrl.status().intradayStore).toEqual({ running: true, done: 0, total: 4 });
-  expect(env.statuses.at(-1)!.intradayStore).toEqual({ running: true, done: 0, total: 4 });
+  expect(env.ctrl.status().intradayStore).toEqual({ running: true, done: 0, total: 4, startedAt: NOW.getTime() });
+  expect(env.statuses.at(-1)!.intradayStore).toEqual({ running: true, done: 0, total: 4, startedAt: NOW.getTime() });
   release();
   await env.ctrl.whenIdle();
-  expect(env.ctrl.status().intradayStore).toEqual({ running: false, done: 0, total: 0 });
-  expect(env.statuses.at(-1)!.intradayStore).toEqual({ running: false, done: 0, total: 0 });
+  expect(env.ctrl.status().intradayStore).toEqual({ running: false, done: 0, total: 0, startedAt: null });
+  expect(env.statuses.at(-1)!.intradayStore).toEqual({ running: false, done: 0, total: 0, startedAt: null });
   expect(env.statuses.some(s => s.intradayStore.running && s.intradayStore.done === 4 && s.intradayStore.total === 4)).toBe(true);
   expect(h.calls).toHaveLength(4);
 });
@@ -908,7 +908,7 @@ it('a sync during a store run stops it and syncs', async () => {
   const syncs = (): number => env.db.prepare('SELECT COUNT(*) FROM sync_runs').pluck().get() as number;
   const before = syncs();
   env.ctrl.setIntradayStore(true);
-  expect(env.ctrl.status().intradayStore).toEqual({ running: true, done: 0, total: 4 });
+  expect(env.ctrl.status().intradayStore).toEqual({ running: true, done: 0, total: 4, startedAt: NOW.getTime() });
   const a = env.ctrl.syncNow();
   expect(env.ctrl.syncNow()).toBe(a);
   await new Promise(r => setImmediate(r));
@@ -919,7 +919,7 @@ it('a sync during a store run stops it and syncs', async () => {
   await env.ctrl.whenIdle();
   expect(syncs()).toBe(before + 1);
   expect(env.logs).toContain('info intraday store: stopped, 1 series, 0 bars, 0 failed');
-  expect(env.ctrl.status().intradayStore).toEqual({ running: false, done: 0, total: 0 });
+  expect(env.ctrl.status().intradayStore).toEqual({ running: false, done: 0, total: 0, startedAt: null });
 });
 it('the store is backed up with the daily backups as intraday-YYYYMMDD.sqlite', async () => {
   const h = storeHistory();

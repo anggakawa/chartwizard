@@ -23,9 +23,9 @@ import {
   liquidText,
 } from './arthara-text';
 import {
-  COST_DIALOG_AGREE, COST_DIALOG_TITLE, FUNDAMENTALS_SECTORS_NOTE, INTRADAY_STORE_HELP, INTRADAY_STORE_LABEL, INTRADAY_STORE_NEEDS_PRO,
-  INTRADAY_STORE_UNOPENED, costDialogParagraphs, fundamentalsCostText, fundamentalsLackText, fundamentalsStatusText, intradayStoreProgressText,
-  intradayStoreSummaryText, noKeyText,
+  COST_DIALOG_AGREE, COST_DIALOG_TITLE, FUNDAMENTALS_SECTORS_NOTE, INTRADAY_STORE_DETAIL, INTRADAY_STORE_LABEL, INTRADAY_STORE_NEEDS_PRO,
+  INTRADAY_STORE_SHORT, INTRADAY_STORE_STOPPED, INTRADAY_STORE_UNOPENED, costDialogParagraphs, etaText, fundamentalsCostText, fundamentalsLackText,
+  fundamentalsStatusText, intradayStoreProgressText, intradayStoreSummaryText, noKeyText,
 } from './data-text';
 import { flowStatusText } from './flow-text';
 import { INVEZGO_MODE_LABEL, SOURCE_NOTE, invezgoEstimateText, invezgoHistoryLabel, invezgoLastRunText, invezgoStoredText } from './invezgo-text';
@@ -172,24 +172,52 @@ function IntradayRow({ settings, onSettings }: Props) {
 function IntradayStoreRow({ settings, status, onSettings }: Props) {
   const { busy, error, run } = useSaver(settings, onSettings);
   const store = settings.intradayStore;
+  const st = status?.intradayStore;
+  const running = st?.running === true;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!running) return;
+    setNow(Date.now());
+    const id = setInterval(() => setNow(Date.now()), 5000);
+    return () => clearInterval(id);
+  }, [running]);
   const note = store.available
     ? store.refusal
     : store.refusal === INTRADAY_STORE_UNOPENED ? store.refusal : INTRADAY_STORE_NEEDS_PRO;
   const summary = intradayStoreSummaryText(store);
-  const progress = status?.intradayStore?.running
-    ? intradayStoreProgressText(status.intradayStore.done, status.intradayStore.total)
-    : '';
+  const eta = running && st !== undefined ? etaText(st.done, st.total, st.startedAt, now) : '';
+  const progress = running && st !== undefined ? intradayStoreProgressText(st.done, st.total, eta) : '';
+  const pct = running && st !== undefined && st.total > 0 ? Math.min(100, Math.max(0, Math.round((st.done / st.total) * 100))) : 0;
+  const lastRun = store.lastRun;
+  const stopped = !running && lastRun !== null && lastRun.ended === 'aborted' && lastRun.message !== null && lastRun.message !== ''
+    ? INTRADAY_STORE_STOPPED(lastRun.message) : null;
   return (
     <div className="data-row" data-testid="data-intraday-store">
-      <label className="settings-row">
-        <input type="checkbox" data-testid="intraday-store" checked={store.enabled} disabled={busy || !store.available}
-          onChange={e => run(() => api.setIntradayStore(e.target.checked))} />
-        <span>{INTRADAY_STORE_LABEL}</span>
-      </label>
-      <p className="settings-note">{INTRADAY_STORE_HELP}</p>
+      <div className="store-head">
+        <h3>{INTRADAY_STORE_LABEL}</h3>
+        <button type="button" role="switch" aria-checked={store.enabled} aria-label="Store intraday history" data-testid="intraday-store"
+          className="store-switch" disabled={busy || !store.available}
+          onClick={() => run(() => api.setIntradayStore(!store.enabled))}>
+          <span className="switch-track" aria-hidden="true"><span className="switch-thumb" /></span>
+        </button>
+      </div>
+      <p className="settings-note">
+        {INTRADAY_STORE_SHORT}{' '}
+        <span className="store-info" title={INTRADAY_STORE_DETAIL} aria-label={INTRADAY_STORE_DETAIL} data-testid="intraday-store-info">ⓘ</span>
+      </p>
       {note !== null && <p className="settings-note" data-testid="intraday-store-note">{note}</p>}
-      {summary !== '' && <p className="settings-note" data-testid="intraday-store-summary">{summary}</p>}
-      {progress !== '' && <p className="settings-note" data-testid="intraday-store-progress">{progress}</p>}
+      {running && st !== undefined ? (
+        <div className="store-progress" role="progressbar" aria-valuemin={0} aria-valuemax={st.total} aria-valuenow={st.done}
+          data-testid="intraday-store-progress">
+          <div className="store-progress-track"><div className="store-progress-fill" style={{ width: `${pct}%` }} /></div>
+          <span className="store-progress-text">{progress}</span>
+        </div>
+      ) : (
+        <>
+          {summary !== '' && <p className="settings-note" data-testid="intraday-store-summary">{summary}</p>}
+          {stopped !== null && <p className="settings-note" data-testid="intraday-store-stopped">{stopped}</p>}
+        </>
+      )}
       {error !== null && <p className="settings-error">{error}</p>}
     </div>
   );

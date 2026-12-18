@@ -1,7 +1,8 @@
 import { expect, it } from 'vitest';
 import {
   costDialogParagraphs, EODHD_TOKEN_NOTE, FUNDAMENTALS_SECTORS_NOTE, financialsPlannedText, fundamentalsCostText, fundamentalsStatusText, noKeyText, overBudgetNote, plannedText,
-  bytesText, INTRADAY_STORE_HELP, INTRADAY_STORE_LABEL, INTRADAY_STORE_NEEDS_PRO, INTRADAY_STORE_UNOPENED, intradayStoreProgressText, intradayStoreSummaryText, storeDayText,
+  bytesText, etaText, INTRADAY_STORE_DETAIL, INTRADAY_STORE_LABEL, INTRADAY_STORE_NEEDS_PRO, INTRADAY_STORE_SHORT, INTRADAY_STORE_STOPPED,
+  INTRADAY_STORE_UNOPENED, intradayStoreProgressText, intradayStoreSummaryText, monthText,
 } from '../../../src/renderer/settings/data-text';
 
 it('words what is planned', () => {
@@ -54,19 +55,31 @@ it('words the Financials cost, what was read and the Financials line', () => {
 
 it('words the intraday store setting and its summary', () => {
   expect(INTRADAY_STORE_LABEL).toBe('Store intraday history');
-  expect(INTRADAY_STORE_HELP).toBe('Keeps 5m and 1h bars of liquid stocks on this PC and tops them up after each sync. With the Arthara add-on the first fill takes everything Arthara holds (about 16 months of 5m and 13 years of 1h) and can take a day or two.');
+  expect(INTRADAY_STORE_SHORT).toBe('5m and 1h bars of liquid stocks, kept on this PC.');
+  expect(INTRADAY_STORE_DETAIL).toBe('Tops them up after each sync. With the Arthara add-on the first fill takes everything Arthara holds (about 16 months of 5m and 13 years of 1h); a sync pauses it and it carries on afterwards.');
   expect(INTRADAY_STORE_NEEDS_PRO).toBe('Needs Pro Research');
   expect(INTRADAY_STORE_UNOPENED).toBe('The intraday store could not be opened; see the log.');
+  expect(INTRADAY_STORE_STOPPED('HTTP 403')).toBe('Last fill stopped: HTTP 403');
   expect(bytesText(512 * 1024)).toBe('512 KB');
   expect(bytesText(1536 * 1024)).toBe('1.5 MB');
   expect(bytesText(2.5 * 1024 ** 3)).toBe('2.5 GB');
-  expect(storeDayText(20250908)).toBe('8 Sep 2025');
-  expect(intradayStoreSummaryText({ stocks: 240, firstDay: 20250908, bytes: 1536 * 1024, source: 'arthara' }))
-    .toBe('240 stocks since 8 Sep 2025 · 1.5 MB · from Arthara');
-  expect(intradayStoreSummaryText({ stocks: 5, firstDay: 20250102, bytes: 1024, source: null }))
-    .toBe('5 stocks since 2 Jan 2025 · 1 KB · from Yahoo Finance');
-  expect(intradayStoreSummaryText({ stocks: 0, firstDay: null, bytes: 0, source: null })).toBe('');
-  expect(intradayStoreProgressText(3, 240)).toBe('Storing intraday bars: 3 of 240');
+  expect(monthText(20250908)).toBe('Sep 2025');
+  expect(monthText(20140102)).toBe('Jan 2014');
+  expect(intradayStoreSummaryText({ stocks: 148, firstDays: { '5m': 20250908, '1h': 20140102 }, bytes: 1536 * 1024, source: 'arthara' }))
+    .toBe('148 stocks · 5m from Sep 2025 · 1h from Jan 2014 · 1.5 MB · Arthara');
+  expect(intradayStoreSummaryText({ stocks: 5, firstDays: { '5m': 20250102, '1h': null }, bytes: 1024, source: null }))
+    .toBe('5 stocks · 5m from Jan 2025 · 1 KB · Yahoo Finance');
+  expect(intradayStoreSummaryText({ stocks: 0, firstDays: { '5m': null, '1h': null }, bytes: 0, source: null })).toBe('');
+  expect(intradayStoreProgressText(180, 296, '~4 min left')).toBe('180 / 296 · ~4 min left');
+  expect(intradayStoreProgressText(180, 296, '')).toBe('180 / 296');
+});
+
+it('estimates the time left from the progress so far', () => {
+  expect(etaText(2, 12, 0, 30_000)).toBe('');
+  expect(etaText(3, 12, 0, 9_999)).toBe('');
+  expect(etaText(3, 12, 0, 30_000)).toBe('~2 min left');
+  expect(etaText(3, 6, 0, 30_000)).toBe('<1 min left');
+  expect(etaText(3, 753, 0, 30_000)).toBe('~2 h 5 min left');
 });
 
 it('words the fundamentals dialog as the Financials budget', () => {

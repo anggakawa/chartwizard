@@ -223,42 +223,78 @@ const storeStatus = (store: AppStatus['intradayStore']): AppStatus => ({
   intradayStore: store,
 }) as unknown as AppStatus;
 
-it('the store row shows the label, help and a disabled box without Pro Research', () => {
-  const help = 'Keeps 5m and 1h bars of liquid stocks on this PC and tops them up after each sync. With the Arthara add-on the first fill takes everything Arthara holds (about 16 months of 5m and 13 years of 1h) and can take a day or two.';
-  const html = section({ intradayStore: { available: false, refusal: null } });
+/** The opening tag of the element with that test id. */
+const tagOf = (html: string, testId: string): string => new RegExp(`<[^>]*data-testid="${testId}"[^>]*>`).exec(html)?.[0] ?? '';
+
+it('the store row shows a switch, the short line and the detail tooltip', () => {
+  const detail = 'Tops them up after each sync. With the Arthara add-on the first fill takes everything Arthara holds (about 16 months of 5m and 13 years of 1h); a sync pauses it and it carries on afterwards.';
+  const html = section({ intradayStore: { available: true, refusal: null } });
   expect(html).toContain('Store intraday history');
-  expect(html).toContain(help);
-  expect(html).toMatch(/data-testid="intraday-store"[^>]*disabled/);
+  expect(html).toContain('5m and 1h bars of liquid stocks, kept on this PC.');
+  const sw = tagOf(html, 'intraday-store');
+  expect(sw).toContain('type="button"');
+  expect(sw).toContain('role="switch"');
+  expect(sw).toContain('aria-checked="false"');
+  expect(sw).toContain('aria-label="Store intraday history"');
+  expect(sw).toContain('class="store-switch"');
+  expect(html).toContain('<span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>');
+  const info = tagOf(html, 'intraday-store-info');
+  expect(info).toContain(`title="${detail}"`);
+  expect(info).toContain(`aria-label="${detail}"`);
+  expect(html).toContain('data-testid="intraday-store-info">ⓘ</span>');
+});
+
+it('the switch is disabled with Needs Pro Research without Pro Research', () => {
+  const html = section({ intradayStore: { available: false, refusal: null } });
+  expect(tagOf(html, 'intraday-store')).toContain('disabled');
   expect(html).toContain('Needs Pro Research');
   // A store that could not be opened says so instead of naming Pro Research.
   const unopened = section();
+  expect(tagOf(unopened, 'intraday-store')).toContain('disabled');
   expect(unopened).toContain('The intraday store could not be opened; see the log.');
   expect(unopened).not.toContain('Needs Pro Research');
-  // A refusal while available is a note under the box; the box stays usable.
+  // A refusal while available is a note under the switch; the switch stays usable.
   const refused = section({ intradayStore: { available: true, refusal: 'Yahoo Finance has no intraday bars.' } });
   expect(refused).toContain('Yahoo Finance has no intraday bars.');
   expect(refused).not.toContain('Needs Pro Research');
-  expect(refused).toMatch(/data-testid="intraday-store"[^>]*>/);
-  expect(refused).not.toMatch(/data-testid="intraday-store"[^>]*disabled/);
+  expect(tagOf(refused, 'intraday-store')).not.toContain('disabled');
 });
 
-it('the summary line names stocks, first day, size and source', () => {
-  const arthara = section({ intradayStore: { available: true, refusal: null, stocks: 240, firstDay: 20250908, bytes: 1536 * 1024, source: 'arthara' } });
-  expect(arthara).toContain('240 stocks since 8 Sep 2025 · 1.5 MB · from Arthara');
-  const yahoo = section({ intradayStore: { available: true, refusal: null, stocks: 12, firstDay: 20250102, bytes: 512 * 1024, source: 'yahoo' } });
-  expect(yahoo).toContain('12 stocks since 2 Jan 2025 · 512 KB · from Yahoo Finance');
-  expect(section({ intradayStore: { available: true, refusal: null, stocks: 0, firstDay: null, bytes: 0, source: null } }))
-    .not.toContain('stocks since');
+it('the progress bar shows done of total while storing', () => {
+  const html = section({ intradayStore: { available: true, refusal: null, enabled: true } }, storeStatus({ running: true, done: 180, total: 296, startedAt: null }));
+  const bar = tagOf(html, 'intraday-store-progress');
+  expect(bar).toContain('class="store-progress"');
+  expect(bar).toContain('role="progressbar"');
+  expect(bar).toContain('aria-valuemin="0"');
+  expect(bar).toContain('aria-valuemax="296"');
+  expect(bar).toContain('aria-valuenow="180"');
+  expect(html).toContain('180 / 296');
+  expect(html).toContain('style="width:61%"');
+  expect(section({ intradayStore: { available: true, refusal: null } })).not.toContain('data-testid="intraday-store-progress"');
 });
 
-it('the progress line shows while storing', () => {
-  const running = section({}, storeStatus({ running: true, done: 12, total: 240 }));
-  expect(running).toContain('Storing intraday bars: 12 of 240');
-  const idle = section({}, storeStatus({ running: false, done: 12, total: 240 }));
-  expect(idle).not.toContain('Storing intraday bars');
+it('the summary names stocks, 5m and 1h depth, size and source', () => {
+  const html = section({ intradayStore: { available: true, refusal: null, stocks: 148, firstDay: 20250908, firstDays: { '5m': 20250908, '1h': 20140102 }, bytes: 1536 * 1024, source: 'arthara' } });
+  expect(html).toMatch(/data-testid="intraday-store-summary"[^>]*>148 stocks · 5m from Sep 2025 · 1h from Jan 2014 · 1\.5 MB · Arthara</);
+  const yahoo = section({ intradayStore: { available: true, refusal: null, stocks: 12, firstDay: 20250102, firstDays: { '5m': 20250102, '1h': null }, bytes: 512 * 1024, source: 'yahoo' } });
+  expect(yahoo).toMatch(/data-testid="intraday-store-summary"[^>]*>12 stocks · 5m from Jan 2025 · 512 KB · Yahoo Finance</);
+  expect(section({ intradayStore: { available: true, refusal: null, stocks: 0, firstDay: null, firstDays: { '5m': null, '1h': null }, bytes: 0, source: null } }))
+    .not.toContain('data-testid="intraday-store-summary"');
 });
 
-it('ticking the box calls setIntradayStore(true)', async () => {
+it('the stopped note shows after an aborted fill', () => {
+  const run = { ended: 'aborted' as const, source: 'arthara' as const, series: 2, stored: 5, failed: 5, message: 'HTTP 403', at: 123 };
+  const html = section({ intradayStore: { available: true, refusal: null, lastRun: run } });
+  expect(html).toContain('Last fill stopped: HTTP 403');
+  expect(section({ intradayStore: { available: true, refusal: null, lastRun: { ...run, ended: 'done', message: null } } }))
+    .not.toContain('Last fill stopped:');
+  expect(section({ intradayStore: { available: true, refusal: null, lastRun: { ...run, message: null } } }))
+    .not.toContain('Last fill stopped:');
+  expect(section({ intradayStore: { available: true, refusal: null, lastRun: run } }, storeStatus({ running: true, done: 10, total: 20, startedAt: null })))
+    .not.toContain('Last fill stopped:');
+});
+
+it('clicking the switch calls setIntradayStore(true)', async () => {
   vi.resetModules();
   apiMock.setIntradayStore.mockResolvedValue(view());
   let reads = 0;
@@ -290,9 +326,9 @@ it('ticking the box calls setIntradayStore(true)', async () => {
   reads = 0;
   slots = [];
   const row = (rowEl!.type as (p: unknown) => unknown)(rowEl!.props);
-  const box = walk(row).find(el => el.type === 'input' && el.props?.type === 'checkbox');
-  expect(box).toBeDefined();
-  (box!.props!.onChange as (e: { target: { checked: boolean } }) => void)({ target: { checked: true } });
+  const sw = walk(row).find(el => el.type === 'button' && el.props?.role === 'switch');
+  expect(sw).toBeDefined();
+  (sw!.props!.onClick as () => void)();
   expect(apiMock.setIntradayStore).toHaveBeenCalledWith(true);
 });
 

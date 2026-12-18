@@ -4,7 +4,7 @@ import Database from 'better-sqlite3';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { dayOf } from '../../shared/bar-time';
-import type { StoredTf, StoreSource } from '../../shared/intraday';
+import { STORED_TFS, type StoredTf, type StoreSource } from '../../shared/intraday';
 import type { Bar } from '../../shared/types';
 import type { Db } from './open';
 
@@ -141,15 +141,23 @@ export function readStoredBars(db: Db, code: string, tf: StoredTf, range: { from
   ).all(...args) as Bar[];
 }
 
-/** How much is stored: distinct stocks, the earliest stored day, and series per source. */
-export function storeSummary(db: Db): { stocks: number; firstDay: number | null; sources: Record<StoreSource, number> } {
+/** How much is stored: distinct stocks, the earliest stored day, the median first day per timeframe, and series per source. */
+export function storeSummary(db: Db): {
+  stocks: number; firstDay: number | null; firstDays: Record<StoredTf, number | null>; sources: Record<StoreSource, number>;
+} {
   const totals = db.prepare('SELECT count(DISTINCT code) AS stocks, min(first_t) AS first FROM series')
     .get() as { stocks: number; first: number | null };
   const sources: Record<StoreSource, number> = { arthara: 0, yahoo: 0 };
   for (const r of db.prepare('SELECT source, count(*) AS n FROM series GROUP BY source').all() as { source: StoreSource; n: number }[]) {
     if (r.source === 'arthara' || r.source === 'yahoo') sources[r.source] = r.n;
   }
-  return { stocks: totals.stocks, firstDay: totals.first === null ? null : dayOf(totals.first), sources };
+  const firstDays: Record<StoredTf, number | null> = { '5m': null, '1h': null };
+  const firstOf = db.prepare('SELECT first_t AS t FROM series WHERE tf = ? AND first_t IS NOT NULL');
+  for (const tf of STORED_TFS) {
+    const days = (firstOf.all(tf) as { t: number }[]).map(r => dayOf(r.t)).sort((a, b) => a - b);
+    if (days.length > 0) firstDays[tf] = days[Math.floor((days.length - 1) / 2)];
+  }
+  return { stocks: totals.stocks, firstDay: totals.first === null ? null : dayOf(totals.first), firstDays, sources };
 }
 
 /** A stamp stored for the last run's outcome, or null when unset. */
