@@ -3,7 +3,7 @@ import type { ArtharaAddonClient } from '../../../src/main/arthara-addon/arthara
 import { ArtharaError } from '../../../src/main/arthara/client';
 import { markSeries, openIntradayStoreDb, readStoredBars, seriesInfo, upsertBars } from '../../../src/main/db/intraday-store';
 import type { Db } from '../../../src/main/db/open';
-import { createStoreRun, STORE_RUNNING, type StoreRunDeps } from '../../../src/main/intraday/store-run';
+import { createStoreRun, STORE_MAX_PAGES, STORE_RUNNING, type StoreRunDeps } from '../../../src/main/intraday/store-run';
 import type { Log } from '../../../src/main/log';
 import type { DataProvider, IntradayBars } from '../../../src/main/providers/types';
 import type { IntradayTf, StoredTf } from '../../../src/shared/intraday';
@@ -105,7 +105,7 @@ it('ends a backfill on an empty page and marks the series complete', async () =>
   expect(out).toMatchObject({ ended: 'done', source: 'arthara', series: 2, stored: 0, failed: 0 });
 });
 
-it('resumes an incomplete Arthara backfill from its last stored day', async () => {
+it('resumes an incomplete Arthara backfill from its first stored day', async () => {
   const oldA = bar(202601150950, 100);
   const oldB = bar(202601150955, 101);
   upsertBars(store, 'BBCA', '5m', 'arthara', [oldA, oldB]);
@@ -122,8 +122,8 @@ it('resumes an incomplete Arthara backfill from its last stored day', async () =
   const out = await createStoreRun(deps({ arthara: () => h.fn })).run();
   const calls5 = h.calls.filter(c => c.interval === '5m');
   expect(calls5).toHaveLength(1);
-  expect(calls5[0].from).toBe(20260115);
-  expect(calls5[0].to).toBe(20261218);
+  expect('from' in calls5[0]).toBe(false);
+  expect(calls5[0].to).toBe(20260115);
   expect(readStoredBars(store, 'BBCA', '5m')).toEqual([replacement, oldB, newBar]);
   expect(seriesInfo(store, 'BBCA', '5m')).toMatchObject({
     source: 'arthara', firstT: 202601150950, lastT: 202601151000, complete: true,
@@ -310,4 +310,55 @@ it('leaves a top-up chunk unchanged when it throws and counts one failure', asyn
   expect(out).toMatchObject({ ended: 'done', source: 'arthara', series: 1, stored: 0, failed: 1, message: null });
   expect(warns).toEqual(['intraday store AAAA 5m: top-up failed']);
   expect(progress).toEqual([[0, 2], [1, 2], [2, 2]]);
+});
+
+it('a resumed Arthara backfill reads older bars, ending at the first stored day', async () => {
+  const older = bar(202612090900, 90);
+  const first = bar(202612100900, 100);
+  const newest = bar(202612170900, 110);
+  upsertBars(store, 'BBCA', '5m', 'arthara', [first, newest]);
+  const h = fakeHistory((q) => {
+    if (q.interval === '1h') return page([], null);
+    return page([{ code: 'BBCA', bar: older }, { code: 'BBCA', bar: first }], null);
+  });
+  const out = await createStoreRun(deps({ arthara: () => h.fn })).run();
+  const calls5 = h.calls.filter(c => c.interval === '5m');
+  expect(calls5).toHaveLength(1);
+  expect(calls5[0].to).toBe(20261210);
+  expect('from' in calls5[0]).toBe(false);
+  expect(readStoredBars(store, 'BBCA', '5m')).toEqual([older, first, newest]);
+  expect(seriesInfo(store, 'BBCA', '5m')).toMatchObject({
+    source: 'arthara', firstT: 202612090900, lastT: 202612170900, complete: true,
+  });
+  expect(out).toMatchObject({ ended: 'done', source: 'arthara', series: 2, stored: 2, failed: 0 });
+});
+
+it('a new series backfills from today with no from', async () => {
+  const fresh = bar(202612170900, 100);
+  const h = fakeHistory((q) => (q.interval === '5m' ? page([{ code: 'BBCA', bar: fresh }], null) : page([], null)));
+  const out = await createStoreRun(deps({ arthara: () => h.fn })).run();
+  const calls5 = h.calls.filter(c => c.interval === '5m');
+  expect(calls5).toHaveLength(1);
+  expect(calls5[0].to).toBe(20261218);
+  expect('from' in calls5[0]).toBe(false);
+  expect(readStoredBars(store, 'BBCA', '5m')).toEqual([fresh]);
+  expect(out).toMatchObject({ ended: 'done', source: 'arthara', series: 2, stored: 1, failed: 0 });
+});
+
+it('a top-up that reaches STORE_MAX_PAGES stores nothing and counts a failure', async () => {
+  const old = bar(202612170900, 100);
+  upsertBars(store, 'AAAA', '5m', 'arthara', [old]);
+  markSeries(store, 'AAAA', '5m', { complete: true });
+  const h = fakeHistory((q) => {
+    if (q.interval === '1h') return page([], null);
+    return page([{ code: 'AAAA', bar: bar(202612180900, 999) }], 'c1');
+  });
+  const out = await createStoreRun(deps({ codes: () => ['AAAA'], arthara: () => h.fn })).run();
+  expect(h.calls.filter(c => c.interval === '5m')).toHaveLength(STORE_MAX_PAGES);
+  expect(readStoredBars(store, 'AAAA', '5m')).toEqual([old]);
+  expect(seriesInfo(store, 'AAAA', '5m')).toMatchObject({ lastT: old.t, complete: true, toppedUpAt: null });
+  expect(out).toMatchObject({ ended: 'done', source: 'arthara', failed: 1 });
+  expect(warns).toEqual([
+    `intraday store AAAA 5m: Top-up of 1 series needs more than ${STORE_MAX_PAGES} pages`,
+  ]);
 });

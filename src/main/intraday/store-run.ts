@@ -15,7 +15,7 @@ import { completedBars } from './bars';
 
 /** The refusal of a store run asked for while another runs. */
 export const STORE_RUNNING = 'Intraday storage is already running.';
-/** Backfill pages one series may read in a run; an unfinished series stays incomplete and resumes next run. */
+/** Backfill pages one series may read in a run; an unfinished series stays incomplete and the next run resumes from its oldest stored day. */
 export const STORE_MAX_PAGES = 200;
 /** Failures in a row after which a run aborts. */
 export const STORE_FAILS_IN_ROW = 5;
@@ -47,8 +47,9 @@ export type StoreRun = { run(): Promise<StoreOutcome>; stop(): void; running(): 
 type History = ArtharaAddonClient['intradayHistory'];
 type YahooProvider = Required<Pick<DataProvider, 'intraday'>>;
 
+/** One series' work; a backfill's `to` is its newest day (yyyymmdd), the oldest stored day for an unfinished Arthara series. */
 type SeriesWork =
-  | { kind: 'backfill'; code: string; tf: StoredTf; from: number | undefined; replace: boolean }
+  | { kind: 'backfill'; code: string; tf: StoredTf; to: number; replace: boolean }
   | { kind: 'yahoo'; code: string; tf: StoredTf };
 
 type TopupSeries = { code: string; tf: StoredTf; lastDay: number };
@@ -115,14 +116,14 @@ async function execute(d: StoreRunDeps, stopped: () => boolean): Promise<StoreOu
         } else {
           work.push({
             kind: 'backfill', code, tf,
-            from: info.lastT === null ? undefined : dayOf(info.lastT),
+            to: info.firstT === null ? today : dayOf(info.firstT),
             replace: false,
           });
         }
       } else if (arthara !== null) {
         work.push({
           kind: 'backfill', code, tf,
-          from: undefined,
+          to: today,
           replace: info !== null && info.source === 'yahoo',
         });
       } else {
@@ -174,6 +175,7 @@ async function execute(d: StoreRunDeps, stopped: () => boolean): Promise<StoreOu
       const rows: { code: string; bar: Bar }[] = [];
       let cursor: string | undefined;
       let pages = 0;
+      let truncated = false;
       for (;;) {
         checkStop();
         const query: Parameters<History>[0] = {
@@ -184,8 +186,15 @@ async function execute(d: StoreRunDeps, stopped: () => boolean): Promise<StoreOu
         rows.push(...res.rows);
         pages += 1;
         const next = res.meta.nextCursor;
-        if (next === null || next === undefined || pages >= STORE_MAX_PAGES) break;
+        if (next === null || next === undefined) break;
+        if (pages >= STORE_MAX_PAGES) {
+          truncated = true;
+          break;
+        }
         cursor = next;
+      }
+      if (truncated) {
+        throw new Error(`Top-up of ${chunk.codes.length} series needs more than ${STORE_MAX_PAGES} pages`);
       }
       const byCode = new Map<string, Bar[]>();
       for (const row of rows) {
@@ -223,8 +232,7 @@ async function execute(d: StoreRunDeps, stopped: () => boolean): Promise<StoreOu
         for (;;) {
           checkStop();
           const query: Parameters<History>[0] = {
-            codes: [item.code], interval: item.tf, to: today,
-            ...(item.from !== undefined ? { from: item.from } : {}),
+            codes: [item.code], interval: item.tf, to: item.to,
             ...(cursor !== undefined ? { cursor } : {}),
           };
           const res = await arthara!(query);
