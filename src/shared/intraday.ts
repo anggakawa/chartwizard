@@ -33,6 +33,14 @@ export function isScanIntradayTf(tf: unknown): tf is ScanIntradayTf {
   return typeof tf === 'string' && Object.hasOwn(INTRADAY, tf) && (SCAN_INTRADAY_TFS as readonly string[]).includes(tf);
 }
 
+/** The timeframes the intraday store keeps; 15m and 30m are built from 5m, and 4h from 1h, when read. */
+export type StoredTf = Extract<IntradayTf, '5m' | '1h'>;
+
+export const STORED_TFS: readonly StoredTf[] = ['5m', '1h'];
+
+/** Where a stored series came from. A series never mixes sources. */
+export type StoreSource = 'arthara' | 'yahoo';
+
 // The intraday scan's shared vocabulary: the core and the Pro Research engine both refuse a scan with these texts.
 
 /** The lowest 20-day average traded value a stock needs to be scanned, whatever the request asks for (Rp1B). */

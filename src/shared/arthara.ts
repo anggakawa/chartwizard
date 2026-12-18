@@ -17,6 +17,8 @@ export type BrokerHistory = (typeof BROKER_HISTORIES)[number];
 
 /** Tickers in one call; never more than the account's `batch_max`. */
 export const ARTHARA_BATCH = 3;
+/** Tickers in one `/v1/prices/intraday` call: the partner plan takes up to 25, and `limit` counts bars across all of them. */
+export const ARTHARA_INTRADAY_BATCH = 25;
 /** The `limit` every list call sends. */
 export const ARTHARA_PAGE_LIMIT = 5000;
 export const ARTHARA_MAX_CALLS_PER_RUN = 600;
