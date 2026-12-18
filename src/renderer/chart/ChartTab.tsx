@@ -3,10 +3,10 @@ import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState, ty
 import type { Bar, PatternHit, PatternKind } from '../../engine/index';
 import type { BacktestSummary } from '../../shared/backtest';
 import { isIntradayTf } from '../../shared/intraday';
-import { TF_LABEL, type AppStatus, type ChartTf, type TickerItem } from '../../shared/ipc';
+import { TF_LABEL, type AppStatus, type ChartPayload, type ChartTf, type TickerItem } from '../../shared/ipc';
 import { isProState } from '../../shared/license';
 import { intradayAccess } from './intraday-access';
-import { applyLiveQuoteToPayload } from '../../shared/live-feed';
+import { applyLiveQuoteToPayload, type LiveTickerQuote } from '../../shared/live-feed';
 import { bareCode, MARKET_LABEL, marketOf } from '../../shared/markets';
 import { IDX_LOT_SIZE, type OrderSide, type PaperOrder, type PaperPosition, type PaperTrade, type PendingOrderType } from '../../shared/paper';
 import { accountSummary } from '../../shared/paper-stats';
@@ -38,6 +38,7 @@ import { useBarReplay } from '../paper/useBarReplay';
 import { usePaperTrading } from '../paper/usePaperTrading';
 import '../paper/paper.css';
 import { withLiveBook } from './book-indicators';
+import { useThrottled } from './live-throttle';
 import { BrokersPanel } from './BrokersPanel';
 import type { FlowTarget } from '../rotation/view';
 import { ChartPane } from './ChartPane';
@@ -262,9 +263,12 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
 
   // Subscribe only to local live-feed quotes for the visible panes so ticks on other tickers never re-render ChartTab.
   const visibleCodes = useMemo(() => state.panes.slice(0, state.layout).map(p => p.code), [state.panes, state.layout]);
-  const liveQuotes = useLiveQuotesForCodes(visibleCodes);
-  const liveBooks = useLiveBooksForCodes(visibleCodes);
-  const bookReadings = useBookReadings(visibleCodes);
+  // Taken at most every LIVE_CHART_MS: each change rebuilds the pane payloads below and the indicators that read them.
+  const liveQuotes = useThrottled(useLiveQuotesForCodes(visibleCodes));
+  const liveBooks = useThrottled(useLiveBooksForCodes(visibleCodes));
+  const bookReadings = useThrottled(useBookReadings(visibleCodes));
+  /** Each pane's payload with its live quote applied, kept while the payload, quote and tick stay the same. */
+  const quoted = useRef<({ raw: ChartPayload; quote: LiveTickerQuote | undefined; tick: number; out: ChartPayload } | undefined)[]>([]);
   const liveBookCodes = useLiveOrderbookList();
   const activeLiveBook = useLiveOrderbook(code);
   const activeLiveTicks = useLiveTicks(code);
@@ -281,7 +285,15 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
       }
       const key = bareCode(raw.code).toUpperCase();
       const q = liveQuotes[key];
-      return withLiveBook(q ? applyLiveQuoteToPayload(raw, q, Date.now()) : raw, bookReadings[key], liveBooks[key]);
+      // An order-book frame alone keeps the bars array: copying it would recompute every indicator over all bars.
+      const prev = quoted.current[i];
+      let withQuote: ChartPayload;
+      if (prev !== undefined && prev.raw === raw && prev.quote === q && prev.tick === tick) withQuote = prev.out;
+      else {
+        withQuote = q ? applyLiveQuoteToPayload(raw, q, Date.now()) : raw;
+        quoted.current[i] = { raw, quote: q, tick, out: withQuote };
+      }
+      return withLiveBook(withQuote, bookReadings[key], liveBooks[key]);
     }),
     [loads, state.panes, replay.phase, replay.pane, replay.cutIdx, replay.hidePatterns, replay.replayHits, liveQuotes, bookReadings, liveBooks, tick],
   );

@@ -26,3 +26,29 @@ export function planIndicatorUpdate(prev: ReadonlyMap<string, string>, next: rea
   }
   return plan;
 }
+
+/**
+ * Where an indicator's series need new points when its bars and lines changed from `prev`, or null when they need all of
+ * them. A live quote changes the last bar and a new minute adds one: when every line's values (and colours) before the
+ * previous last bar are unchanged, only the points from that bar on are sent. Lines are compared without levels, which
+ * are not series.
+ */
+export function tailFrom(
+  prevBars: readonly { t: number }[], prevLines: readonly IndicatorLine[], bars: readonly { t: number }[], lines: readonly IndicatorLine[],
+): number | null {
+  const m = prevBars.length, n = bars.length;
+  if (m < 2 || (n !== m && n !== m + 1)) return null;
+  if (bars[0].t !== prevBars[0].t || bars[m - 2].t !== prevBars[m - 2].t) return null;
+  if (prevLines.length !== lines.length) return null;
+  const from = m - 1;
+  for (let k = 0; k < lines.length; k++) {
+    const a = prevLines[k], b = lines[k];
+    if (a.kind !== b.kind || a.color !== b.color || (a.colors === undefined) !== (b.colors === undefined)) return null;
+    if (a.values.length < from || b.values.length < from) return null;
+    for (let i = 0; i < from; i++) {
+      if (!Object.is(a.values[i], b.values[i])) return null;
+      if (a.colors !== undefined && a.colors[i] !== b.colors![i]) return null;
+    }
+  }
+  return from;
+}

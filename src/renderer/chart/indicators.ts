@@ -11,7 +11,7 @@ import {
   DELTA_STYLES, deltaInfo, deltaSeries, flowProfile, orderflowNote, ORDERFLOW_NOTES, profileInfo, tradeMarks, tradesInfo, type FlowProfile,
   type TradeMark, withCredit,
 } from './orderflow-indicators';
-import { isMinuteKey } from '../../shared/bar-time';
+import { chartTime, isMinuteKey } from '../../shared/bar-time';
 import { autoTrendChannel, autoTrendlines } from '../../shared/trend';
 import { fmtPrice, fmtRp, fmtVolume } from '../format';
 export { autoTrendChannel, autoTrendlines };
@@ -1081,6 +1081,13 @@ export function toIndicatorPoints(bars: readonly Bar[], l: IndicatorLine): ({ ti
     else out[i] = cols ? { time, value, color: cols[i] } : { time, value };
   }
   return out;
+}
+
+/** Bar `i`'s point of line `l`, as `toIndicatorPoints` gives it: what a live update sends for one bar. */
+export function indicatorPoint(bar: Bar, l: IndicatorLine, i: number): { time: Time; value: number; color?: string } | { time: Time } {
+  const time = chartTime(bar.t) as Time, value = l.values[i];
+  if (!Number.isFinite(value)) return { time };
+  return l.colors ? { time, value, color: l.colors[i] } : { time, value };
 }
 
 /**

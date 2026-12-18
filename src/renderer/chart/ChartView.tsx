@@ -24,7 +24,7 @@ import { axisTagText, MaTagsPrimitive } from './MaTagsPrimitive';
 import { PaperTradePrimitive, type PaperLineItem, type PaperZone } from './PaperTradePrimitive';
 import { createSpotlightStore } from './spotlight-store';
 import {
-  applyStyles, divergenceRsiUid, indicatorDef, toIndicatorPoints, type IndicatorDef, type IndicatorInstance, type IndicatorLine, type IndicatorOutput,
+  applyStyles, divergenceRsiUid, indicatorDef, indicatorPoint, toIndicatorPoints, type IndicatorDef, type IndicatorInstance, type IndicatorLine, type IndicatorOutput,
   type LineDash, type LineWidth, type ValueFormat,
 } from './indicators';
 import type { Drawing, ToolId } from './drawings';
@@ -37,7 +37,8 @@ import { LevelsPrimitive } from './LevelsPrimitive';
 import { FlowPrimitive } from './FlowPrimitive';
 import { flowBarTooltip, markTooltip } from './orderflow-indicators';
 import { OverlayPrimitive } from './OverlayPrimitive';
-import { planIndicatorUpdate, seriesSignature } from './indicator-series';
+import { planIndicatorUpdate, seriesSignature, tailFrom } from './indicator-series';
+import { indicatorInputs, sameInputs, type IndicatorInputs } from './indicator-inputs';
 import { paneAtY, scaledRange } from './price-wheel';
 import { paneMoves } from './reorder';
 import { focusRange, hitKey, isFaded, type OverlayModel } from './overlays';
@@ -162,7 +163,7 @@ export const ChartView = memo(function ChartView(props: Props) {
   const altSeries = useRef<{ type: 'line' | 'area' | 'baseline'; series: ISeriesApi<'Line' | 'Area' | 'Baseline'> } | null>(null);
   /** Per-indicator compute cache so editing one indicator never recomputes untouched indicators. */
   const indCache = useRef(new Map<string, {
-    payload: ChartPayload; id: string; params: IndicatorInstance['params']; styles: IndicatorInstance['styles'];
+    inputs: IndicatorInputs; id: string; params: IndicatorInstance['params']; styles: IndicatorInstance['styles'];
     themeId: string; out: IndicatorOutput;
   }>());
   const zoomedKey = useRef<string | null>(null);
@@ -753,7 +754,9 @@ export const ChartView = memo(function ChartView(props: Props) {
       let out: IndicatorOutput | null = null;
       if (payload) {
         const prev = cache.get(inst.uid);
-        if (prev && prev.payload === payload && prev.id === inst.id && prev.params === inst.params
+        // Only what this indicator reads: a book frame or a new payload with the same bars keeps the others' outputs.
+        const inputs = indicatorInputs(inst.id, payload);
+        if (prev && sameInputs(prev.inputs, inputs) && prev.id === inst.id && prev.params === inst.params
           && prev.styles === inst.styles && prev.themeId === themeId) {
           out = prev.out;
         } else {
@@ -761,7 +764,7 @@ export const ChartView = memo(function ChartView(props: Props) {
             def.compute(payload.bars, inst.params, { flow: payload.flow, orderflow: payload.orderflow, book: payload.book, weekly: payload.tf === 'W', adjusted: payload.adjusted }),
             inst.styles,
           );
-          cache.set(inst.uid, { payload, id: inst.id, params: inst.params, styles: inst.styles, themeId, out });
+          cache.set(inst.uid, { inputs, id: inst.id, params: inst.params, styles: inst.styles, themeId, out });
         }
       }
       return [{ inst, def, hidden: inst.hidden, out }];
@@ -1235,6 +1238,7 @@ function addIndicatorSeries(chart: IChartApi, { def, out }: Computed, bars: read
 
 /** Restyles an indicator's series and sets their data, leaving the series, and so their pane, in place. */
 function updateIndicatorSeries(e: SeriesEntry, { def, out }: Computed, bars: readonly Bar[]): void {
+  const prevBars = e.lastBars, prevOut = e.lastOut;
   e.lastBars = bars;
   e.lastOut = out;
   if (!out) {
@@ -1242,12 +1246,17 @@ function updateIndicatorSeries(e: SeriesEntry, { def, out }: Computed, bars: rea
     return;
   }
   const priceFormat = indicatorPriceFormat(def, bars);
-  seriesLines(out).forEach((l, i) => {
+  const lines = seriesLines(out);
+  // A live quote or a new bar: when nothing before the previous last bar changed, send only the points from there on, not
+  // every point of a long intraday history.
+  const from = prevBars !== null && prevOut !== null && lines.length === e.series.length ? tailFrom(prevBars, seriesLines(prevOut), bars, lines) : null;
+  lines.forEach((l, i) => {
     const s = e.series[i];
     s.applyOptions({ priceFormat, lastValueVisible: lastValueVisible(def, l), priceLineVisible: false });
     if (l.kind === 'histogram') (s as ISeriesApi<'Histogram'>).applyOptions({ color: l.color });
     else (s as ISeriesApi<'Line'>).applyOptions({ color: l.color, lineWidth: l.width ?? 1, lineStyle: DASH_STYLE[l.dash ?? 'solid'] });
-    s.setData(toIndicatorPoints(bars, l));
+    if (from === null) s.setData(toIndicatorPoints(bars, l));
+    else for (let j = from; j < bars.length; j++) s.update(indicatorPoint(bars[j], l, j));
   });
   setLevels(e, out.levels);
 }
