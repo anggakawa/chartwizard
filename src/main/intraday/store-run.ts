@@ -1,5 +1,5 @@
-// The intraday store run: backfills and tops up the 5m and 1h series of the liquid stocks, one call at a time, from the
-// Arthara add-on when it serves, else from Yahoo. Failures are counted and logged, never raised into the caller.
+// The intraday store run: backfills and tops up the 5m and 1h series of the liquid stocks, up to STORE_CONCURRENCY
+// series at once, from the Arthara add-on when it serves, else from Yahoo. Failures are counted and logged, never raised.
 import { ARTHARA_INTRADAY_BATCH } from '../../shared/arthara';
 import { dayOf } from '../../shared/bar-time';
 import { STORED_TFS, type StoredTf, type StoreSource } from '../../shared/intraday';
@@ -19,6 +19,8 @@ export const STORE_RUNNING = 'Intraday storage is already running.';
 export const STORE_MAX_PAGES = 200;
 /** Failures in a row after which a run aborts. */
 export const STORE_FAILS_IN_ROW = 5;
+/** Series worked at once, keeping one of the add-on's calls in flight free for charts and order flow. */
+export const STORE_CONCURRENCY = 3;
 
 export type StoreRunDeps = {
   store: Db;
@@ -54,10 +56,21 @@ type SeriesWork =
 
 type TopupSeries = { code: string; tf: StoredTf; lastDay: number };
 type TopupChunk = { tf: StoredTf; codes: string[]; from: number };
+type StoreItem = { kind: 'topup'; chunk: TopupChunk } | SeriesWork;
 
 class RunStopped extends Error {}
 
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+const isUnknownTickerError = (e: unknown): e is ArtharaError =>
+  e instanceof ArtharaError && e.code === 'invalid_params' && /unknown ticker/i.test(e.message);
+
+/** The upper-cased ticker an Arthara `unknown ticker` error names, or null for another error or one naming none. */
+export function unknownTicker(e: unknown): string | null {
+  if (!isUnknownTickerError(e)) return null;
+  const m = /unknown ticker\s*:?\s*([A-Za-z0-9]+)/i.exec(e.message);
+  return m === null ? null : m[1].toUpperCase();
+}
 
 /**
  * Creates the store run. `run()` rejects with STORE_RUNNING while another run is active; `stop()` asks the current run to
@@ -112,7 +125,8 @@ async function execute(d: StoreRunDeps, stopped: () => boolean): Promise<StoreOu
       if (info !== null && info.source === 'arthara') {
         if (arthara === null) continue;
         if (info.complete) {
-          topups.push({ code, tf, lastDay: info.lastT === null ? today : dayOf(info.lastT) });
+          if (info.lastT === null) continue;
+          topups.push({ code, tf, lastDay: dayOf(info.lastT) });
         } else {
           work.push({
             kind: 'backfill', code, tf,
@@ -143,11 +157,17 @@ async function execute(d: StoreRunDeps, stopped: () => boolean): Promise<StoreOu
     }
   }
 
+  const queue: StoreItem[] = [
+    ...chunks.map((chunk): StoreItem => ({ kind: 'topup', chunk })),
+    ...work,
+  ];
+
   let series = 0;
   let stored = 0;
   let failed = 0;
   let failsInRow = 0;
   let done = 0;
+  let abortMessage: string | null = null;
   const total = chunks.reduce((n, c) => n + c.codes.length, 0) + work.length;
   const outcome = (ended: StoreOutcome['ended'], message: string | null = null): StoreOutcome => ({
     ended, source, series, stored, failed, message,
@@ -155,129 +175,180 @@ async function execute(d: StoreRunDeps, stopped: () => boolean): Promise<StoreOu
   const checkStop = (): void => {
     if (stopped()) throw new RunStopped();
   };
-  const fail = (label: string, tf: StoredTf, error: unknown, weight: number): StoreOutcome | null => {
+  const succeed = (weight: number): void => {
+    failsInRow = 0;
+    done += weight;
+    d.onProgress?.(done, total);
+  };
+  const fail = (label: string, tf: StoredTf, error: unknown, weight: number): void => {
     failed += 1;
     failsInRow += 1;
     const message = messageOf(error);
     d.log.warn(`intraday store ${label} ${tf}: ${message}`);
     done += weight;
     d.onProgress?.(done, total);
-    if (error instanceof ArtharaError && error.stop) return outcome('aborted', message);
-    if (failsInRow >= STORE_FAILS_IN_ROW) return outcome('aborted', message);
-    return null;
+    if (abortMessage !== null) return;
+    if (error instanceof ArtharaError && error.stop) abortMessage = message;
+    else if (failsInRow >= STORE_FAILS_IN_ROW) abortMessage = message;
   };
 
-  d.onProgress?.(0, total);
-
-  for (const chunk of chunks) {
+  const runChunk = async (chunk: TopupChunk): Promise<void> => {
+    let codes = [...chunk.codes];
     try {
       checkStop();
-      const rows: { code: string; bar: Bar }[] = [];
+      for (;;) {
+        const rows: { code: string; bar: Bar }[] = [];
+        let cursor: string | undefined;
+        let pages = 0;
+        let truncated = false;
+        try {
+          for (;;) {
+            checkStop();
+            const query: Parameters<History>[0] = {
+              codes, interval: chunk.tf, from: chunk.from, to: today,
+              ...(cursor !== undefined ? { cursor } : {}),
+            };
+            const res = await arthara!(query);
+            rows.push(...res.rows);
+            pages += 1;
+            const next = res.meta.nextCursor;
+            if (next === null || next === undefined) break;
+            if (pages >= STORE_MAX_PAGES) {
+              truncated = true;
+              break;
+            }
+            cursor = next;
+          }
+        } catch (e) {
+          if (e instanceof RunStopped) return;
+          const ticker = unknownTicker(e);
+          const at = ticker === null ? -1 : codes.findIndex((c) => c.toUpperCase() === ticker);
+          if (at === -1) throw e;
+          const dropped = codes[at];
+          codes.splice(at, 1);
+          markSeries(d.store, dropped, chunk.tf, { toppedUpAt });
+          series += 1;
+          done += 1;
+          d.onProgress?.(done, total);
+          if (codes.length === 0) {
+            failsInRow = 0;
+            return;
+          }
+          continue;
+        }
+        if (truncated) {
+          throw new Error(`Top-up of ${codes.length} series needs more than ${STORE_MAX_PAGES} pages`);
+        }
+        const byCode = new Map<string, Bar[]>();
+        for (const row of rows) {
+          const bars = byCode.get(row.code);
+          if (bars === undefined) byCode.set(row.code, [row.bar]);
+          else bars.push(row.bar);
+        }
+        let chunkStored = 0;
+        for (const [code, bars] of byCode) {
+          const complete = completedBars(bars, chunk.tf, now);
+          upsertBars(d.store, code, chunk.tf, 'arthara', complete);
+          chunkStored += complete.length;
+        }
+        for (const code of codes) markSeries(d.store, code, chunk.tf, { toppedUpAt });
+        stored += chunkStored;
+        series += codes.length;
+        succeed(codes.length);
+        return;
+      }
+    } catch (e) {
+      if (e instanceof RunStopped) return;
+      fail(codes.join(','), chunk.tf, e, codes.length);
+    }
+  };
+
+  const runBackfill = async (item: Extract<SeriesWork, { kind: 'backfill' }>): Promise<void> => {
+    try {
+      checkStop();
+      if (item.replace) replaceSeries(d.store, item.code, item.tf, 'arthara');
       let cursor: string | undefined;
       let pages = 0;
-      let truncated = false;
+      let complete = false;
       for (;;) {
         checkStop();
         const query: Parameters<History>[0] = {
-          codes: chunk.codes, interval: chunk.tf, from: chunk.from, to: today,
+          codes: [item.code], interval: item.tf, to: item.to,
           ...(cursor !== undefined ? { cursor } : {}),
         };
         const res = await arthara!(query);
-        rows.push(...res.rows);
+        const bars = res.rows.filter(r => r.code === item.code).map(r => r.bar);
+        const kept = completedBars(bars, item.tf, now);
+        upsertBars(d.store, item.code, item.tf, 'arthara', kept);
+        stored += kept.length;
         pages += 1;
         const next = res.meta.nextCursor;
-        if (next === null || next === undefined) break;
-        if (pages >= STORE_MAX_PAGES) {
-          truncated = true;
+        if (res.rows.length === 0 || next === null || next === undefined) {
+          complete = true;
           break;
         }
+        if (pages >= STORE_MAX_PAGES) break;
         cursor = next;
       }
-      if (truncated) {
-        throw new Error(`Top-up of ${chunk.codes.length} series needs more than ${STORE_MAX_PAGES} pages`);
-      }
-      const byCode = new Map<string, Bar[]>();
-      for (const row of rows) {
-        const bars = byCode.get(row.code);
-        if (bars === undefined) byCode.set(row.code, [row.bar]);
-        else bars.push(row.bar);
-      }
-      let chunkStored = 0;
-      for (const [code, bars] of byCode) {
-        const complete = completedBars(bars, chunk.tf, now);
-        upsertBars(d.store, code, chunk.tf, 'arthara', complete);
-        chunkStored += complete.length;
-      }
-      for (const code of chunk.codes) markSeries(d.store, code, chunk.tf, { toppedUpAt });
-      stored += chunkStored;
-      series += chunk.codes.length;
-      failsInRow = 0;
-      done += chunk.codes.length;
-      d.onProgress?.(done, total);
+      if (complete) markSeries(d.store, item.code, item.tf, { complete: true });
+      series += 1;
+      succeed(1);
     } catch (e) {
-      if (e instanceof RunStopped) return outcome('stopped');
-      const abort = fail(chunk.codes.join(','), chunk.tf, e, chunk.codes.length);
-      if (abort !== null) return abort;
-    }
-  }
-
-  for (const item of work) {
-    if (item.kind === 'backfill') {
-      try {
-        checkStop();
-        if (item.replace) replaceSeries(d.store, item.code, item.tf, 'arthara');
-        let cursor: string | undefined;
-        let pages = 0;
-        let complete = false;
-        for (;;) {
-          checkStop();
-          const query: Parameters<History>[0] = {
-            codes: [item.code], interval: item.tf, to: item.to,
-            ...(cursor !== undefined ? { cursor } : {}),
-          };
-          const res = await arthara!(query);
-          const bars = res.rows.filter(r => r.code === item.code).map(r => r.bar);
-          const kept = completedBars(bars, item.tf, now);
-          upsertBars(d.store, item.code, item.tf, 'arthara', kept);
-          stored += kept.length;
-          pages += 1;
-          const next = res.meta.nextCursor;
-          if (res.rows.length === 0 || next === null || next === undefined) {
-            complete = true;
-            break;
-          }
-          if (pages >= STORE_MAX_PAGES) break;
-          cursor = next;
-        }
-        if (complete) markSeries(d.store, item.code, item.tf, { complete: true });
+      if (e instanceof RunStopped) return;
+      const ticker = unknownTicker(e);
+      if (isUnknownTickerError(e) && (ticker === null || ticker === item.code.toUpperCase())) {
+        upsertBars(d.store, item.code, item.tf, 'arthara', []);
+        markSeries(d.store, item.code, item.tf, { complete: true });
+        d.log.info(`intraday store ${item.code} ${item.tf}: Arthara does not list it; stored as empty`);
         series += 1;
-        failsInRow = 0;
-        done += 1;
-        d.onProgress?.(done, total);
-      } catch (e) {
-        if (e instanceof RunStopped) return outcome('stopped');
-        const abort = fail(item.code, item.tf, e, 1);
-        if (abort !== null) return abort;
+        succeed(1);
+        return;
       }
-    } else {
-      try {
-        checkStop();
-        const res = await yahoo!.intraday(item.code, item.tf);
-        const kept = completedBars(res.bars, item.tf, now);
-        upsertBars(d.store, item.code, item.tf, 'yahoo', kept);
-        stored += kept.length;
-        markSeries(d.store, item.code, item.tf, { complete: true, toppedUpAt });
-        series += 1;
-        failsInRow = 0;
-        done += 1;
-        d.onProgress?.(done, total);
-      } catch (e) {
-        if (e instanceof RunStopped) return outcome('stopped');
-        const abort = fail(item.code, item.tf, e, 1);
-        if (abort !== null) return abort;
-      }
+      fail(item.code, item.tf, e, 1);
     }
-  }
+  };
 
+  const runYahoo = async (item: Extract<SeriesWork, { kind: 'yahoo' }>): Promise<void> => {
+    try {
+      checkStop();
+      const res = await yahoo!.intraday(item.code, item.tf);
+      const kept = completedBars(res.bars, item.tf, now);
+      upsertBars(d.store, item.code, item.tf, 'yahoo', kept);
+      stored += kept.length;
+      markSeries(d.store, item.code, item.tf, { complete: true, toppedUpAt });
+      series += 1;
+      succeed(1);
+    } catch (e) {
+      if (e instanceof RunStopped) return;
+      fail(item.code, item.tf, e, 1);
+    }
+  };
+
+  let next = 0;
+  const take = (): StoreItem | null => {
+    if (abortMessage !== null || stopped() || next >= queue.length) return null;
+    const item = queue[next];
+    next += 1;
+    return item;
+  };
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      const item = take();
+      if (item === null) return;
+      if (item.kind === 'topup') await runChunk(item.chunk);
+      else if (item.kind === 'backfill') await runBackfill(item);
+      else await runYahoo(item);
+    }
+  };
+
+  d.onProgress?.(0, total);
+  // Start one worker now and the rest on the next microtask: a stop() asked for as the run starts still leaves only the
+  // first item's call in flight to settle, while any wait of a turn or more fills the pool.
+  const workers: Promise<void>[] = [worker()];
+  for (let i = 1; i < STORE_CONCURRENCY; i++) workers.push(Promise.resolve().then(() => worker()));
+  await Promise.all(workers);
+
+  if (abortMessage !== null) return outcome('aborted', abortMessage);
+  if (stopped()) return outcome('stopped');
   return outcome('done');
 }

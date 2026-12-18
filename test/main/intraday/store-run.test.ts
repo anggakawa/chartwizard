@@ -3,7 +3,7 @@ import type { ArtharaAddonClient } from '../../../src/main/arthara-addon/arthara
 import { ArtharaError } from '../../../src/main/arthara/client';
 import { markSeries, openIntradayStoreDb, readStoredBars, seriesInfo, upsertBars } from '../../../src/main/db/intraday-store';
 import type { Db } from '../../../src/main/db/open';
-import { createStoreRun, STORE_MAX_PAGES, STORE_RUNNING, type StoreRunDeps } from '../../../src/main/intraday/store-run';
+import { createStoreRun, STORE_CONCURRENCY, STORE_MAX_PAGES, STORE_RUNNING, type StoreRunDeps } from '../../../src/main/intraday/store-run';
 import type { Log } from '../../../src/main/log';
 import type { DataProvider, IntradayBars } from '../../../src/main/providers/types';
 import type { IntradayTf, StoredTf } from '../../../src/shared/intraday';
@@ -42,18 +42,20 @@ function fakeYahoo(handler: (code: string, tf: StoredTf) => IntradayBars | Promi
 }
 
 let store: Db;
+let infos: string[];
 let warns: string[];
 let progress: [number, number][];
 
 beforeEach(() => {
   store = openIntradayStoreDb(':memory:');
+  infos = [];
   warns = [];
   progress = [];
 });
 afterEach(() => store.close());
 
 const log: Log = {
-  info() {},
+  info(msg) { infos.push(msg); },
   warn(msg) { warns.push(msg); },
   error() {},
 };
@@ -237,14 +239,15 @@ it('aborts after five failures in a row and counts them', async () => {
     throw new Error(`failure ${n}`);
   });
   const out = await createStoreRun(deps({ codes: () => ['AAAA', 'BBBB', 'CCCC'], arthara: () => h.fn })).run();
-  expect(h.calls).toHaveLength(5);
-  expect(out).toMatchObject({ ended: 'aborted', source: 'arthara', series: 0, stored: 0, failed: 5, message: 'failure 5' });
+  expect(h.calls).toHaveLength(6);
+  expect(out).toMatchObject({ ended: 'aborted', source: 'arthara', series: 0, stored: 0, failed: 6, message: 'failure 5' });
   expect(warns).toEqual([
     'intraday store AAAA 5m: failure 1',
     'intraday store AAAA 1h: failure 2',
     'intraday store BBBB 5m: failure 3',
     'intraday store BBBB 1h: failure 4',
     'intraday store CCCC 5m: failure 5',
+    'intraday store CCCC 1h: failure 6',
   ]);
 });
 
@@ -361,4 +364,110 @@ it('a top-up that reaches STORE_MAX_PAGES stores nothing and counts a failure', 
   expect(warns).toEqual([
     `intraday store AAAA 5m: Top-up of 1 series needs more than ${STORE_MAX_PAGES} pages`,
   ]);
+});
+
+it('runs up to STORE_CONCURRENCY series at once', async () => {
+  const gates: (() => void)[] = [];
+  let active = 0;
+  let peak = 0;
+  const h = fakeHistory(() => {
+    active += 1;
+    peak = Math.max(peak, active);
+    return new Promise<HistoryPage>((resolve) => {
+      gates.push(() => {
+        active -= 1;
+        resolve(page([], null));
+      });
+    });
+  });
+  const run = createStoreRun(deps({ codes: () => ['AAAA', 'BBBB', 'CCCC'], arthara: () => h.fn }));
+  const outcome = run.run();
+  let resolved = 0;
+  while (resolved < 6) {
+    await new Promise<void>((resolve) => { setTimeout(resolve, 0); });
+    const batch = gates.splice(0);
+    expect(batch.length).toBeGreaterThan(0);
+    resolved += batch.length;
+    for (const release of batch) release();
+  }
+  const out = await outcome;
+  expect(peak).toBe(STORE_CONCURRENCY);
+  expect(h.calls).toHaveLength(6);
+  expect(out).toMatchObject({ ended: 'done', source: 'arthara', series: 6, failed: 0 });
+});
+
+it('stop lets calls in flight finish and starts no new series', async () => {
+  const gates: (() => void)[] = [];
+  let active = 0;
+  const h = fakeHistory(() => {
+    active += 1;
+    return new Promise<HistoryPage>((resolve) => {
+      gates.push(() => {
+        active -= 1;
+        resolve(page([], null));
+      });
+    });
+  });
+  const run = createStoreRun(deps({ codes: () => ['AAAA', 'BBBB', 'CCCC'], arthara: () => h.fn }));
+  const outcome = run.run();
+  await new Promise<void>((resolve) => { setTimeout(resolve, 0); });
+  expect(active).toBe(STORE_CONCURRENCY);
+  run.stop();
+  for (const release of gates.splice(0)) release();
+  const out = await outcome;
+  expect(h.calls).toHaveLength(STORE_CONCURRENCY);
+  expect(out.ended).toBe('stopped');
+  expect(seriesInfo(store, 'AAAA', '5m')).toMatchObject({ complete: true });
+});
+
+it('a backfill of a ticker Arthara does not list stores it as empty and complete', async () => {
+  const h = fakeHistory(() => {
+    throw new ArtharaError('invalid_params', 'unknown ticker: ARDO. The list of tickers is at /v1/tickers.', { status: 400 });
+  });
+  const run = createStoreRun(deps({ codes: () => ['ARDO'], arthara: () => h.fn }));
+  const out = await run.run();
+  expect(out).toMatchObject({ ended: 'done', source: 'arthara', series: 2, stored: 0, failed: 0, message: null });
+  expect(seriesInfo(store, 'ARDO', '5m')).toMatchObject({
+    source: 'arthara', firstT: null, lastT: null, complete: true,
+  });
+  expect(seriesInfo(store, 'ARDO', '1h')).toMatchObject({
+    source: 'arthara', firstT: null, lastT: null, complete: true,
+  });
+  expect(infos).toHaveLength(2);
+  expect(infos).toContain('intraday store ARDO 5m: Arthara does not list it; stored as empty');
+  expect(infos).toContain('intraday store ARDO 1h: Arthara does not list it; stored as empty');
+  const calls = h.calls.length;
+  const again = await run.run();
+  expect(h.calls).toHaveLength(calls);
+  expect(again).toMatchObject({ ended: 'done', source: 'arthara', series: 0, failed: 0, message: null });
+});
+
+it('a top-up drops a ticker Arthara no longer lists and retries the rest', async () => {
+  const oldBca = bar(202612170900, 100);
+  const oldArdo = bar(202612170905, 101);
+  for (const [code, b] of [['BBCA', oldBca], ['ARDO', oldArdo]] as const) {
+    upsertBars(store, code, '5m', 'arthara', [b]);
+    markSeries(store, code, '5m', { complete: true });
+  }
+  const fresh = bar(202612180900, 105);
+  const h = fakeHistory((q) => {
+    if (q.interval === '1h') return page([], null);
+    if (q.codes.includes('ARDO')) {
+      throw new ArtharaError('invalid_params', 'unknown ticker: ARDO. The list of tickers is at /v1/tickers.', { status: 400 });
+    }
+    return page([{ code: 'BBCA', bar: fresh }], null);
+  });
+  const out = await createStoreRun(deps({ codes: () => ['BBCA', 'ARDO'], arthara: () => h.fn })).run();
+  const calls5 = h.calls.filter((c) => c.interval === '5m');
+  expect(calls5).toHaveLength(2);
+  expect(calls5[0].codes).toEqual(['ARDO', 'BBCA']);
+  expect(calls5[1].codes).toEqual(['BBCA']);
+  expect(calls5[1].from).toBe(20261217);
+  expect(readStoredBars(store, 'BBCA', '5m')).toEqual([oldBca, fresh]);
+  expect(seriesInfo(store, 'BBCA', '5m')).toMatchObject({ complete: true, toppedUpAt: NOW_SEC, lastT: fresh.t });
+  expect(seriesInfo(store, 'ARDO', '5m')).toMatchObject({
+    complete: true, toppedUpAt: NOW_SEC, firstT: oldArdo.t, lastT: oldArdo.t,
+  });
+  expect(out).toMatchObject({ ended: 'done', source: 'arthara', series: 4, failed: 0, message: null });
+  expect(progress.at(-1)).toEqual([4, 4]);
 });
