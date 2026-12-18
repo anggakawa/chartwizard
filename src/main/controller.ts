@@ -1,5 +1,7 @@
 // The app's main-process state: syncs (manual and automatic), the daily backup after a sync, pattern rescans, the Arthara
-// run after a sync and in the evening, and the status pushed to the window. The IPC handlers and start-up drive it; it never imports Electron.
+// run after a sync and in the evening, the intraday store run, and the status pushed to the window. The IPC handlers and start-up
+// drive it; it never imports Electron.
+import { statSync } from 'node:fs';
 import type { EngineConfig } from '../engine';
 import { isSweepMode, type ArtharaAttempt, type ArtharaDataset, type ArtharaProgress } from '../shared/arthara';
 import { EXTRA_SOURCE_NAMES, INVEZGO_DEFAULT_BROKERS, INVEZGO_FILLS_FLOW, type ExtraSource, type InvezgoAttempt, type InvezgoProgress } from '../shared/invezgo';
@@ -9,7 +11,8 @@ import { INDEX_CODE } from '../shared/data-types';
 import type { FundamentalsAttempt } from '../shared/fundamentals';
 import type { FlowSource } from '../shared/foreign-flow';
 import { INTRADAY_SCAN_DEFAULT_VALUE, SCAN_INTRADAY_TFS, SCAN_RUNNING, type IntradayTf, type ScanIntradayTf } from '../shared/intraday';
-import type { AppStatus, IntradayScanOutcome, SyncOutcome, SyncOutcomeStatus } from '../shared/ipc';
+import type { ArtharaAddonClient } from './arthara-addon/arthara-client';
+import type { AppStatus, IntradayScanOutcome, SettingsView, SyncOutcome, SyncOutcomeStatus } from '../shared/ipc';
 import { isProState, type LicenseStatus } from '../shared/license';
 import type { UpdateStatus } from '../shared/update';
 import { needsToken, providerInfo, type ProviderId } from '../shared/providers';
@@ -37,13 +40,16 @@ import { avgTradedValue20, latestDate } from './db/bars';
 import { getSnapshotInfo, setSnapshotInfo } from './db/companies';
 import { liveInfo, pruneLiveBars } from './db/live';
 import type { Db } from './db/open';
+import { getStoreStamp, setStoreStamp, storeSummary } from './db/intraday-store';
 import { getIntradayScan } from './db/patterns';
-import { getSetting } from './db/settings';
+import { deleteSetting, getSetting, setSetting } from './db/settings';
+import { universeCodes } from './db/tickers';
 import { addRunCalls, callsUsedToday, lastRun } from './db/sync-runs';
 import { backtestVersion, cacheVersion, getEngineOverrides, setEngineOverrides } from './engine-settings';
 import { flowView } from './flow/settings';
 import { createIntraday, NEEDS_NOTICE, NEEDS_YAHOO, type IntradayLoad } from './intraday/load';
 import { createIntradayScanHost } from './intraday/scan-host';
+import { createStoreRun, STORE_RUNNING, type StoreRun } from './intraday/store-run';
 import { ProRequiredError } from './license/gate';
 import type { Log } from './log';
 import { createOnDemand } from './ondemand/fresh';
@@ -106,6 +112,11 @@ export type ControllerDeps = {
   invezgo?: { makeClient: (key: string) => InvezgoClient };
   /** The order-flow database. Order flow is read with the Invezgo client, so it needs `invezgo` and `arthara` too. */
   orderflow?: { of: Db };
+  /**
+   * The intraday store database, its file and the add-on's intraday history call while it serves. Absent when the store could not
+   * be opened at start-up, which leaves storage unavailable and Settings saying why.
+   */
+  intradayStore?: { store: Db; file: string; arthara: () => ArtharaAddonClient['intradayHistory'] | null };
 };
 
 export type Controller = {
@@ -151,6 +162,10 @@ export type Controller = {
   scanIntraday(tf: ScanIntradayTf, minAvgValue: number): Promise<IntradayScanOutcome>;
   /** Stops the running intraday scan once its requests in flight finish; outside a scan it does nothing. */
   stopIntradayScan(): void;
+  /** Stores whether intraday history is kept: turning it on starts a store run now unless a sync or scan is in flight. */
+  setIntradayStore(enabled: boolean): void;
+  /** The intraday store's setting, availability, stored summary and newest run for Settings. */
+  intradayStoreView(): SettingsView['intradayStore'];
   /** The backtest store's version from the add-on's rules and the current overrides; null when the add-on is not installed. */
   backtestVersion(): string | null;
   engineOverrides(): Partial<EngineConfig>;
@@ -215,7 +230,7 @@ export type Controller = {
   artharaClient(): ArtharaClient | null;
   /** Forgets the cached client and pushes the status: the key changed. A settings change only pushes the status. */
   artharaChanged(): void;
-  /** Resolves once no sync, rescan, backtest build, intraday scan, Arthara run or evening check is in flight. */
+  /** Resolves once no sync, rescan, backtest build, intraday scan, store run, Arthara run or evening check is in flight. */
   whenIdle(): Promise<void>;
 };
 
@@ -228,12 +243,15 @@ type SyncState = AppStatus['sync'];
 type ScanState = AppStatus['scan'];
 type BacktestState = AppStatus['backtest'];
 type IntradayScanState = AppStatus['intradayScan'];
+type IntradayStoreState = AppStatus['intradayStore'];
 /** How the Pro Research add-on's install is going, as the updater reports it. */
 type ProResearchInstallState = NonNullable<AppStatus['proResearchInstall']>;
 const idleSync = (): SyncState => ({ running: false, phase: null, done: 0, total: 0, apiCalls: 0 });
 const idleScan = (): ScanState => ({ running: false, done: 0, total: 0 });
 const idleBacktest = (): BacktestState => ({ running: false, done: 0, total: 0 });
 const idleIntradayScan = (): IntradayScanState => ({ running: false, tf: null, done: 0, total: 0 });
+const idleIntradayStore = (): IntradayStoreState => ({ running: false, done: 0, total: 0 });
+const INTRADAY_STORE_UNOPENED = 'The intraday store could not be opened; see the log.';
 type ArtharaState = Omit<AppStatus['arthara'], 'lastAttempt' | 'flowVersion'>;
 const idleArthara = (): ArtharaState => ({ running: false, calls: 0, done: 0, total: 0 });
 type OrderflowState = Omit<AppStatus['orderflow'], 'lastAttempt' | 'version'>;
@@ -298,6 +316,11 @@ export function createController(d: ControllerDeps): Controller {
   let syncAfterScan: Promise<SyncOutcome> | null = null;
   /** The 1h and 4h scans a finished sync started, from its wait for the rescan to the last scan's end; null while there are none. */
   let scansAfterSync: Promise<void> | null = null;
+  // The intraday store run, after the post-sync scans: its progress and the promise of the run in flight.
+  let intradayStore = idleIntradayStore();
+  let intradayStorePushedAt = -Infinity;
+  /** Resolves once a running store run has ended and its state is idle again; null while none runs. */
+  let storeEnded: Promise<void> | null = null;
   let pushFailing = false;
   /** The Pro Research add-on's install state as the updater last reported it; idle until it acts. */
   let proResearchInstall: ProResearchInstallState = { state: 'idle' };
@@ -412,6 +435,59 @@ export function createController(d: ControllerDeps): Controller {
   /** One instance, so its kept bars outlast a single chart open. */
   const intraday = createIntraday({ now: d.now, log, provider: intradayProvider, addon: chartAddonIntraday });
 
+  /** The traded-value floor of the store run: the higher of the intraday scans' floors, or the default. */
+  function storeFloor(): number {
+    return Math.max(
+      getIntradayScan(db, '1h')?.minAvgValue ?? 0,
+      getIntradayScan(db, '4h')?.minAvgValue ?? 0,
+    ) || INTRADAY_SCAN_DEFAULT_VALUE;
+  }
+
+  /** The liquid IDX stocks of the store run: no benchmark, at or above the floor, most traded first then by code. */
+  function storeCodes(): string[] {
+    const floor = storeFloor();
+    const traded = avgTradedValue20(db, undefined, 'IDX');
+    const rows: { code: string; value: number }[] = [];
+    for (const code of universeCodes(db, 'IDX')) {
+      if (code === INDEX_CODE) continue;
+      const value = traded.get(code);
+      if (value !== undefined && value >= floor) rows.push({ code, value });
+    }
+    rows.sort((a, b) => b.value - a.value || (a.code < b.code ? -1 : a.code > b.code ? 1 : 0));
+    return rows.map(r => r.code);
+  }
+
+  /** The provider the store run reads Yahoo bars from, its refusal text, or NEEDS_YAHOO when it has no intraday bars. */
+  function storeYahoo(): Required<Pick<DataProvider, 'intraday'>> | string {
+    const provider = intradayProvider();
+    if (typeof provider === 'string') return provider;
+    return provider.intraday === undefined ? NEEDS_YAHOO : { intraday: provider.intraday.bind(provider) };
+  }
+
+  /** The store run's progress callback: pushes the start, the final count, and otherwise at most every `SCAN_PUSH_MS`. */
+  const onStoreProgress = (done: number, total: number): void => {
+    try {
+      intradayStore = { running: true, done, total };
+      const t = performance.now();
+      if (done > 0 && done < total && t - intradayStorePushedAt < SCAN_PUSH_MS) return;
+      intradayStorePushedAt = t;
+      push();
+    } catch {
+      // `push` already never throws; nothing else here may end the store run either.
+    }
+  };
+
+  /** One instance, so the run is one at a time and `stop()` reaches the current run. */
+  const storeRunner: StoreRun | null = d.intradayStore === undefined ? null : createStoreRun({
+    store: d.intradayStore.store,
+    codes: storeCodes,
+    arthara: () => d.intradayStore?.arthara() ?? null,
+    yahoo: storeYahoo,
+    now: d.now,
+    log,
+    onProgress: onStoreProgress,
+  });
+
   /**
    * The host a scan runs on: the market database with the scan's db helpers bound to it, the settings and provider gate it reads,
    * and the worker's detectors. A scanner keeps its host, so a new scanner gets a new one.
@@ -497,6 +573,7 @@ export function createController(d: ControllerDeps): Controller {
       scan: { ...scan },
       backtest: { ...backtest },
       intradayScan: { ...intradayScan },
+      intradayStore: { ...intradayStore },
       lastRun: run ? { status: run.status, message: run.message, finished: run.finished } : null,
       banner: bannerFor({ providerName: providerInfo(id).name, needsToken: needsToken(id), hasToken: hasToken(), noticeAccepted, lastRun: run, latestDate: latest, license, addon: d.addon?.() ?? null }),
       engineVersion: cacheVersion(engineOverrides()),
@@ -1050,9 +1127,110 @@ export function createController(d: ControllerDeps): Controller {
     }
   }
 
+  /**
+   * Starts the intraday store run, or returns the one in flight. It saves the run's outcome as the last run, logs it, resets the
+   * status and pushes once it ends, whatever that end is. A run rejecting with `STORE_RUNNING` is ignored.
+   */
+  function startStore(): Promise<void> {
+    if (storeRunner === null || d.intradayStore === undefined || storeEnded !== null) return storeEnded ?? Promise.resolve();
+    const store = d.intradayStore.store;
+    let finish!: () => void;
+    const ended = new Promise<void>(resolve => { finish = resolve; });
+    storeEnded = ended;
+    intradayStorePushedAt = -Infinity;
+    void (async () => {
+      try {
+        const outcome = await storeRunner.run();
+        try {
+          setStoreStamp(store, 'lastRun', JSON.stringify({ ...outcome, at: d.now().getTime() }));
+        } catch (e) {
+          log.warn('could not record the intraday store run', e);
+        }
+        log.info(`intraday store: ${outcome.ended}, ${outcome.series} series, ${outcome.stored} bars, ${outcome.failed} failed`);
+      } catch (e) {
+        if (messageOf(e) !== STORE_RUNNING) log.warn('the intraday store run failed', e);
+      } finally {
+        storeEnded = null;
+        intradayStore = idleIntradayStore();
+        push();
+        finish();
+      }
+    })();
+    return ended;
+  }
+
+  /** The store run after the post-sync scans, when it is on and Pro Research is unlocked. Never throws. */
+  async function storeAfterSync(): Promise<void> {
+    try {
+      if (getSetting(db, KEYS.intradayStore) !== 'on') return;
+      if (d.proResearch() === null) return;
+      if (d.intradayStore === undefined) return;
+      if (syncing !== null || isSyncRunning() || scanning !== null || syncAfterScan !== null || intradayEnded !== null) return;
+      await startStore();
+    } catch (e) {
+      log.warn('the intraday store after the sync failed', e);
+    }
+  }
+
+  /** Turns the intraday store on or off, starting a run now when no sync or scan is in flight and stopping one when turned off. */
+  function setIntradayStore(enabled: boolean): void {
+    if (enabled) setSetting(db, KEYS.intradayStore, 'on');
+    else deleteSetting(db, KEYS.intradayStore);
+    if (enabled) {
+      if (syncing === null && !isSyncRunning() && scanning === null && intradayEnded === null && scansAfterSync === null) {
+        void startStore();
+      }
+    } else if (storeEnded !== null) {
+      storeRunner?.stop();
+    }
+    push();
+  }
+
+  /** The intraday store's view for Settings: its switch, why it cannot fetch now, and what is stored. */
+  function intradayStoreView(): SettingsView['intradayStore'] {
+    const enabled = getSetting(db, KEYS.intradayStore) === 'on';
+    const dep = d.intradayStore;
+    if (dep === undefined) {
+      return {
+        enabled, available: false, refusal: INTRADAY_STORE_UNOPENED, stocks: 0, firstDay: null, bytes: 0, source: null, lastRun: null,
+      };
+    }
+    const summary = storeSummary(dep.store);
+    const { arthara, yahoo } = summary.sources;
+    const source: SettingsView['intradayStore']['source'] = arthara === 0 && yahoo === 0 ? null : arthara >= yahoo ? 'arthara' : 'yahoo';
+    let lastRun: SettingsView['intradayStore']['lastRun'] = null;
+    const stamp = getStoreStamp(dep.store, 'lastRun');
+    if (stamp !== null) {
+      try {
+        const parsed = JSON.parse(stamp) as unknown;
+        if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) lastRun = parsed as SettingsView['intradayStore']['lastRun'];
+      } catch {
+        lastRun = null;
+      }
+    }
+    const sizeOf = (file: string): number => {
+      try {
+        return statSync(file).size;
+      } catch {
+        return 0;
+      }
+    };
+    const refusal = dep.arthara() === null ? intradayRefusal() : null;
+    return {
+      enabled,
+      available: d.proResearch() !== null,
+      refusal,
+      stocks: summary.stocks,
+      firstDay: summary.firstDay,
+      bytes: sizeOf(dep.file) + sizeOf(`${dep.file}-wal`),
+      source,
+      lastRun,
+    };
+  }
+
   /** One pass at a time: a sync that ends while a pass still waits for the rescan is covered by that pass. */
   function startScansAfterSync(): void {
-    scansAfterSync ??= scanAfterSync().finally(() => { scansAfterSync = null; });
+    scansAfterSync ??= scanAfterSync().then(() => storeAfterSync()).finally(() => { scansAfterSync = null; });
   }
 
   async function syncOnce(id: ProviderId, token: string, live: boolean): Promise<SyncOutcome> {
@@ -1092,6 +1270,11 @@ export function createController(d: ControllerDeps): Controller {
             log.warn('daily backup of the trading journal failed', e);
           })
           : Promise.resolve(),
+        d.intradayStore?.store.open
+          ? dailyBackup(d.intradayStore.store, d.backupDir, d.now(), 'intraday').catch((e: unknown) => {
+            log.warn('daily backup of the intraday store failed', e);
+          })
+          : Promise.resolve(),
       ]);
       // The screener's market cap, EPS and dividend yield; at most once a day and never a sync failure.
       sync = { ...sync, phase: 'company data', done: 0, total: 0 };
@@ -1124,6 +1307,16 @@ export function createController(d: ControllerDeps): Controller {
 
   function syncNow(opts?: { live?: boolean }): Promise<SyncOutcome> {
     if (syncing) return syncing;
+    // The store stops before a sync: its calls finish, then the sync starts, once however often it was asked for.
+    if (storeEnded !== null) {
+      storeRunner?.stop();
+      const ended = storeEnded;
+      syncAfterScan ??= ended.then(() => {
+        syncAfterScan = null;
+        return syncNow(opts);
+      });
+      return syncAfterScan;
+    }
     // The scan and the sync stay apart: the sync starts when the scan ends, once however often it was asked for.
     if (intradayEnded !== null) {
       const ended = intradayEnded;
@@ -1307,6 +1500,8 @@ export function createController(d: ControllerDeps): Controller {
     loadIntraday: (code, tf) => intraday.load(code, tf),
     scanIntraday,
     stopIntradayScan: () => activeIntradayScanner?.stop(),
+    setIntradayStore,
+    intradayStoreView,
     backtestVersion: currentBacktestVersion,
     engineOverrides,
     setEngineOverrides(o) {
@@ -1352,8 +1547,8 @@ export function createController(d: ControllerDeps): Controller {
     },
     async whenIdle() {
       const onDemand = (): Promise<unknown> | null => orderflowOnDemand?.idle() ?? null;
-      while (syncing || scanning || building || intradayEnded || syncAfterScan || scansAfterSync || artharaRun || eveningCheck || invezgoRun || invezgoCheck || orderflowRun || chain || onDemand()) {
-        await (syncing ?? scanning ?? building ?? intradayEnded ?? syncAfterScan ?? scansAfterSync ?? artharaRun ?? eveningCheck ?? invezgoRun ?? invezgoCheck ?? orderflowRun ?? chain ?? onDemand());
+      while (syncing || scanning || building || intradayEnded || storeEnded || syncAfterScan || scansAfterSync || artharaRun || eveningCheck || invezgoRun || invezgoCheck || orderflowRun || chain || onDemand()) {
+        await (syncing ?? scanning ?? building ?? intradayEnded ?? storeEnded ?? syncAfterScan ?? scansAfterSync ?? artharaRun ?? eveningCheck ?? invezgoRun ?? invezgoCheck ?? orderflowRun ?? chain ?? onDemand());
       }
     },
   };

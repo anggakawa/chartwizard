@@ -86,6 +86,8 @@ export const KEYS = {
   artharaAddonDecisive: 'artharaAddon.decisive',
   /** The intraday source in use: 'artharaAddon' for the add-on; any other value, or none, is the provider's own. */
   intradaySource: 'intraday.source',
+  /** 'on' when 5m and 1h intraday bars are kept on this PC; the key is deleted (or any other value) when off. */
+  intradayStore: 'intraday.store',
   /** The order-flow source: 'artharaAddon' for the add-on; any other value, or none, is Invezgo. */
   orderflowSource: 'orderflow.source',
   /** Encrypted v2 platform refresh token (safeStorage ciphertext base64). */

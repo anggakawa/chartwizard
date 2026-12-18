@@ -485,6 +485,7 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
       extraSource: readExtraSource(db),
       artharaAddonEnabled: d.addon.view().enabled,
       intradaySource: readIntradaySource(db),
+      intradayStore: ctrl.intradayStoreView(),
       invezgo: invezgoSettings(),
       orderflow: orderflowSettings(),
       fundamentals: fundamentalsSettings(),
@@ -1058,6 +1059,12 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
       if (source === 'artharaAddon' && !d.addon.view().enabled) throw new Error('The Arthara add-on is not available.');
       setSetting(db, KEYS.intradaySource, source);
       ctrl.pushStatus();   // an open chart's intraday buttons follow the pick
+      return settings();
+    },
+
+    async setIntradayStore(enabled) {
+      if (enabled && !ctrl.intradayStoreView().available) throw new Error('Needs Pro Research');
+      ctrl.setIntradayStore(enabled);
       return settings();
     },
 

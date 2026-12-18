@@ -9,7 +9,7 @@ vi.mock('../../../src/renderer/api', () => ({ api: {} }));
 const { ScannerTab } = await import('../../../src/renderer/scanner/ScannerTab');
 
 const IDLE: AppStatus = { provider: 'eodhd', noticeAccepted: true, latestDate: 20261009, live: null, callsToday: 301, sync: { running: false, phase: null, done: 0, total: 0, apiCalls: 0 },
-  scan: { running: false, done: 0, total: 0 }, backtest: { running: false, done: 0, total: 0 }, intradayScan: { running: false, tf: null, done: 0, total: 0 }, lastRun: null, banner: null, addonIntraday: false, addonServes: false, engineVersion: '1.0.0',
+  scan: { running: false, done: 0, total: 0 }, backtest: { running: false, done: 0, total: 0 }, intradayScan: { running: false, tf: null, done: 0, total: 0 }, intradayStore: { running: false, done: 0, total: 0 }, lastRun: null, banner: null, addonIntraday: false, addonServes: false, engineVersion: '1.0.0',
   license: { state: 'none', paidUntil: null },
   update: { auto: true, current: '0.3.0', state: { kind: 'idle' } },
   flow: { enabled: false, stored: 0, wanted: 0, through: null, lastAttempt: null },

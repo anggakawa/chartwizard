@@ -15,6 +15,7 @@ import { openJournalDb } from '../../../src/main/db/journal';
 import { avgTradedValue20, getBars, liquidityStats20, upsertBars, volumeRatio20 } from '../../../src/main/db/bars';
 import { getSnapshotInfo, replaceSnapshot, setSnapshotInfo } from '../../../src/main/db/companies';
 import { replaceLiveBars } from '../../../src/main/db/live';
+import { openIntradayStoreDb, setStoreStamp, upsertBars as storeBars } from '../../../src/main/db/intraday-store';
 import { checkDbFile, openDb } from '../../../src/main/db/open';
 import { newestIndexDates, storeFlowDay } from '../../../src/main/db/foreign-flow';
 import { replaceTimeframePatterns, staleTickers } from '../../../src/main/db/patterns';
@@ -37,6 +38,7 @@ import type { Log } from '../../../src/main/log';
 import { KEYS } from '../../../src/main/settings-keys';
 import { LICENSE_LINKS } from '../../../src/main/license/config';
 import { ProRequiredError } from '../../../src/main/license/gate';
+import type { ArtharaAddonClient } from '../../../src/main/arthara-addon/arthara-client';
 import type { AddonInstance } from '../../../src/main/addons/context';
 import type { AddonRegistry } from '../../../src/main/addons/registry';
 import { ADDON_IDS } from '../../../src/shared/addon-sdk';
@@ -104,6 +106,7 @@ const mcpFake = (lastUsed: Date | null = null) => ({
 let env: AppEnv;
 let restarts: string[];
 let tmp: string;
+const extraStores: { close(): void }[] = [];
 
 /** Handlers over a fresh seeded environment (REGB and TLKM, both `REGB`'s bars); the previous test environment is cleaned up first. */
 function setup(o: Partial<HandlerDeps> = {}, envOpts?: Parameters<typeof makeAppEnv>[0]) {
@@ -121,7 +124,12 @@ function setup(o: Partial<HandlerDeps> = {}, envOpts?: Parameters<typeof makeApp
 }
 
 beforeEach(() => { tmp = mkdtempSync(join(tmpdir(), 'idxc-ipc-')); });
-afterEach(async () => { await env?.ctrl.whenIdle(); env?.cleanup(); rmSync(tmp, { recursive: true, force: true }); });
+afterEach(async () => {
+  await env?.ctrl.whenIdle();
+  env?.cleanup();
+  for (const store of extraStores.splice(0)) store.close();
+  rmSync(tmp, { recursive: true, force: true });
+});
 
 it('listTickers returns JKSE.INDX first, then active common stocks', async () => {
   const h = setup();
@@ -223,6 +231,37 @@ it('the intraday scan and its list stay Pro only, with the add-on serving', asyn
   const serving: AddonStatus = { ...addonFake(), serves: () => true };
   const h = setup({ license: FREE, addon: serving });
   await expect(h.scanIntraday('1h', 5e9)).rejects.toBeInstanceOf(ProRequiredError);
+});
+it('setIntradayStore stores the choice, refuses without Pro Research, and settings show the summary', async () => {
+  const store = openIntradayStoreDb(':memory:');
+  extraStores.push(store);
+  const file = join(tmp, 'intraday.sqlite');
+  writeFileSync(file, 'abc');
+  writeFileSync(`${file}-wal`, 'de');
+  storeBars(store, 'BBCA', '5m', 'arthara', [{ t: 202610120900, o: 1, h: 2, l: 1, c: 2, v: 10 }]);
+  storeBars(store, 'BBCA', '1h', 'arthara', [{ t: 202610120900, o: 1, h: 2, l: 1, c: 2, v: 10 }]);
+  storeBars(store, 'TLKM', '5m', 'yahoo', [{ t: 202610130900, o: 1, h: 2, l: 1, c: 2, v: 10 }]);
+  setStoreStamp(store, 'lastRun', JSON.stringify({ ended: 'done', source: 'arthara', series: 2, stored: 2, failed: 0, message: null, at: 123 }));
+  const history: ArtharaAddonClient['intradayHistory'] = async () => ({ rows: [], meta: { asOf: null, cost: 0, nextCursor: null, from: null, to: null } });
+  const h = setup({}, { deps: { intradayStore: { store, file, arthara: () => history } } });
+  expect((await h.getSettings()).intradayStore).toEqual({
+    enabled: false, available: true, refusal: null, stocks: 2, firstDay: 20261012, bytes: 5, source: 'arthara',
+    lastRun: { ended: 'done', source: 'arthara', series: 2, stored: 2, failed: 0, message: null, at: 123 },
+  });
+  const on = await h.setIntradayStore(true);
+  expect(on.intradayStore.enabled).toBe(true);
+  expect(getSetting(env.db, KEYS.intradayStore)).toBe('on');
+  const off = await h.setIntradayStore(false);
+  expect(off.intradayStore.enabled).toBe(false);
+  expect(getSetting(env.db, KEYS.intradayStore)).toBeNull();
+  await env.ctrl.whenIdle();
+  // Without Pro Research the store is unavailable and turning it on is refused.
+  const freeStore = openIntradayStoreDb(':memory:');
+  extraStores.push(freeStore);
+  const free = setup({}, { deps: { proResearch: () => null, intradayStore: { store: freeStore, file, arthara: () => history } } });
+  expect((await free.getSettings()).intradayStore).toMatchObject({ enabled: false, available: false });
+  await expect(free.setIntradayStore(true)).rejects.toThrow('Needs Pro Research');
+  expect(getSetting(env.db, KEYS.intradayStore)).toBeNull();
 });
 it('setIntradaySource stores the choice, refuses the add-on while its switch is off, and settings show it', async () => {
   const h = setup();
@@ -374,7 +413,7 @@ it('the traded-value map is computed once per sync run, and again when that run 
 });
 it('settings round-trip: masked token, validated auto-sync time, normalised watchlist', async () => {
   const h = setup();
-  expect(await h.getSettings()).toEqual({ provider: 'eodhd', hasToken: true, tokenMask: '••••••••T123', acceptedNotices: ['eodhd', 'yahoo'], autoSyncTime: '17:00', engineOverrides: {}, watchlist: [], appVersion: '0.1.0', sectorMinValue: 1e9, sectorLevel: 'sector', flow: { enabled: false, stored: 0, wanted: 0, through: null, lastAttempt: null }, arthara: null, extraSource: 'arthara', artharaAddonEnabled: false, intradaySource: 'yahoo', invezgo: null, orderflow: null, fundamentals: null });
+  expect(await h.getSettings()).toEqual({ provider: 'eodhd', hasToken: true, tokenMask: '••••••••T123', acceptedNotices: ['eodhd', 'yahoo'], autoSyncTime: '17:00', engineOverrides: {}, watchlist: [], appVersion: '0.1.0', sectorMinValue: 1e9, sectorLevel: 'sector', flow: { enabled: false, stored: 0, wanted: 0, through: null, lastAttempt: null }, arthara: null, extraSource: 'arthara', artharaAddonEnabled: false, intradaySource: 'yahoo', intradayStore: { enabled: false, available: false, refusal: 'The intraday store could not be opened; see the log.', stocks: 0, firstDay: null, bytes: 0, source: null, lastRun: null }, invezgo: null, orderflow: null, fundamentals: null });
   expect((await h.setAutoSyncTime('18:30')).autoSyncTime).toBe('18:30');
   await expect(h.setAutoSyncTime('6pm')).rejects.toThrow('Auto-sync time must be HH:MM (24-hour, WIB)');
   await expect(h.setAutoSyncTime(1830 as never)).rejects.toThrow('Auto-sync time must be HH:MM (24-hour, WIB)');

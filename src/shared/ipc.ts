@@ -8,7 +8,7 @@ import type { ArtharaAttempt, ArtharaSettings, ArtharaView, BrokerSummaryPayload
 import type { BacktestFilter, BacktestGroup, BacktestOccurrences, BacktestStats, BacktestSummary } from './backtest';
 import type { BrokerRotationOverview, RotationBrokerPayload, RotationStockPayload } from './broker-rotation';
 import type { Bar, PatternHit, Timeframe } from './types';
-import type { IntradaySource, IntradayTf, ScanIntradayTf } from './intraday';
+import type { IntradaySource, IntradayTf, ScanIntradayTf, StoreSource } from './intraday';
 import type { EngineConfig } from '../engine/index';
 import type { ChartFlow, FlowView } from './foreign-flow';
 import type { FundamentalsSource, FundamentalsView } from './fundamentals';
@@ -103,6 +103,15 @@ export type SettingsView = {
   artharaAddonEnabled: boolean;
   /** Where chart loads take intraday bars from; the add-on only reads while it is enabled and serves. */
   intradaySource: IntradaySource;
+  /**
+   * Intraday history storage: whether it is on, whether it can run (Pro Research unlocked and the store opened), why it cannot
+   * fetch now, and what is stored. `bytes` counts `intraday.sqlite` plus its `-wal`; `lastRun` is the newest run's outcome.
+   */
+  intradayStore: {
+    enabled: boolean; available: boolean; refusal: string | null; stocks: number; firstDay: number | null; bytes: number;
+    source: StoreSource | null;
+    lastRun: { ended: 'done' | 'stopped' | 'aborted' | 'refused'; source: StoreSource | null; series: number; stored: number; failed: number; message: string | null; at: number } | null;
+  };
   /** Invezgo's key, settings and stored sessions; null when the app runs without the extra-data database. */
   invezgo: InvezgoView | null;
   /** Order flow's settings, cost and what is stored; null when the app runs without the order-flow database. */
@@ -125,6 +134,8 @@ export type AppStatus = {
   backtest: { running: boolean; done: number; total: number };
   /** The user-started intraday scan: its timeframe and the stocks finished of `total` while it runs, else idle (`tf` null, zeros). */
   intradayScan: { running: boolean; tf: ScanIntradayTf | null; done: number; total: number };
+  /** The intraday store run: the stocks finished of `total` while it runs, else idle (zeros). */
+  intradayStore: { running: boolean; done: number; total: number };
   lastRun: { status: string; message: string | null; finished: string | null } | null;
   banner: Banner | null;
   /** Whether chart intraday bars come from the add-on now: the pick is the add-on and it serves. Then Pro, Yahoo and its notice are not needed. */
@@ -298,6 +309,8 @@ export interface IdxApi {
   setExtraSource(source: ExtraSource): Promise<SettingsView>;
   /** Chooses where chart loads take intraday bars from: Yahoo, or the add-on (refused while its developer switch is off). */
   setIntradaySource(source: IntradaySource): Promise<SettingsView>;
+  /** Turns keeping 5m and 1h intraday history on or off; turning it on needs Pro Research and starts a run. */
+  setIntradayStore(enabled: boolean): Promise<SettingsView>;
   /** Chooses where the screener's fundamentals come from. Back to the price provider, the next sync takes its snapshot again. */
   setFundamentalsSource(source: FundamentalsSource): Promise<SettingsView>;
   /** The user agreed to the Invezgo notice: stores the key and the agreement, then reads the account. */
@@ -422,7 +435,7 @@ export const INVOKE_CHANNELS = {
   refreshArtharaAccount: 'arthara:refresh-account', getBrokerSummary: 'arthara:broker-summary',
   getBrokerRotation: 'rotation:overview', getRotationStock: 'rotation:stock', getRotationBroker: 'rotation:broker',
   ensureForeignFlow: 'flow:ensure-exact',
-  setExtraSource: 'extra:set-source', setIntradaySource: 'intraday:set-source', setFundamentalsSource: 'fundamentals:set-source', saveInvezgoKey: 'invezgo:save-key', clearInvezgoKey: 'invezgo:clear-key',
+  setExtraSource: 'extra:set-source', setIntradaySource: 'intraday:set-source', setIntradayStore: 'intraday:set-store', setFundamentalsSource: 'fundamentals:set-source', saveInvezgoKey: 'invezgo:save-key', clearInvezgoKey: 'invezgo:clear-key',
   setInvezgoSettings: 'invezgo:set-settings', refreshInvezgoAccount: 'invezgo:refresh-account',
   setOrderflowSettings: 'orderflow:set-settings', setOrderflowSource: 'orderflow:set-source', ensureOrderflow: 'orderflow:ensure',
   paperGetState: 'paper:get-state', paperPlaceOrder: 'paper:place-order', paperUpdateBrackets: 'paper:update-brackets',

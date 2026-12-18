@@ -36,7 +36,7 @@ it('the settings keys are the exact strings the stored data and the other plans 
     orderflowMode: 'orderflow.mode', orderflowLiquidCount: 'orderflow.liquidCount',
     liveBridgeEnabled: 'liveBridge.enabled', liveBridgePort: 'liveBridge.port', liveBridgeToken: 'liveBridge.token',
     artharaAddonEnabled: 'artharaAddon.enabled', artharaAddonPrevious: 'artharaAddon.previous', artharaAddonCalls: 'artharaAddon.calls', artharaAddonDecisive: 'artharaAddon.decisive', intradaySource: 'intraday.source',
-    orderflowSource: 'orderflow.source' });
+    intradayStore: 'intraday.store', orderflowSource: 'orderflow.source' });
 });
 
 it('EODHD\'s token keeps the key it had before providers were pluggable, so a stored token still loads', () => {

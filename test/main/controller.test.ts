@@ -6,7 +6,8 @@ import { listBackups } from '../../src/main/db/backup';
 import { getSnapshotInfo, listSnapshot, setSnapshotInfo } from '../../src/main/db/companies';
 import { replaceLiveBars } from '../../src/main/db/live';
 import { getIntradayScan, replaceTimeframePatterns, staleTickers } from '../../src/main/db/patterns';
-import { deleteSetting, setSetting } from '../../src/main/db/settings';
+import { deleteSetting, getSetting, setSetting } from '../../src/main/db/settings';
+import { getStoreStamp, openIntradayStoreDb } from '../../src/main/db/intraday-store';
 import { backtestVersion, cacheVersion } from '../../src/main/engine-settings';
 import type { ProResearchRuntime } from '../../src/main/addons/research-contract';
 import type { ControllerDeps } from '../../src/main/controller';
@@ -36,6 +37,7 @@ import { makeAppEnv, ARTHARA_KEY, type AppEnv } from '../helpers/app-env';
 import { fakeProRuntime, proRuntime } from '../helpers/pro-engine';
 import { seedTickers } from '../helpers/app-db';
 import { DATES, NOW as ARTHARA_NOW, fakeClient, oneDay, today } from '../helpers/fake-arthara-client';
+import type { ArtharaAddonClient } from '../../src/main/arthara-addon/arthara-client';
 import { fakeSafe } from '../helpers/fake-safe';
 import { createFakeYahoo, screenerRow } from '../helpers/fake-yahoo';
 import { liveRow, NOW, TOKEN, withoutForeignBars } from '../helpers/sync-env';
@@ -53,7 +55,13 @@ const scriptedWorker = (rescan: WorkerClient['rescan'], backtest?: WorkerClient[
 const NONE: RescanResult = { scanned: 0, failed: 0 };
 
 let env: AppEnv;
-afterEach(async () => { await env?.ctrl.whenIdle(); env?.cleanup(); vi.restoreAllMocks(); });
+const extraStores: { close(): void }[] = [];
+afterEach(async () => {
+  await env?.ctrl.whenIdle();
+  env?.cleanup();
+  for (const store of extraStores.splice(0)) store.close();
+  vi.restoreAllMocks();
+});
 
 /** The add-on's real runtime (the scan tests run its scanner); null when this checkout has no `addons-pro/`. */
 const realProRuntime = await proRuntime();
@@ -825,6 +833,100 @@ it('Sync now pressed during the scan after a sync runs before the 4h scan, and b
   await env.ctrl.whenIdle();
   expect(s.runs.map(([tf]) => tf)).toEqual(['1h', '1h', '4h']);
   expect(env.logs.filter(l => l.startsWith('warn intraday scan'))).toEqual([]);
+});
+
+type HistoryQuery = Parameters<ArtharaAddonClient['intradayHistory']>[0];
+type HistoryPage = Awaited<ReturnType<ArtharaAddonClient['intradayHistory']>>;
+const EMPTY_HISTORY = (): HistoryPage => ({ rows: [], meta: { asOf: null, cost: 0, nextCursor: null, from: null, to: null } });
+/** An in-memory intraday store for the controller, closed after the test, plus a fake add-on history that records its queries. */
+function storeHistory(handler?: (q: HistoryQuery) => Promise<HistoryPage> | HistoryPage) {
+  const store = openIntradayStoreDb(':memory:');
+  extraStores.push(store);
+  const calls: HistoryQuery[] = [];
+  const history: ArtharaAddonClient['intradayHistory'] = async (q) => {
+    calls.push({ ...q, codes: [...q.codes] });
+    return (await handler?.(q)) ?? EMPTY_HISTORY();
+  };
+  return { store, file: ':memory:', arthara: (): ArtharaAddonClient['intradayHistory'] => history, calls };
+}
+
+it('the store runs after a sync when the setting is on and Pro Research is unlocked', async () => {
+  const h = storeHistory();
+  env = makeAppEnv({ deps: { intradayStore: { store: h.store, file: h.file, arthara: h.arthara } } });
+  setSetting(env.db, KEYS.intradayStore, 'on');
+  expect(await env.ctrl.syncNow()).toMatchObject({ status: 'ok' });
+  await env.ctrl.whenIdle();
+  expect(h.calls.map(c => [c.codes, c.interval])).toEqual([
+    [['BBCA'], '5m'], [['BBCA'], '1h'], [['ASII'], '5m'], [['ASII'], '1h'],
+  ]);
+  expect(JSON.parse(getStoreStamp(h.store, 'lastRun')!)).toMatchObject({ ended: 'done', source: 'arthara', series: 4, stored: 0, failed: 0 });
+  expect(env.logs).toContain('info intraday store: done, 4 series, 0 bars, 0 failed');
+});
+it('the store does not run when the setting is off', async () => {
+  const h = storeHistory();
+  env = makeAppEnv({ deps: { intradayStore: { store: h.store, file: h.file, arthara: h.arthara } } });
+  expect(await env.ctrl.syncNow()).toMatchObject({ status: 'ok' });
+  await env.ctrl.whenIdle();
+  expect(h.calls).toEqual([]);
+  expect(getStoreStamp(h.store, 'lastRun')).toBeNull();
+  expect(env.ctrl.status().intradayStore).toEqual({ running: false, done: 0, total: 0 });
+});
+it('turning the store on starts a run and status shows its progress', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>(r => { release = r; });
+  let first = true;
+  const h = storeHistory(async () => {
+    if (first) { first = false; await gate; }
+    return EMPTY_HISTORY();
+  });
+  env = makeAppEnv({ deps: { intradayStore: { store: h.store, file: h.file, arthara: h.arthara } } });
+  await env.ctrl.syncNow();
+  await env.ctrl.whenIdle();
+  env.statuses.length = 0;
+  env.ctrl.setIntradayStore(true);
+  expect(getSetting(env.db, KEYS.intradayStore)).toBe('on');
+  expect(env.ctrl.status().intradayStore).toEqual({ running: true, done: 0, total: 4 });
+  expect(env.statuses.at(-1)!.intradayStore).toEqual({ running: true, done: 0, total: 4 });
+  release();
+  await env.ctrl.whenIdle();
+  expect(env.ctrl.status().intradayStore).toEqual({ running: false, done: 0, total: 0 });
+  expect(env.statuses.at(-1)!.intradayStore).toEqual({ running: false, done: 0, total: 0 });
+  expect(env.statuses.some(s => s.intradayStore.running && s.intradayStore.done === 4 && s.intradayStore.total === 4)).toBe(true);
+  expect(h.calls).toHaveLength(4);
+});
+it('a sync during a store run stops it and syncs', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>(r => { release = r; });
+  let first = true;
+  const h = storeHistory(async () => {
+    if (first) { first = false; await gate; }
+    return EMPTY_HISTORY();
+  });
+  env = makeAppEnv({ deps: { intradayStore: { store: h.store, file: h.file, arthara: h.arthara } } });
+  await env.ctrl.syncNow();
+  await env.ctrl.whenIdle();
+  const syncs = (): number => env.db.prepare('SELECT COUNT(*) FROM sync_runs').pluck().get() as number;
+  const before = syncs();
+  env.ctrl.setIntradayStore(true);
+  expect(env.ctrl.status().intradayStore).toEqual({ running: true, done: 0, total: 4 });
+  const a = env.ctrl.syncNow();
+  expect(env.ctrl.syncNow()).toBe(a);
+  await new Promise(r => setImmediate(r));
+  expect(syncs()).toBe(before);
+  expect(env.ctrl.status().sync.running).toBe(false);
+  release();
+  expect(await a).toMatchObject({ status: 'ok' });
+  await env.ctrl.whenIdle();
+  expect(syncs()).toBe(before + 1);
+  expect(env.logs).toContain('info intraday store: stopped, 1 series, 0 bars, 0 failed');
+  expect(env.ctrl.status().intradayStore).toEqual({ running: false, done: 0, total: 0 });
+});
+it('the store is backed up with the daily backups as intraday-YYYYMMDD.sqlite', async () => {
+  const h = storeHistory();
+  env = makeAppEnv({ deps: { intradayStore: { store: h.store, file: h.file, arthara: h.arthara } } });
+  expect(await env.ctrl.syncNow()).toMatchObject({ status: 'ok' });
+  await env.ctrl.whenIdle();
+  expect(listBackups(env.backupDir, 'intraday').map(f => basename(f))).toEqual(['intraday-20261012.sqlite']);
 });
 
 it('a prune that fails is logged and the auto-sync check still runs', async () => {

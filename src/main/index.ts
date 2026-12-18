@@ -28,6 +28,7 @@ import { createPaperWatch } from './paper/live-watch';
 import { evaluatePaperTicker, getActivePaperBook, getPaperSnapshot } from './paper/service';
 import { createArtharaClient } from './arthara/client';
 import { openOrderflowSafely } from './orderflow/open';
+import { openIntradayStoreSafely } from './intraday/open-store';
 import { createController, logSecrets } from './controller';
 import { openArtharaDb } from './db/arthara';
 import { dailyBackup, journalSibling, newestGoodBackup, orderflowSibling, restoreBackup } from './db/backup';
@@ -272,6 +273,20 @@ async function main(paths: AppPaths): Promise<void> {
       of?.close();
     } catch (e) {
       logger.warn('closing the order-flow database failed', e);
+    }
+  };
+  // Stored intraday history lives in its own file, written and read by main only. One that cannot open costs storage, never the app.
+  let intradayDb: Db | null = null;
+  try {
+    intradayDb = openIntradayStoreSafely(paths.intradayFile, paths.backupDir, logger, new Date()).store;
+  } catch (e) {
+    logger.error('intraday store could not be opened', e);
+  }
+  const closeIntraday = (): void => {
+    try {
+      intradayDb?.close();
+    } catch (e) {
+      logger.warn('closing the intraday store failed', e);
     }
   };
   logger.setSecrets(logSecrets(db, safeStorage));
@@ -581,6 +596,13 @@ async function main(paths: AppPaths): Promise<void> {
     addonSnapshot: () => addon.view().snapshot,
     addonRelay,
     update: () => update.status(),
+    ...(intradayDb === null ? {} : {
+      intradayStore: {
+        store: intradayDb,
+        file: paths.intradayFile,
+        arthara: () => (addon.serves() ? addonClient.intradayHistory : null),
+      },
+    }),
     ...(ax === null ? {} : {
       arthara: {
         ax,
@@ -803,6 +825,7 @@ async function main(paths: AppPaths): Promise<void> {
       void liveBridge.close().catch((e: unknown) => logger.warn('closing the live bridge before the restart failed', e));
       chartRenderer.dispose();
       closeArthara();
+      closeIntraday();
       closeOrderflow();
       closeJournal();
       try {
@@ -863,6 +886,7 @@ async function main(paths: AppPaths): Promise<void> {
     worker.dispose();
     chartRenderer.dispose();
     closeArthara();
+    closeIntraday();
     closeOrderflow();
     db.close();
     app.exit(code);
@@ -909,6 +933,13 @@ async function main(paths: AppPaths): Promise<void> {
           await dailyBackup(of, paths.backupDir, new Date(), 'orderflow');
         } catch (e) {
           logger.warn('daily backup of the order flow failed', e);
+        }
+      }
+      if (intradayDb !== null && intradayDb.open) {
+        try {
+          await dailyBackup(intradayDb, paths.backupDir, new Date(), 'intraday');
+        } catch (e) {
+          logger.warn('daily backup of the intraday store failed', e);
         }
       }
       if (journalDb.open) {
@@ -977,6 +1008,7 @@ async function main(paths: AppPaths): Promise<void> {
     chartRenderer.dispose();
     // The Arthara file first: once it is closed the controller starts no run or evening check.
     closeArthara();
+    closeIntraday();
     closeOrderflow();
     closeJournal();
     db.close();

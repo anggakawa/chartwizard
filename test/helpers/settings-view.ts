@@ -64,6 +64,7 @@ export function settingsView(over: ViewOver = {}): SettingsView {
     extraSource: over.extraSource ?? 'invezgo',
     artharaAddonEnabled: over.artharaAddonEnabled ?? false,
     intradaySource: over.intradaySource ?? 'yahoo',
+    intradayStore: { enabled: false, available: false, refusal: 'The intraday store could not be opened; see the log.', stocks: 0, firstDay: null, bytes: 0, source: null, lastRun: null },
     invezgo: over.invezgo === null ? null : invezgo,
     orderflow: over.orderflow === null ? null : orderflow,
     fundamentals: over.fundamentals ?? null,
