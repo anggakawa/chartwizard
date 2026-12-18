@@ -7,8 +7,8 @@ import type { Db } from './open';
 
 export const KEEP_BACKUPS = 3;
 
-/** The daily backups of one database: `market` for market.sqlite, `orderflow` for orderflow.sqlite, `journal` for journal.sqlite. */
-export type BackupKind = 'market' | 'orderflow' | 'journal';
+/** The daily backups of one database: `market` for market.sqlite, `orderflow` for orderflow.sqlite, `intraday` for intraday.sqlite, `journal` for journal.sqlite. */
+export type BackupKind = 'market' | 'orderflow' | 'intraday' | 'journal';
 const backupName = (kind: BackupKind): RegExp => new RegExp(`^${kind}-\\d{8}\\.sqlite$`);
 
 /** The file a manual backup of the market database carries the order flow in: `x.sqlite` gives `x-orderflow.sqlite`. */
