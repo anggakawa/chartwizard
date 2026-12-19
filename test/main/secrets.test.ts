@@ -25,7 +25,7 @@ const messageOf = (fn: () => unknown): string => {
 
 it('the settings keys are the exact strings the stored data and the other plans rely on', () => {
   expect(KEYS).toEqual({ accountRefreshToken: 'account.refreshToken', accountEntitlementToken: 'account.entitlementToken', accountEmail: 'account.email',
-    provider: 'provider.active', autoTime: 'sync.autoTime', engineOverrides: 'engine.overrides', watchlist: 'watchlist',
+    provider: 'provider.active', cryptoProvider: 'provider.CC', autoTime: 'sync.autoTime', engineOverrides: 'engine.overrides', watchlist: 'watchlist',
     savedScreens: 'screener.saved', sectorMinValue: 'sectors.minValue', sectorLevel: 'sectors.level', licenseToken: 'license.token', licenseDeviceId: 'license.deviceId',
     licenseLastSeen: 'license.lastSeen', licenseKey: 'license.key', autoUpdate: 'update.auto', addonAutoUpdate: 'addons.autoUpdate', mcpEnabled: 'mcp.enabled',
     flowEnabled: 'flow.enabled', flowNotice: 'flow.noticeAccepted', flowStart: 'flow.startDate', flowAttempt: 'flow.lastAttempt',

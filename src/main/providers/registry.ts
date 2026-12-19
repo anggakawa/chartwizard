@@ -1,4 +1,5 @@
 import type { ProviderId } from '../../shared/providers';
+import { createCryptoProvider } from './crypto';
 import { createEodhdProvider } from './eodhd';
 import type { DataProvider, FetchFn } from './types';
 import { createYahooProvider } from './yahoo';
@@ -15,6 +16,7 @@ export type ProviderOptions = {
 const FACTORIES: Record<ProviderId, (o: ProviderOptions) => DataProvider> = {
   eodhd: createEodhdProvider,
   yahoo: createYahooProvider,
+  crypto: createCryptoProvider,
 };
 
 export function createProvider(id: ProviderId, o: ProviderOptions): DataProvider {

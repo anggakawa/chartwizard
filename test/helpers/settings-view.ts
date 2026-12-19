@@ -8,7 +8,7 @@ import type { OrderflowLiquidCount, OrderflowMode, OrderflowSource, OrderflowVie
 import type { ProviderId } from '../../src/shared/providers';
 
 export type ViewOver = {
-  provider?: ProviderId; hasToken?: boolean; tokenMask?: string | null; acceptedNotices?: ProviderId[];
+  provider?: ProviderId; hasToken?: boolean; tokenMask?: string | null; acceptedNotices?: ProviderId[]; cryptoProvider?: ProviderId | '';
   extraSource?: ExtraSource; artharaAddonEnabled?: boolean; intradaySource?: IntradaySource; flowEnabled?: boolean;
   /** `null` leaves the part out, as an install without it does. */
   arthara?: null; invezgo?: null; orderflow?: null;
@@ -58,7 +58,7 @@ export function settingsView(over: ViewOver = {}): SettingsView {
   };
   return {
     provider: over.provider ?? 'eodhd', hasToken: over.hasToken ?? true, tokenMask: over.tokenMask === undefined ? '••••T123' : over.tokenMask,
-    acceptedNotices: over.acceptedNotices ?? ['eodhd', 'yahoo'], autoSyncTime: '17:00', engineOverrides: {}, watchlist: [], appVersion: '9.9.9',
+    acceptedNotices: over.acceptedNotices ?? ['eodhd', 'yahoo'], cryptoProvider: over.cryptoProvider ?? '', autoSyncTime: '17:00', engineOverrides: {}, watchlist: [], appVersion: '9.9.9',
     sectorMinValue: 1e9, sectorLevel: 'sector',
     flow: { enabled: over.flowEnabled ?? false, stored: 0, wanted: 0, through: null, lastAttempt: null },
     arthara: over.arthara === null ? null : arthara,

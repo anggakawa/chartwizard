@@ -11,7 +11,7 @@ import type { Log } from '../log';
 import { isAbortError, ProviderError } from '../providers/types';
 import { backfillPending } from './backfill';
 import { catchUp } from './catchup';
-import { createCtx } from './context';
+import { callsUsed, createCtx, listsMarkets } from './context';
 import type { SyncCtx, SyncDeps, SyncOptions } from './context';
 import { dailyUpdate } from './daily';
 import { DORMANT_RECHECK_DAYS } from './config';
@@ -136,8 +136,9 @@ async function syncSteps(ctx: SyncCtx, run: { kind: SyncKind }): Promise<void> {
   // After the IDX work, so a failing list never delays it; a run limited to some codes leaves the lists and the universes alone.
   if (!opts.codes) {
     await refreshMarketSymbols(ctx);
-    // A provider without market lists (Yahoo) has no US or crypto data to pick members from; the members then get their bars.
-    if (ctx.provider.companySnapshot !== undefined && ctx.provider.listMarketSymbols !== undefined) {
+    // A provider without market lists (Yahoo) has no US data to pick members from; crypto still runs when it has a provider of
+    // its own (`ccProvider`), or the provider lists markets too.
+    if (listsMarkets(ctx.provider) || ctx.ccProvider !== undefined) {
       await refreshUniverses(ctx);
       await syncForeignUniverses(ctx);
     }
@@ -204,7 +205,7 @@ async function body(deps: SyncDeps, opts: SyncOptions): Promise<SyncResult> {
     log.error('sync failed', e);
   }
 
-  const apiCalls = ctx.provider.callsUsed - ctx.callsAtStart;
+  const apiCalls = callsUsed(ctx) - ctx.callsAtStart;
   if (runId !== null) {
     try {
       finishRun(db, runId, { kind: run.kind, finishedIso: iso(), apiCalls, status, message });

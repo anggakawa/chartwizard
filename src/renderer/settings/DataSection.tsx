@@ -13,7 +13,7 @@ import { FUNDAMENTALS_SOURCES, isFundamentalsSource, type FundamentalsView } fro
 import { INVEZGO_HISTORIES, INVEZGO_MODES, isExtraSource, isInvezgoMode, type ExtraSource, type InvezgoView } from '../../shared/invezgo';
 import type { AppStatus, SettingsView } from '../../shared/ipc';
 import { ORDERFLOW_LIQUID_COUNTS, ORDERFLOW_ON_MODE, isOrderflowMode, type OrderflowView } from '../../shared/orderflow';
-import { isProviderId, providerInfo, providerLabel, PROVIDERS, type ProviderId } from '../../shared/providers';
+import { isMainProvider, isProviderId, providerInfo, providerLabel, PROVIDERS, type ProviderId } from '../../shared/providers';
 import { SECTOR_MIN_VALUES } from '../../shared/sectors';
 import { api } from '../api';
 import { DataNoticeDialog } from '../DataNoticeDialog';
@@ -126,7 +126,7 @@ function PricesRow({ settings, onSettings, noticeAccepted }: Props) {
       <div className="settings-row">
         <select aria-label="Data provider" value={settings.provider} disabled={busy}
           onChange={e => { const id = e.target.value; if (isProviderId(id)) choose(id); }}>
-          {PROVIDERS.map(p => <option key={p.id} value={p.id}>{providerLabel(p)}</option>)}
+          {PROVIDERS.filter(p => isMainProvider(p.id)).map(p => <option key={p.id} value={p.id}>{providerLabel(p)}</option>)}
         </select>
         <span className="settings-note">Switching the provider starts a sync.</span>
       </div>
@@ -141,6 +141,50 @@ function PricesRow({ settings, onSettings, noticeAccepted }: Props) {
       {error !== null && <p className="settings-error">{error}</p>}
       {asking !== null && <DataNoticeDialog title={DATA_NOTICE_TITLE} paragraphs={dataNoticeParagraphs(asking)} onAgree={() => agree(asking)} onCancel={() => setAsking(null)} />}
     </Row>
+  );
+}
+
+/**
+ * Crypto prices: the provider the CC pairs download from. "Same as prices" takes the active provider; Binance + OKX serves
+ * only CC codes, so it has this pick of its own and never appears in the Prices row. Picking it asks for its data notice
+ * first, as the Prices row does.
+ */
+function CryptoPricesRow({ settings, onSettings }: Props) {
+  const { busy, error, run } = useSaver(settings, onSettings);
+  const [asking, setAsking] = useState(false);
+  const value = settings.cryptoProvider;
+  const accepted = settings.acceptedNotices.includes('crypto');
+
+  function choose(v: string) {
+    if (v === 'same') {
+      if (value !== '') run(() => api.setCryptoProvider(''));
+    } else if (isProviderId(v)) {
+      if (accepted) run(() => api.setCryptoProvider(v)); else setAsking(true);
+    }
+  }
+
+  async function agree(): Promise<void> {
+    setAsking(false);
+    run(async () => {
+      await api.acceptDataNotice('crypto');
+      return api.setCryptoProvider('crypto');
+    });
+  }
+
+  return (
+    <div className="data-row" data-testid="data-crypto">
+      <h3>Crypto prices</h3>
+      <div className="settings-row">
+        <select data-testid="crypto-provider" aria-label="Crypto prices provider" value={value === '' ? 'same' : value} disabled={busy}
+          onChange={e => choose(e.target.value)}>
+          <option value="same">Same as prices</option>
+          <option value="crypto">{providerInfo('crypto').name}</option>
+        </select>
+      </div>
+      <p className="settings-note">Daily bars and live quotes for the crypto pairs on their own, from public market-data endpoints: no key needed.</p>
+      {error !== null && <p className="settings-error">{error}</p>}
+      {asking && <DataNoticeDialog title={DATA_NOTICE_TITLE} paragraphs={dataNoticeParagraphs('crypto')} onAgree={agree} onCancel={() => setAsking(false)} />}
+    </div>
   );
 }
 
@@ -547,6 +591,7 @@ export function DataSection(p: Props) {
       <h2>Data</h2>
       <p className="settings-note">What is collected, and which provider supplies it. Keys, plans and reserves are under Providers, above.</p>
       <PricesRow {...p} />
+      <CryptoPricesRow {...p} />
       {p.settings.artharaAddonEnabled && <IntradayRow {...p} />}
       <IntradayStoreRow {...p} />
       {fundamentals !== null && <FundamentalsRow {...p} view={fundamentals} />}

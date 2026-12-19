@@ -5,8 +5,9 @@ import { lastSessionDate, marketProvisionalDate } from '../ondemand/sessions';
 import { fullFetch } from './backfill';
 import { catchUpOne } from './catchup';
 import { CONCURRENCY } from './config';
-import { handleItemError, report } from './context';
+import { handleItemError, listsMarkets, report } from './context';
 import type { SyncCtx } from './context';
+import type { DataProvider } from '../providers/types';
 import { runPool } from './pool';
 
 const FOREIGN_MARKETS: readonly ForeignMarket[] = ['US', 'CC'];
@@ -43,6 +44,14 @@ async function syncOne(ctx: SyncCtx, view: SyncCtx, code: string): Promise<void>
   }
 }
 
+/** The provider that serves `market`: crypto's own when the run was given one, the run's provider for everything else. */
+const providerOf = (ctx: SyncCtx, market: ForeignMarket): DataProvider => (market === 'CC' && ctx.ccProvider !== undefined ? ctx.ccProvider : ctx.provider);
+
+/** Whether `market` can be asked for bars this run: the US needs a provider with the snapshot and market lists; crypto needs
+ * a provider that lists markets, or one of its own (which lists its pairs). */
+const canSync = (ctx: SyncCtx, market: ForeignMarket): boolean =>
+  (market === 'CC' && ctx.ccProvider !== undefined ? ctx.ccProvider.listMarketSymbols !== undefined : listsMarkets(ctx.provider));
+
 /**
  * Gives one market's universe its daily bars. The benchmark goes first, up to the market's last completed session; the members
  * are then asked only up to the benchmark's newest bar, so a holiday the session clock does not model (the benchmark has no bar
@@ -51,7 +60,7 @@ async function syncOne(ctx: SyncCtx, view: SyncCtx, code: string): Promise<void>
  */
 async function syncMarket(ctx: SyncCtx, market: ForeignMarket): Promise<void> {
   // The market's own clock decides which day is still forming; the run's shared sets and failure list stay shared.
-  const view: SyncCtx = { ...ctx, opts: { ...ctx.opts, provisional: (now) => marketProvisionalDate(market, now) } };
+  const view: SyncCtx = { ...ctx, provider: providerOf(ctx, market), opts: { ...ctx.opts, provisional: (now) => marketProvisionalDate(market, now) } };
   const session = lastSessionDate(market, ctx.now());
   const benchmark = BENCHMARK[market];
   const codes = universeCodes(ctx.db, market);
@@ -77,5 +86,5 @@ async function syncMarket(ctx: SyncCtx, market: ForeignMarket): Promise<void> {
  * `quota` error ends the run.
  */
 export async function syncForeignUniverses(ctx: SyncCtx): Promise<void> {
-  for (const market of FOREIGN_MARKETS) await syncMarket(ctx, market);
+  for (const market of FOREIGN_MARKETS) if (canSync(ctx, market)) await syncMarket(ctx, market);
 }

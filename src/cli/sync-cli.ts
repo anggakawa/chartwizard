@@ -1,4 +1,5 @@
-// Runs one sync from the command line: `npm run sync:cli -- [--provider ID] [--db FILE] [--log-dir DIR] [--codes A,B]`.
+// Runs one sync from the command line: `npm run sync:cli -- [--provider ID] [--cc-provider ID] [--db FILE] [--log-dir DIR] [--codes A,B]`.
+// `--cc-provider` picks the provider crypto (CC) codes download from (the app's `provider.CC` setting); the crypto pair needs no token.
 // The token comes only from the provider's environment variable (`EODHD_API_TOKEN` for EODHD) and is never printed. With
 // `ARTHARA_API_KEY` set and no --codes, an Arthara run follows the sync, on `arthara.sqlite` beside the --db file; when the database's
 // extra-data source is Invezgo, an Invezgo run follows instead, with `INVEZGO_API_KEY`.
@@ -56,10 +57,13 @@ async function main(): Promise<void> {
     const log = createLogger({ dir: args.logDir, secrets: [token, artharaKey, invezgoKey].filter(s => s !== ''), echo: true });
     // A stalled socket becomes an abort, which the provider retries as a network error.
     const fetchWithTimeout: FetchFn = (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    // The crypto market's own provider when asked for: the pair needs no key, so there is nothing to check.
+    const ccProvider = args.ccProvider === undefined ? undefined : createProvider(args.ccProvider, { token: '', fetch: fetchWithTimeout });
     const result = await runSync(
       {
         db,
         provider: createProvider(providerId, { token, fetch: fetchWithTimeout }),
+        ...(ccProvider === undefined ? {} : { ccProvider }),
         now: () => new Date(),
         log,
         flow: createIdxSummary({ fetch, userAgent: flowUserAgent('cli') }),

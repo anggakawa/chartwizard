@@ -4,6 +4,8 @@ import type { ProviderId } from '../shared/providers';
 export const KEYS = {
   /** The `ProviderId` syncs download from. */
   provider: 'provider.active',
+  /** The `ProviderId` crypto (CC) syncs download from; '' or unknown: the active provider. */
+  cryptoProvider: 'provider.CC',
   /** 'HH:MM' in WIB, 17:00 or later. */
   autoTime: 'sync.autoTime',
   /** JSON `Partial<EngineConfig>`. */

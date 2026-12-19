@@ -4,6 +4,7 @@ import { invalidateScans } from '../db/patterns';
 import { getSetting, setSetting } from '../db/settings';
 import { activeCodes, ensureTicker, setUniverse, UNIVERSE_TYPE } from '../db/tickers';
 import { MARKET_SYMBOLS_DAYS } from './config';
+import { listsMarkets } from './context';
 import type { SyncCtx } from './context';
 import { refreshSnapshot } from './snapshot';
 
@@ -88,6 +89,8 @@ function refreshCryptoUniverse(ctx: SyncCtx): void {
  */
 export async function refreshUniverses(ctx: SyncCtx): Promise<void> {
   ensureTicker(ctx.db, { code: BENCHMARK.US, name: 'S&P 500', type: 'INDEX', market: 'US' }, ctx.now().toISOString());
-  await refreshUsUniverse(ctx);
-  refreshCryptoUniverse(ctx);
+  // The US membership is picked from the provider's snapshot and market list; a provider without them (Yahoo) leaves it as it
+  // is, and crypto only applies when it has a provider to download from (the run's, or its own).
+  if (listsMarkets(ctx.provider)) await refreshUsUniverse(ctx);
+  if (listsMarkets(ctx.provider) || ctx.ccProvider !== undefined) refreshCryptoUniverse(ctx);
 }

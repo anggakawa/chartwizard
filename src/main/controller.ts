@@ -56,7 +56,7 @@ import { ProRequiredError } from './license/gate';
 import type { Log } from './log';
 import { createOnDemand } from './ondemand/fresh';
 import { evaluateOpenPaperTickers } from './paper/service';
-import { acceptNotice, getActiveProvider, isNoticeAccepted, setActiveProvider } from './provider-settings';
+import { acceptNotice, getActiveProvider, getCryptoProvider, isNoticeAccepted, setActiveProvider } from './provider-settings';
 import type { DataProvider, IntradayBars } from './providers/types';
 import { clearToken, loadToken, saveToken, type SafeStorageLike } from './secrets';
 import { KEYS } from './settings-keys';
@@ -377,6 +377,9 @@ export function createController(d: ControllerDeps): Controller {
 
   const activeProvider = (): ProviderId => getActiveProvider(db);
 
+  /** The provider crypto (CC) syncs download from: its own pick (`provider.CC`), or the active provider when none is set. */
+  const cryptoProviderId = (): ProviderId => getCryptoProvider(db) || activeProvider();
+
   /** `id`'s stored token, '' for a provider that needs none, or null when it needs one and none is stored. */
   function tokenFor(id: ProviderId): string | null {
     return needsToken(id) ? loadToken(db, d.safe, id) : '';
@@ -391,7 +394,11 @@ export function createController(d: ControllerDeps): Controller {
   /** One instance, so its hourly throttle and in-flight map outlast a single chart open. */
   const onDemand = createOnDemand({
     db, now: d.now, log,
-    provider() {
+    provider(market) {
+      if (market === 'CC') {
+        const ccId = cryptoProviderId();
+        if (ccId !== activeProvider()) return isNoticeAccepted(db, ccId) ? d.makeProvider(ccId, tokenFor(ccId) ?? '') : null;
+      }
       if (activeProvider() !== 'eodhd' || !isNoticeAccepted(db, 'eodhd')) return null;
       const token = tokenFor('eodhd');
       return token === null ? null : d.makeProvider('eodhd', token);
@@ -1266,9 +1273,12 @@ export function createController(d: ControllerDeps): Controller {
     push();
     runInFlight = true;
     const provider = d.makeProvider(id, token);
+    // Crypto may download from a provider of its own: only once its data notice is agreed to; until then the active provider serves CC.
+    const ccId = cryptoProviderId();
+    const ccProvider = ccId !== id && isNoticeAccepted(db, ccId) ? d.makeProvider(ccId, tokenFor(ccId) ?? '') : undefined;
     let r: SyncResult;
     try {
-      r = await runSync({ db, dbWorker: d.dbWorker, provider, now: d.now, log: d.log, onProgress: onSyncProgress, flow: d.makeFlow() }, { live });
+      r = await runSync({ db, dbWorker: d.dbWorker, provider, ...(ccProvider === undefined ? {} : { ccProvider }), now: d.now, log: d.log, onProgress: onSyncProgress, flow: d.makeFlow() }, { live });
     } finally {
       runInFlight = false;
     }

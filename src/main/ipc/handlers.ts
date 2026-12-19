@@ -45,7 +45,7 @@ import { isIntradaySource, isIntradayTf, isScanIntradayTf, type IntradayTf } fro
 import { isMarket, marketOf, type Market } from '../../shared/markets';
 import { isChartTf, type ChartPayload, type ChartRequest, type IdxInvoke, type LiveFocus, type McpView, type ReplaySessionRecord, type RestoreResult, type ScannerList, type ScannerRow, type SettingsView, type TickerItem } from '../../shared/ipc';
 import type { LicenseLink } from '../../shared/license';
-import { isProviderId } from '../../shared/providers';
+import { isMainProvider, isProviderId } from '../../shared/providers';
 import { screenerBrokers, withBrokerMetrics } from '../screener/broker-metrics';
 import { screenerFlow } from '../screener/flow-metrics';
 import { parseScreens, type Screen, type ScreenerPayload, type ScreenerRow, type SnapshotInfo } from '../../shared/screener';
@@ -84,7 +84,7 @@ import type { LicenseService } from '../license/service';
 import type { AddonStatus } from '../arthara-addon/status';
 import type { McpSnippets } from '../mcp/snippets';
 import { sameFile } from '../paths';
-import { acceptedNotices } from '../provider-settings';
+import { acceptedNotices, getCryptoProvider, setCryptoProvider } from '../provider-settings';
 import { loadToken, maskToken, type SafeStorageLike } from '../secrets';
 import {
   activatePaperBook, archivePaperBook, cancelPaperOrder, closePaperPosition, createPaperBook, evaluatePaperTicker,
@@ -477,6 +477,7 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
       hasToken: ctrl.hasToken(),
       tokenMask: maskToken(loadToken(db, d.safe, provider)),
       acceptedNotices: acceptedNotices(db),
+      cryptoProvider: getCryptoProvider(db),
       autoSyncTime: getSetting(db, KEYS.autoTime) ?? DEFAULT_AUTO_SYNC_TIME,
       engineOverrides: ctrl.engineOverrides(),
       watchlist: readWatchlist(db),
@@ -855,11 +856,17 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
     },
 
     async setProvider(id) {
-      if (!isProviderId(id)) throw new Error('Unknown data provider');
+      if (!isProviderId(id) || !isMainProvider(id)) throw new Error('Unknown data provider');
       const switched = id !== ctrl.provider();
       ctrl.setProvider(id);
       // As with a new token: a provider that is ready to download starts now rather than at the next auto-sync.
       if (switched && ctrl.hasToken()) void ctrl.syncNow();
+      return settings();
+    },
+
+    async setCryptoProvider(id) {
+      if (id !== '' && !isProviderId(id)) throw new Error('Unknown data provider');
+      setCryptoProvider(db, id);
       return settings();
     },
 

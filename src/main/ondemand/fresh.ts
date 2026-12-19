@@ -14,15 +14,18 @@ import { lastSessionDate, marketProvisionalDate } from './sessions';
 export const CHECK_TTL_MS = 3_600_000;
 /** How soon a code is tried again after a network or auth failure, which a reconnect or a fixed token can clear. */
 export const RETRY_MS = 120_000;
-/** The notice when US and crypto data cannot be fetched at all. */
-export const NEEDS_EODHD = 'US and crypto charts need the EODHD provider';
+/** The notice when US data cannot be fetched at all. */
+export const NEEDS_EODHD = 'US charts need the EODHD provider';
+/** The notice when crypto data cannot be fetched: no provider is set for it (no EODHD active, no crypto pick). */
+export const NEEDS_CRYPTO = 'Crypto charts need a price provider: EODHD, or Binance + OKX for crypto in Settings';
 
 export type OnDemandDeps = {
   db: Db;
   now: () => Date;
   log: Log;
-  /** The EODHD provider; null when the active provider is not EODHD, has no token, or its data notice is not accepted. */
-  provider: () => DataProvider | null;
+  /** The provider that serves `market` (the active one, or crypto's own pick); null when it is none, has no token, or its data
+   * notice is not accepted. */
+  provider: (market: ForeignMarket) => DataProvider | null;
 };
 
 export type OnDemand = {
@@ -70,8 +73,8 @@ export function createOnDemand(d: OnDemandDeps): OnDemand {
       // Before the due check: the running attempt has already recorded when the code is next due.
       const pending = running.get(code);
       if (pending !== undefined) return pending;
-      const provider = d.provider();
-      if (provider === null) return Promise.resolve(NEEDS_EODHD);
+      const provider = d.provider(market);
+      if (provider === null) return Promise.resolve(market === 'CC' ? NEEDS_CRYPTO : NEEDS_EODHD);
       const now = d.now().getTime();
       const due = dueAt.get(code);
       if (due !== undefined && now < due) return Promise.resolve(notices.get(code) ?? null);

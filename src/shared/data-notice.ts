@@ -10,6 +10,14 @@ export const DATA_NOTICE_TITLE = 'Where your market data comes from';
 /** The notice's paragraphs for `id`, in order. */
 export function dataNoticeParagraphs(id: ProviderId): string[] {
   const { name } = providerInfo(id);
+  if (id === 'crypto') {
+    return [
+      'Chartwizard downloads crypto prices from the public market-data endpoints of Binance and OKX straight to this PC, on your '
+        + 'behalf. No account or API key is needed, and you are responsible for using that data within their terms.',
+      'Chartwizard does not sell or resell market data, and is not affiliated with, endorsed by or sponsored by Binance or OKX.',
+      "A Pro licence pays for Chartwizard's analysis features. It does not buy, include or guarantee any market data.",
+    ];
+  }
   const lines = [
     `Chartwizard downloads market data from ${name} straight to this PC, on your behalf, under your own agreement with ${name}. `
       + `You are responsible for using that data within ${name}'s terms.`,

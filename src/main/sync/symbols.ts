@@ -4,6 +4,7 @@ import { getSetting, setSetting } from '../db/settings';
 import { requireFullFetch } from '../db/sync-state';
 import { ensureIndexTicker, universeCodes, upsertSymbols } from '../db/tickers';
 import { ProviderError } from '../providers/types';
+import type { DataProvider } from '../providers/types';
 import { MARKET_SYMBOLS_DAYS } from './config';
 import type { SyncCtx } from './context';
 
@@ -43,8 +44,13 @@ export async function refreshSymbols(ctx: SyncCtx): Promise<string[]> {
  */
 export async function refreshMarketSymbols(ctx: SyncCtx): Promise<void> {
   const { db, provider } = ctx;
-  if (provider.listMarketSymbols === undefined) return;
+  /** The provider that lists `market`: crypto has one of its own when the run was given it. */
+  const lister = (market: ForeignMarket): DataProvider | null => {
+    const p = market === 'CC' && ctx.ccProvider !== undefined ? ctx.ccProvider : provider;
+    return p.listMarketSymbols === undefined ? null : p;
+  };
   const due = FOREIGN_MARKETS.filter((market) => {
+    if (lister(market) === null) return false;
     const stored = getSetting(db, marketSymbolsKey(market));
     const at = stored === null ? NaN : Date.parse(stored);
     return !(Number.isFinite(at) && ctx.now().getTime() - at < MARKET_SYMBOLS_DAYS * DAY_MS);
@@ -52,7 +58,7 @@ export async function refreshMarketSymbols(ctx: SyncCtx): Promise<void> {
   await Promise.all(due.map(async (market) => {
     const key = marketSymbolsKey(market);
     try {
-      const symbols = await provider.listMarketSymbols!(market);
+      const symbols = await lister(market)!.listMarketSymbols!(market);
       const atIso = ctx.now().toISOString();
       db.transaction(() => {
         const r = upsertSymbols(db, symbols, atIso, market);

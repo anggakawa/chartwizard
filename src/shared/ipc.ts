@@ -92,6 +92,8 @@ export type ScannerList = { rows: ScannerRow[]; hidden: number; scan: IntradaySc
 /** `hasToken` and `tokenMask` describe `provider`'s token. `acceptedNotices`: the providers whose data notice the user agreed to. */
 export type SettingsView = {
   provider: ProviderId; hasToken: boolean; tokenMask: string | null; acceptedNotices: ProviderId[]; autoSyncTime: string; engineOverrides: Partial<EngineConfig>;
+  /** Where crypto (CC) prices download from; '' means the active provider. */
+  cryptoProvider: ProviderId | '';
   watchlist: string[]; appVersion: string; sectorMinValue: SectorMinValue; sectorLevel: SectorLevel;
   /** Foreign flow's switch and how much of it is stored. */
   flow: FlowView;
@@ -264,6 +266,8 @@ export interface IdxApi {
   listStrategyTrades(request: StrategyRequest, group: BacktestGroup): Promise<StrategyTrades | null>;
   getSettings(): Promise<SettingsView>;
   setProvider(id: ProviderId): Promise<SettingsView>;
+  /** The crypto (CC) provider pick: a provider id, or '' for the active provider. */
+  setCryptoProvider(id: ProviderId | ''): Promise<SettingsView>;
   /** Records the user's agreement to `id`'s data notice; for the active provider it also starts a sync when one can run. */
   acceptDataNotice(id: ProviderId): Promise<SettingsView>;
   saveToken(token: string): Promise<SettingsView>;
@@ -424,7 +428,7 @@ export const INVOKE_CHANNELS = {
   listSectors: 'sectors:list', setSectorMinValue: 'settings:set-sector-min-value', setSectorLevel: 'settings:set-sector-level',
   getBacktestStats: 'backtest:stats', listBacktestSignals: 'backtest:signals', getBacktestSummary: 'backtest:summary',
   runStrategy: 'backtest:strategy', listStrategyTrades: 'backtest:strategy-trades',
-  getSettings: 'settings:get', setProvider: 'settings:set-provider', acceptDataNotice: 'settings:accept-data-notice', saveToken: 'settings:save-token', clearToken: 'settings:clear-token',
+  getSettings: 'settings:get', setProvider: 'settings:set-provider', setCryptoProvider: 'settings:set-crypto-provider', acceptDataNotice: 'settings:accept-data-notice', saveToken: 'settings:save-token', clearToken: 'settings:clear-token',
   setAutoSyncTime: 'settings:set-auto-sync-time', setEngineOverrides: 'settings:set-engine-overrides',
   setWatchlist: 'settings:set-watchlist', rebuildPatternCache: 'patterns:rebuild', syncNow: 'sync:now',
   backupDb: 'db:backup', restoreDb: 'db:restore', getNotices: 'about:notices', getStatus: 'status:get',

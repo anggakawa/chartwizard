@@ -1,7 +1,7 @@
 // The kinds of data the app collects and which provider can supply each
 // (docs/superpowers/specs/2026-11-22-data-sources-settings-design.md §4.1). The only place that says which provider Settings offers where.
 import { EXTRA_SOURCE_NAMES, EXTRA_SOURCES } from './invezgo';
-import { PROVIDERS, providerInfo } from './providers';
+import { CRYPTO_PROVIDER, PROVIDERS, providerInfo } from './providers';
 
 export type DataKind = 'prices' | 'fundamentals' | 'flowEstimate' | 'brokers' | 'orderflow';
 export type DataProviderId = 'eodhd' | 'yahoo' | 'idx' | 'arthara' | 'invezgo' | 'artharaAddon';
@@ -22,7 +22,8 @@ export const DATA_PROVIDERS: readonly DataProvider[] = [
 export type DataKindInfo = { id: DataKind; label: string; providers: readonly DataProviderId[]; canBeOff: boolean; followsPrices: boolean };
 
 export const DATA_KINDS: readonly DataKindInfo[] = [
-  { id: 'prices', label: 'Prices', providers: PROVIDERS.map(p => p.id), canBeOff: false, followsPrices: false },
+  // The crypto pair's provider has its own pick for the CC market (setting `provider.CC`), so it is not one of Prices'.
+  { id: 'prices', label: 'Prices', providers: PROVIDERS.flatMap(p => (p.id === CRYPTO_PROVIDER ? [] : [p.id])), canBeOff: false, followsPrices: false },
   { id: 'fundamentals', label: 'Fundamentals and sectors', providers: ['arthara'], canBeOff: false, followsPrices: true },
   { id: 'flowEstimate', label: 'Foreign flow (estimated)', providers: ['idx'], canBeOff: true, followsPrices: false },
   { id: 'brokers', label: 'Broker summary and exact foreign flow', providers: [...EXTRA_SOURCES], canBeOff: false, followsPrices: false },

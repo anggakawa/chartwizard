@@ -413,7 +413,7 @@ it('the traded-value map is computed once per sync run, and again when that run 
 });
 it('settings round-trip: masked token, validated auto-sync time, normalised watchlist', async () => {
   const h = setup();
-  expect(await h.getSettings()).toEqual({ provider: 'eodhd', hasToken: true, tokenMask: '••••••••T123', acceptedNotices: ['eodhd', 'yahoo'], autoSyncTime: '17:00', engineOverrides: {}, watchlist: [], appVersion: '0.1.0', sectorMinValue: 1e9, sectorLevel: 'sector', flow: { enabled: false, stored: 0, wanted: 0, through: null, lastAttempt: null }, arthara: null, extraSource: 'arthara', artharaAddonEnabled: false, intradaySource: 'yahoo', intradayStore: { enabled: false, available: false, refusal: 'The intraday store could not be opened; see the log.', stocks: 0, firstDay: null, firstDays: { '5m': null, '1h': null }, bytes: 0, source: null, lastRun: null }, invezgo: null, orderflow: null, fundamentals: null });
+  expect(await h.getSettings()).toEqual({ provider: 'eodhd', hasToken: true, tokenMask: '••••••••T123', acceptedNotices: ['eodhd', 'yahoo'], cryptoProvider: '', autoSyncTime: '17:00', engineOverrides: {}, watchlist: [], appVersion: '0.1.0', sectorMinValue: 1e9, sectorLevel: 'sector', flow: { enabled: false, stored: 0, wanted: 0, through: null, lastAttempt: null }, arthara: null, extraSource: 'arthara', artharaAddonEnabled: false, intradaySource: 'yahoo', intradayStore: { enabled: false, available: false, refusal: 'The intraday store could not be opened; see the log.', stocks: 0, firstDay: null, firstDays: { '5m': null, '1h': null }, bytes: 0, source: null, lastRun: null }, invezgo: null, orderflow: null, fundamentals: null });
   expect((await h.setAutoSyncTime('18:30')).autoSyncTime).toBe('18:30');
   await expect(h.setAutoSyncTime('6pm')).rejects.toThrow('Auto-sync time must be HH:MM (24-hour, WIB)');
   await expect(h.setAutoSyncTime(1830 as never)).rejects.toThrow('Auto-sync time must be HH:MM (24-hour, WIB)');
@@ -425,6 +425,14 @@ it('settings round-trip: masked token, validated auto-sync time, normalised watc
   await expect(h.setWatchlist(['BBCA', 7 as never])).rejects.toThrow('Watchlist must be a list of ticker codes');
   expect((await h.getSettings()).watchlist).toEqual(['BBCA', 'TLKM']);
   expect(await h.clearToken()).toMatchObject({ hasToken: false, tokenMask: null });
+});
+
+it('the crypto prices pick is its own setting, and the crypto pair never becomes the main provider', async () => {
+  const h = setup();
+  expect((await h.setCryptoProvider('crypto')).cryptoProvider).toBe('crypto');
+  expect((await h.setCryptoProvider('')).cryptoProvider).toBe('');
+  await expect(h.setCryptoProvider('acme' as never)).rejects.toThrow('Unknown data provider');
+  await expect(h.setProvider('crypto')).rejects.toThrow('Unknown data provider');
 });
 it('a hand-edited watchlist row reads as an empty list instead of failing the settings', async () => {
   const h = setup();

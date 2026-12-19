@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { DATA_KINDS, DATA_PROVIDERS, dataKind, dataProvider } from '../../src/shared/data-sources';
 import { EXTRA_SOURCES } from '../../src/shared/invezgo';
-import { PROVIDERS } from '../../src/shared/providers';
+import { CRYPTO_PROVIDER, PROVIDERS } from '../../src/shared/providers';
 
 it('offers each kind of data only providers that exist', () => {
   const ids = DATA_PROVIDERS.map(p => p.id);
@@ -20,7 +20,7 @@ it('lists the five kinds with their providers', () => {
 });
 
 it('takes the price providers and the extra sources from their own tables', () => {
-  expect(DATA_KINDS[0].providers).toEqual(PROVIDERS.map(p => p.id));
+  expect(DATA_KINDS[0].providers).toEqual(PROVIDERS.flatMap(p => (p.id === CRYPTO_PROVIDER ? [] : [p.id])));
   expect(DATA_KINDS[3].providers).toEqual([...EXTRA_SOURCES]);
   expect(dataProvider('invezgo')).toEqual({ id: 'invezgo', name: 'Invezgo', needsKey: true, charges: true });
   expect(dataProvider('yahoo')).toMatchObject({ name: 'Yahoo Finance', needsKey: false, charges: false });

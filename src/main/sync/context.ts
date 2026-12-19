@@ -23,6 +23,8 @@ export type SyncDeps = {
   /** Optional dedicated DB/Sync worker to offload heavy SQLite bar writes off the main process. */
   dbWorker?: DbWorkerClient;
   provider: DataProvider;
+  /** The provider crypto (CC) codes download from when it is not `provider`: `provider` then serves everything else. */
+  ccProvider?: DataProvider;
   now: () => Date;
   log: Log;
   onProgress?: (p: SyncProgress) => void;
@@ -64,6 +66,14 @@ export type SyncCtx = SyncDeps & {
   flowNote: string | null;
 };
 
+/** Whether `p` lists its markets' symbols and has the snapshot: what picking the US universe from it needs. */
+export const listsMarkets = (p: DataProvider): boolean => p.companySnapshot !== undefined && p.listMarketSymbols !== undefined;
+
+/** API calls charged so far across the run's providers: the main one, and the crypto one when it has a provider of its own. */
+export function callsUsed(ctx: Pick<SyncDeps, 'provider' | 'ccProvider'>): number {
+  return ctx.provider.callsUsed + (ctx.ccProvider?.callsUsed ?? 0);
+}
+
 export function createCtx(deps: SyncDeps, opts: SyncOptions = {}): SyncCtx {
   return {
     ...deps,
@@ -73,14 +83,14 @@ export function createCtx(deps: SyncDeps, opts: SyncOptions = {}): SyncCtx {
     failed: new Set(),
     failures: [],
     dormant: [],
-    callsAtStart: deps.provider.callsUsed,
+    callsAtStart: callsUsed(deps),
     live: null,
     flowNote: null,
   };
 }
 
 export function report(ctx: SyncCtx, phase: SyncPhase, done: number, total: number): void {
-  ctx.onProgress?.({ phase, done, total, apiCalls: ctx.provider.callsUsed - ctx.callsAtStart });
+  ctx.onProgress?.({ phase, done, total, apiCalls: callsUsed(ctx) - ctx.callsAtStart });
 }
 
 /**
