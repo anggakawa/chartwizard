@@ -60,7 +60,7 @@ describe('the reading', () => {
     expect(pushed[0][0]).toMatchObject({ code: 'BUAT', pressure: 50 });
     pass(60);
     expect(pushed).toHaveLength(2);
-    expect(pushed[1][0].minutes[0]).toEqual({ t: 202612150910, p: 50, s: 60 });
+    expect(pushed[1][0].minutes[0]).toEqual({ t: 202612150910, p: 50, s: 60, micro: 17.18 });
   });
   it('an add-on book stands while the stream is connected, and is dropped when it is not', () => {
     w.books([book(300, 100)]);
@@ -84,9 +84,44 @@ describe('the reading', () => {
     w.removed(['BUAT']);
     pass(60);
     expect(w.readings()).toEqual([]);
-    expect(saved).toEqual([{ code: 'BUAT', t: 202612150910, p: 50, s: 10, addon: true }]);
+    expect(saved).toEqual([{ code: 'BUAT', t: 202612150910, p: 50, s: 10, addon: true, micro: 17.18 }]);
     w.books([book(0, 0)]);
     expect(w.readings()).toEqual([]);
+  });
+});
+
+describe('the microprice premium and OFI of a minute', () => {
+  /** A book at 1450/1451: its levels sit inside the OFI band of the mid (15 bps), which the 145/146 one does not. */
+  const tight = (bidLot: number, offerLot: number): LiveOrderbook => ({
+    code: 'BUAT', ts: now, source: 'arthara',
+    bids: [{ price: 1450, lot: bidLot, freq: 1, pct: null }], offers: [{ price: 1451, lot: offerLot, freq: 1, pct: null }],
+  } as LiveOrderbook);
+
+  it('averages each over the minute by the time its books stood, skipping the books that cannot give one', () => {
+    w.books([tight(300, 100)]);
+    pass(30);
+    w.books([tight(400, 100)]);
+    pass(30);
+    expect(saved).toEqual([{ code: 'BUAT', t: 202612150910, p: 55, s: 60, addon: true, micro: 1.9, ofi: 100 }]);
+  });
+
+  it('has no OFI for the first book, and none again after the book was dropped', () => {
+    w.books([tight(300, 100)]);
+    pass(5);
+    w.removed(['BUAT']);
+    w.books([tight(300, 100)]);
+    pass(55);
+    w.stop();
+    expect(saved).toEqual([{ code: 'BUAT', t: 202612150910, p: 50, s: 60, addon: true, micro: 1.72 }]);
+  });
+
+  it('leaves out the field of a book whose best level holds no lots', () => {
+    w.books([book(0, 100)]);
+    pass(60);
+    const row = saved[0];
+    expect(row).toEqual({ code: 'BUAT', t: 202612150910, p: -100, s: 60, addon: true });
+    expect('micro' in row).toBe(false);
+    expect('ofi' in row).toBe(false);
   });
 });
 
@@ -95,16 +130,16 @@ describe('the stored minutes', () => {
     now += 30_000;
     w.books([book(300, 100)]);
     pass(40);
-    expect(saved).toEqual([{ code: 'BUAT', t: 202612150910, p: 50, s: 30, addon: true }]);
+    expect(saved).toEqual([{ code: 'BUAT', t: 202612150910, p: 50, s: 30, addon: true, micro: 17.18 }]);
     w.books([book(0, 100)]);
     pass(50);
-    expect(saved[1]).toEqual({ code: 'BUAT', t: 202612150911, p: -75, s: 60, addon: true });
+    expect(saved[1]).toEqual({ code: 'BUAT', t: 202612150911, p: -75, s: 60, addon: true, micro: 17.18, ofi: 0 });
   });
   it('stores the minute in progress when it stops', () => {
     w.books([book(300, 100)]);
     pass(12);
     w.stop();
-    expect(saved).toEqual([{ code: 'BUAT', t: 202612150910, p: 50, s: 12, addon: true }]);
+    expect(saved).toEqual([{ code: 'BUAT', t: 202612150910, p: 50, s: 12, addon: true, micro: 17.18 }]);
     expect(tick).toBeNull();
   });
   it('counts nothing outside continuous trading, nor a book of another day', () => {

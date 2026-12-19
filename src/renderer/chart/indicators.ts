@@ -6,7 +6,7 @@ import type { Time } from 'lightweight-charts';
 import type { ChartFlow } from '../../shared/foreign-flow';
 import type { ChartOrderflow } from '../../shared/orderflow';
 import type { ChartBook } from '../../shared/book-pressure';
-import { pressureValues, shownWalls } from './book-indicators';
+import { impactPrices, microValues, ofiValues, pressureValues, shownWalls } from './book-indicators';
 import {
   DELTA_STYLES, deltaInfo, deltaSeries, flowProfile, orderflowNote, ORDERFLOW_NOTES, profileInfo, tradeMarks, tradesInfo, type FlowProfile,
   type TradeMark, withCredit,
@@ -1118,6 +1118,49 @@ export const INDICATORS: readonly IndicatorDef[] = [
         label: w.lot === null ? w.name : `${w.name} ${w.lot.toLocaleString('en-US')} lots`, kind: 'level', width: 2, color: w.side === 'bid' ? C.green : C.red,
         values: bars.map((_, i) => (w.price !== null && i >= start ? w.price : NaN)),
       }));
+      return { lines, ...(info === undefined ? {} : { info }), ...(note === undefined ? {} : { note }) };
+    },
+  },
+  {
+    id: 'bookMicroprice', name: 'Microprice Premium', short: 'Microprice', category: 'Volume', placement: 'pane', format: 'number',
+    description: 'The best bid and the best offer weighted by the lots waiting opposite each, against the midpoint between them, in basis '
+      + 'points: positive when buyers wait heavier at the touch. Averaged per bar from the minutes the app followed the stock. Intraday IDX charts.',
+    params: [],
+    compute: (bars, _p, data) => {
+      const { values, note, info } = microValues(bars, data?.book);
+      return {
+        lines: [{ label: 'Microprice', values, color: C.green, kind: 'histogram', colors: values.map(v => (v >= 0 ? C.green : C.red)) }], levels: [0],
+        ...(info === undefined ? {} : { info }), ...(note === undefined ? {} : { note }),
+      };
+    },
+  },
+  {
+    id: 'bookOfi', name: 'Book OFI', short: 'Book OFI', category: 'Volume', placement: 'pane', format: 'number',
+    description: 'Passive order-flow imbalance near the touch, in lots: the bid lots added less the offer lots added inside 15 bps of the mid '
+      + 'since the book before, averaged per bar. Positive: buyers are stacking; negative: sellers. Intraday IDX charts.',
+    params: [],
+    compute: (bars, _p, data) => {
+      const { values, note, info } = ofiValues(bars, data?.book);
+      return {
+        lines: [{ label: 'OFI', values, color: C.green, kind: 'histogram', colors: values.map(v => (v >= 0 ? C.green : C.red)) }], levels: [0],
+        ...(info === undefined ? {} : { info }), ...(note === undefined ? {} : { note }),
+      };
+    },
+  },
+  {
+    id: 'bookImpact', name: 'Book Impact', short: 'Book impact', category: 'Volume', placement: 'price', format: 'price',
+    description: 'The average price to buy and to sell a notional of rupiah in the live order book now: the further a line sits from the mid, '
+      + 'the thinner the book. Drawn only for the last bars, from the book that stands now.',
+    params: [num('notional', 'Notional (Rp)', 10_000_000, 100_000, 10_000_000_000, 100_000)],
+    compute: (bars, p, data) => {
+      const { buy, sell, note, info } = impactPrices(data?.book, P(p, 'notional'));
+      // Like the walls, the lines start a little before the last bar: the live book says nothing about earlier ones.
+      const start = Math.max(0, bars.length - WALL_BARS);
+      const values = (price: number | null) => bars.map((_, i) => (price !== null && i >= start ? price : NaN));
+      const lines: IndicatorLine[] = [
+        { label: 'Buy', kind: 'level', width: 2, color: C.red, values: values(buy) },
+        { label: 'Sell', kind: 'level', width: 2, color: C.green, values: values(sell) },
+      ];
       return { lines, ...(info === undefined ? {} : { info }), ...(note === undefined ? {} : { note }) };
     },
   },

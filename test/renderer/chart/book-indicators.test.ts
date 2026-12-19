@@ -51,6 +51,52 @@ describe('Book Walls', () => {
   });
 });
 
+describe('Microprice Premium', () => {
+  it('draws the minute premium per bar, green above zero and red below', () => {
+    const out = run('bookMicroprice', ok({ minutes: [{ t: 202612150901, p: 40, s: 60, micro: 3 }, { t: 202612150911, p: -20, s: 30, micro: -1.5 }] }));
+    expect(out.lines[0].values).toEqual([3, NaN, -1.5]);
+    expect(out.levels).toEqual([0]);
+    expect(out.lines[0].colors![0]).not.toBe(out.lines[0].colors![2]);
+    expect(out.note).toBeUndefined();
+  });
+  it('says why it is empty', () => {
+    expect(run('bookMicroprice', undefined).note).toBe(BOOK_NOTES.noData);
+    expect(run('bookMicroprice', { state: 'notIdx' }).note).toBe(BOOK_NOTES.notIdx);
+    expect(run('bookMicroprice', ok({ barSec: null })).note).toBe(BOOK_NOTES.notIntraday);
+    expect(run('bookMicroprice', ok()).note).toBe(BOOK_NOTES.noMinutes);
+  });
+});
+
+describe('Book OFI', () => {
+  it('draws the minute imbalance per bar', () => {
+    const out = run('bookOfi', ok({ minutes: [{ t: 202612150901, p: 40, s: 60, ofi: 120 }, { t: 202612150911, p: -20, s: 30, ofi: -30 }] }));
+    expect(out.lines[0].values).toEqual([120, NaN, -30]);
+    expect(out.levels).toEqual([0]);
+    expect(out.lines[0].colors![0]).not.toBe(out.lines[0].colors![2]);
+  });
+  it('says why it is empty when no minute has an OFI sample', () => {
+    expect(run('bookOfi', ok({ minutes: [{ t: 202612150901, p: 40, s: 60 }] })).note).toBe(BOOK_NOTES.noMinutes);
+  });
+});
+
+describe('Book Impact', () => {
+  const def = indicatorDef('bookImpact')!;
+  const at = (notional: number, book: ChartBook | undefined) => def.compute(bars, { ...defaultParams(def), notional }, { flow: { state: 'off' }, ...(book === undefined ? {} : { book }) });
+  it('draws the VWAP buy and sell prices of the live book on the last bars', () => {
+    const out = at(1_000_000, ok({ live: WALLED }));
+    expect(out.lines.map(l => [l.label, l.kind])).toEqual([['Buy', 'level'], ['Sell', 'level']]);
+    expect(out.lines.map(l => l.values.length)).toEqual([3, 3]);
+    expect(out.lines[0].values[2]).toBeCloseTo(146, 6);
+    expect(out.lines[1].values[2]).toBeCloseTo(145, 6);
+    expect(out.note).toBeUndefined();
+  });
+  it('says why it cannot draw', () => {
+    expect(at(10_000_000, ok()).note).toBe(BOOK_NOTES.noLive);
+    expect(at(10_000_000, ok({ live: { bids: lots(145, -1, [1]), offers: lots(146, 1, [1]) } })).note).toBe(BOOK_NOTES.noDepth);
+    expect(at(1_000_000, { state: 'notIdx' }).note).toBe(BOOK_NOTES.notIdx);
+  });
+});
+
 describe('withLiveBook', () => {
   const payload = (book?: ChartBook) => ({ code: 'BUAT', bars, ...(book ? { book } : {}) }) as unknown as ChartPayload;
   const live = { code: 'BUAT', ts: 0, source: 'arthara', ...WALLED } as unknown as LiveOrderbook;

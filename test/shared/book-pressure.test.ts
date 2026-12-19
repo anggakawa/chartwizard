@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  barPressure, bookPressure, bookWalls, continuousTrading, mergeMinutes, top3BidShare, type BookSides,
+  barAverage, barPressure, bookOfi, bookPressure, bookWalls, continuousTrading, mergeMinutes, microprice, micropriceBps, priceForNotional,
+  top3BidShare, type BookMinute, type BookSides,
 } from '../../src/shared/book-pressure';
 
 const side = (from: number, step: number, lots: number[]) => lots.map((lot, i) => ({ price: from + step * i, lot }));
@@ -73,4 +74,81 @@ it('mergeMinutes keeps the reading that saw more of a minute, oldest first', () 
   const a = [{ t: 1, p: 10, s: 60 }, { t: 2, p: 10, s: 20 }];
   expect(mergeMinutes(a, [{ t: 2, p: 30, s: 45 }, { t: 3, p: 5, s: 1 }])).toEqual([{ t: 1, p: 10, s: 60 }, { t: 2, p: 30, s: 45 }, { t: 3, p: 5, s: 1 }]);
   expect(mergeMinutes(a, [])).toBe(a);
+});
+
+describe('microprice', () => {
+  it('weights each best level by the lots waiting opposite it', () => {
+    expect(microprice(book([300], [100]))).toBeCloseTo((145 * 100 + 146 * 300) / 400, 9);
+    expect(microprice(book([100], [300]))).toBeCloseTo((145 * 300 + 146 * 100) / 400, 9);
+    expect(microprice(book([100], [100]))).toBe(145.5);
+  });
+  it('is null unless both best levels hold lots, and does not care how the levels arrived', () => {
+    expect(microprice({ bids: [], offers: side(146, 1, [100]) })).toBeNull();
+    expect(microprice(book([0], [100]))).toBeNull();
+    const b = book([300, 5], [100, 7]);
+    expect(microprice({ bids: [...b.bids].reverse(), offers: [...b.offers].reverse() })).toBe(microprice(b));
+  });
+});
+
+describe('micropriceBps', () => {
+  it('is the microprice premium over the mid, in basis points', () => {
+    expect(micropriceBps(book([300], [100]))).toBeCloseTo((0.25 * 10_000) / 145.5, 9);
+    expect(micropriceBps(book([100], [100]))).toBe(0);
+    expect(micropriceBps(book([], [100]))).toBeNull();
+  });
+});
+
+describe('bookOfi', () => {
+  /** Levels written plainly: [[price, lot], ...], best first. */
+  const lv = (xs: [number, number][]) => xs.map(([price, lot]) => ({ price, lot }));
+  const b = (bids: [number, number][], offers: [number, number][]): BookSides => ({ bids: lv(bids), offers: lv(offers) });
+
+  it('counts bid lots added positive and offer lots added negative', () => {
+    const prev = b([[1000, 100]], [[1001, 100]]);
+    expect(bookOfi(prev, b([[1000, 130]], [[1001, 100]]))).toBe(30);
+    expect(bookOfi(prev, b([[1000, 100]], [[1001, 140]]))).toBe(-40);
+    expect(bookOfi(prev, b([[1000, 150]], [[1001, 120]]))).toBe(30);
+  });
+
+  it('counts only levels within the band of the mid', () => {
+    // The mid is 1000.5: 999 and 1002 sit 15 bps from it, inside the default band; 998 and 1003 sit 25 bps away, outside it.
+    const prev = b([[1000, 100], [999, 50], [998, 50]], [[1001, 100], [1002, 50], [1003, 50]]);
+    expect(bookOfi(prev, b([[1000, 100], [999, 80], [998, 50]], [[1001, 100], [1002, 50], [1003, 50]]))).toBe(30);
+    expect(bookOfi(prev, b([[1000, 100], [999, 50], [998, 80]], [[1001, 100], [1002, 50], [1003, 50]]))).toBe(0);
+    expect(bookOfi(prev, b([[1000, 100], [999, 50], [998, 50]], [[1001, 100], [1002, 50], [1003, 90]]), 30)).toBe(-40);
+  });
+
+  it('is null when either book lacks a side', () => {
+    const full = b([[1000, 100]], [[1001, 100]]);
+    expect(bookOfi(b([], [[1001, 100]]), full)).toBeNull();
+    expect(bookOfi(full, b([[1000, 100]], []))).toBeNull();
+  });
+});
+
+describe('priceForNotional', () => {
+  const two = { bids: [{ price: 1000, lot: 5 }, { price: 999, lot: 5 }], offers: [{ price: 1000, lot: 5 }, { price: 1001, lot: 5 }] };
+  it('walks the offers from the best for a buy, the bids for a sell', () => {
+    // Buying 800,300 fills 5 lots at 1000 (500,000) then 300 shares at 1001 (300,300): 800 shares in all.
+    expect(priceForNotional(two, 'buy', 800_300)).toBeCloseTo(1000.375, 9);
+    // Selling 999,500 fills 5 lots at 1000 (500,000) then 500 shares at 999 (499,500): 1,000 shares in all.
+    expect(priceForNotional(two, 'sell', 999_500)).toBeCloseTo(999.5, 9);
+  });
+  it('fills the last level only in part, and is null when the side cannot hold the notional', () => {
+    expect(priceForNotional(two, 'buy', 250_000)).toBe(1000);
+    expect(priceForNotional(two, 'buy', 2_000_000)).toBeNull();
+    expect(priceForNotional({ bids: [], offers: two.offers }, 'sell', 1000)).toBeNull();
+    expect(priceForNotional(two, 'buy', 0)).toBeNull();
+    expect(priceForNotional(two, 'buy', -1)).toBeNull();
+  });
+});
+
+it('barAverage reads any minute field and skips the minutes that lack it', () => {
+  const bars = [900, 905].map(x => ({ t: 202612150000 + x }));
+  const minutes: BookMinute[] = [
+    { t: 202612150900, p: 40, s: 60, micro: 10 },
+    { t: 202612150904, p: 20, s: 30 },
+    { t: 202612150905, p: 50, s: 60, micro: 30 },
+  ];
+  expect(barAverage(bars, minutes, 300, m => m.micro)).toEqual([10, 30]);
+  expect(barAverage(bars, minutes, 300, m => m.p)).toEqual([(40 * 60 + 20 * 30) / 90, 50]);
 });

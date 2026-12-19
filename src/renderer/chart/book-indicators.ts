@@ -1,6 +1,6 @@
-// What the two order book indicators draw from a chart's `ChartBook`, and the live book laid over a loaded chart. Pure.
+// What the order book indicators draw from a chart's `ChartBook`, and the live book laid over a loaded chart. Pure.
 import { ADDON_ATTRIBUTION } from '../../shared/arthara-addon';
-import { barPressure, bookWalls, mergeMinutes, WALLS_PER_SIDE, type BookEntry, type ChartBook } from '../../shared/book-pressure';
+import { barAverage, bookWalls, mergeMinutes, priceForNotional, WALLS_PER_SIDE, type BookEntry, type BookMinute, type ChartBook } from '../../shared/book-pressure';
 import type { ChartPayload } from '../../shared/ipc';
 import type { LiveOrderbook } from '../../shared/live-feed';
 
@@ -12,18 +12,34 @@ export const BOOK_NOTES = {
   noMinutes: 'No order book stored for these bars. It is stored while the app follows the stock: open its chart or add it to the watchlist.',
   noLive: 'No live order book for this stock now.',
   noWalls: 'No unusually large orders waiting now.',
+  noDepth: 'Not enough resting lots in the live book for that size.',
 } as const;
 
 type Said = { note?: string; info?: string };
 const credit = (book: ChartBook | undefined): Said => (book?.state === 'ok' && book.arthara ? { info: ADDON_ATTRIBUTION } : {});
 
-export function pressureValues(bars: readonly { t: number }[], book: ChartBook | undefined): Said & { values: number[] } {
+/** One minute field drawn a bar at a time, or why there is none. */
+function fieldValues(bars: readonly { t: number }[], book: ChartBook | undefined, pick: (m: BookMinute) => number | undefined): Said & { values: number[] } {
   const none = (note: string) => ({ values: bars.map(() => NaN), note });
   if (book === undefined) return none(BOOK_NOTES.noData);
   if (book.state !== 'ok') return none(BOOK_NOTES.notIdx);
   if (book.barSec === null) return none(BOOK_NOTES.notIntraday);
-  const values = barPressure(bars, book.minutes, book.barSec);
+  const values = barAverage(bars, book.minutes, book.barSec, pick);
   return values.every(Number.isNaN) ? none(BOOK_NOTES.noMinutes) : { values, ...credit(book) };
+}
+
+export function pressureValues(bars: readonly { t: number }[], book: ChartBook | undefined): Said & { values: number[] } {
+  return fieldValues(bars, book, m => m.p);
+}
+
+/** The microprice premium per bar, in bps. */
+export function microValues(bars: readonly { t: number }[], book: ChartBook | undefined): Said & { values: number[] } {
+  return fieldValues(bars, book, m => m.micro);
+}
+
+/** The passive order-flow imbalance per bar, in lots. */
+export function ofiValues(bars: readonly { t: number }[], book: ChartBook | undefined): Said & { values: number[] } {
+  return fieldValues(bars, book, m => m.ofi);
 }
 
 /** A wall's place in the list, filled or not: the places are fixed, so each keeps the style the user gave it. */
@@ -38,6 +54,17 @@ export function shownWalls(book: ChartBook | undefined, times: number): Said & {
   const note = book === undefined ? BOOK_NOTES.noData : book.state !== 'ok' ? BOOK_NOTES.notIdx : live === undefined ? BOOK_NOTES.noLive
     : found.bids.length + found.offers.length === 0 ? BOOK_NOTES.noWalls : undefined;
   return note === undefined ? { walls, ...credit(book) } : { walls, note };
+}
+
+/** The average price to buy and to sell `notional` rupiah in the live book now, or why there is none. */
+export function impactPrices(book: ChartBook | undefined, notional: number): Said & { buy: number | null; sell: number | null } {
+  const live = book?.state === 'ok' ? book.live : undefined;
+  if (book === undefined) return { buy: null, sell: null, note: BOOK_NOTES.noData };
+  if (book.state !== 'ok') return { buy: null, sell: null, note: BOOK_NOTES.notIdx };
+  if (live === undefined) return { buy: null, sell: null, note: BOOK_NOTES.noLive };
+  const buy = priceForNotional(live, 'buy', notional);
+  const sell = priceForNotional(live, 'sell', notional);
+  return buy === null && sell === null ? { buy, sell, note: BOOK_NOTES.noDepth } : { buy, sell, ...credit(book) };
 }
 
 /**

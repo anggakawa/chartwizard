@@ -5,8 +5,12 @@ import { dayOf, wallSeconds } from './bar-time';
 type Level = { price: number; lot: number };
 export type BookSides = { bids: readonly Level[]; offers: readonly Level[] };
 
-/** One minute's average pressure: `t` its WIB minute key, `s` how many seconds of it a book was seen. */
-export type BookMinute = { t: number; p: number; s: number };
+/**
+ * One minute's average pressure: `t` its WIB minute key, `s` how many seconds of it a book was seen. `micro`: the minute's
+ * average microprice premium, basis points over the mid; `ofi`: its average passive order-flow imbalance, lots. A field is
+ * left out when the minute had no sample of it (an older row, or a book whose best level held no lots).
+ */
+export type BookMinute = { t: number; p: number; s: number; micro?: number; ofi?: number };
 /** A stock's pressure now, averaged over the last minute (null: no book any more), and the minutes that changed with it. */
 export type BookReading = { code: string; pressure: number | null; minutes: BookMinute[] };
 /** What the window holds of a stock. `pressure`: null once no book stands; the minutes seen stay for the charts. */
@@ -52,6 +56,68 @@ export function top3BidShare(b: BookSides): number | null {
   return bid + offer > 0 ? bid / (bid + offer) : null;
 }
 
+/** The mid of the best bid and best offer, or null when a side is missing or the mid is not finite. */
+function midOf(b: BookSides): number | null {
+  const s = sides(b);
+  const bid = s.bids[0], offer = s.offers[0];
+  if (bid === undefined || offer === undefined) return null;
+  const mid = (bid.price + offer.price) / 2;
+  return Number.isFinite(mid) ? mid : null;
+}
+
+/**
+ * Best-level cross-weighted midpoint: the bid counted by the offer's lots and the offer by the bid's lots, so the side holding
+ * more lots at the touch pulls the price towards the other side. Null unless both best levels hold lots.
+ */
+export function microprice(b: BookSides): number | null {
+  const s = sides(b);
+  const bid = s.bids[0], offer = s.offers[0];
+  if (bid === undefined || offer === undefined || !(bid.lot > 0) || !(offer.lot > 0)) return null;
+  return (bid.price * offer.lot + offer.price * bid.lot) / (bid.lot + offer.lot);
+}
+
+/** The microprice's premium over the mid, in basis points: 10_000 · (microprice − mid) / mid. */
+export function micropriceBps(b: BookSides): number | null {
+  const micro = microprice(b);
+  const mid = midOf(b);
+  if (micro === null || mid === null || mid === 0) return null;
+  return (10_000 * (micro - mid)) / mid;
+}
+
+/**
+ * Passive order-flow imbalance, net lots, inside a band around the mid: the bid lots added less the offer lots added since
+ * `prev`, counting only levels within `bandBps` of `cur`'s mid. Null when either book lacks a side or the mid is not finite.
+ */
+export function bookOfi(prev: BookSides, cur: BookSides, bandBps = 15): number | null {
+  if (prev.bids.length === 0 || prev.offers.length === 0 || cur.bids.length === 0 || cur.offers.length === 0) return null;
+  const mid = midOf(cur);
+  if (mid === null || !(mid > 0)) return null;
+  const near = (l: Level): boolean => (Math.abs(l.price - mid) * 10_000) / mid <= bandBps;
+  const sum = (ls: readonly Level[]): number => ls.reduce((a, l) => (near(l) ? a + l.lot : a), 0);
+  return sum(cur.bids) - sum(prev.bids) - (sum(cur.offers) - sum(prev.offers));
+}
+
+/**
+ * The average price (VWAP) to trade `notional` rupiah: `buy` walks the offers from the best, `sell` the bids. Each level
+ * holds lot·100 shares worth shares·price, and the level where the notional runs out fills in part. Null when that side
+ * holds less than `notional`, or `notional` is not positive.
+ */
+export function priceForNotional(b: BookSides, side: 'buy' | 'sell', notional: number): number | null {
+  if (!Number.isFinite(notional) || !(notional > 0)) return null;
+  const s = sides(b);
+  const levels = side === 'buy' ? s.offers : s.bids;
+  let left = notional, shares = 0;
+  for (const l of levels) {
+    if (!(l.lot > 0) || !(l.price > 0)) continue;
+    const take = Math.min(left, l.lot * 100 * l.price);
+    shares += take / l.price;
+    left -= take;
+    if (left <= 0) break;
+  }
+  // A side that filled the order exactly can leave a rounding crumb behind.
+  return left > 1e-6 || shares === 0 ? null : notional / shares;
+}
+
 function median(xs: readonly number[]): number {
   const s = [...xs].sort((a, b) => a - b);
   const mid = s.length >> 1;
@@ -79,10 +145,11 @@ export function continuousTrading(ms: number): boolean {
 }
 
 /**
- * One value a bar: the average pressure of the minutes inside it, each counted by how long it was seen; NaN without any. A minute
- * between two bars (a thin stock has no bar for a minute without a trade) belongs to neither. Both lists run oldest first.
+ * One value a bar: the average of `value(minute)` over the minutes inside it, each counted by how long it was seen; NaN
+ * without any. A minute `value` answers `undefined` for (a minute with no sample of the field) is left out. A minute between
+ * two bars (a thin stock has no bar for a minute without a trade) belongs to neither. Both lists run oldest first.
  */
-export function barPressure(bars: readonly { t: number }[], minutes: readonly BookMinute[], barSec: number): number[] {
+export function barAverage(bars: readonly { t: number }[], minutes: readonly BookMinute[], barSec: number, value: (m: BookMinute) => number | undefined): number[] {
   let i = 0;
   return bars.map((b, n) => {
     const next = bars[n + 1]?.t ?? Infinity;
@@ -92,11 +159,18 @@ export function barPressure(bars: readonly { t: number }[], minutes: readonly Bo
     for (; i < minutes.length && minutes[i].t < next; i++) {
       const m = minutes[i];
       if (dayOf(m.t) !== dayOf(b.t) || wallSeconds(m.t) >= end) continue;
-      sum += m.p * m.s;
+      const v = value(m);
+      if (v === undefined || Number.isNaN(v)) continue;
+      sum += v * m.s;
       sec += m.s;
     }
     return sec > 0 ? sum / sec : NaN;
   });
+}
+
+/** One value a bar: the average pressure of the minutes inside it, each counted by how long it was seen; NaN without any. */
+export function barPressure(bars: readonly { t: number }[], minutes: readonly BookMinute[], barSec: number): number[] {
+  return barAverage(bars, minutes, barSec, m => m.p);
 }
 
 /** The stored minutes with the window's own over them: of a minute in both, the one that saw more of it. Oldest first. */

@@ -79,6 +79,12 @@ CREATE TABLE book_minutes (
   PRIMARY KEY (code, minute)
 ) WITHOUT ROWID;
 `,
+  // The book's microstructure per minute: its average microprice premium (basis points over the mid) and its average passive
+  // order-flow imbalance (lots). Both stay NULL for minutes seen before the app computed them and for minutes with no sample.
+  `
+ALTER TABLE book_minutes ADD COLUMN micro REAL;
+ALTER TABLE book_minutes ADD COLUMN ofi REAL;
+`,
 ];
 
 /** Opens (creating) `orderflow.sqlite` in WAL mode and applies ORDERFLOW_MIGRATIONS by `user_version`. */
@@ -307,21 +313,34 @@ export function storedStamp(of: Db): number {
   return of.prepare('SELECT count(*) FROM of_days').pluck().get() as number;
 }
 
-/** Stores minutes of order book pressure; a minute stored in two parts (the app restarted in it) becomes their average. */
+/**
+ * Stores minutes of order book pressure; a minute stored in two parts (the app restarted in it) becomes their average, each
+ * weighted by its seconds. `micro` and `ofi` merge the same way, except that a part without a sample leaves the other's
+ * value standing.
+ */
 export function storeBookMinutes(of: Db, rows: readonly (BookMinute & { code: string; addon: boolean })[]): void {
   const put = of.prepare(
-    `INSERT INTO book_minutes (code, minute, pressure, seconds, arthara) VALUES (?, ?, ?, ?, ?)
+    `INSERT INTO book_minutes (code, minute, pressure, seconds, arthara, micro, ofi) VALUES (?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (code, minute) DO UPDATE SET
        pressure = (pressure * seconds + excluded.pressure * excluded.seconds) / (seconds + excluded.seconds),
+       micro = CASE WHEN micro IS NULL THEN excluded.micro WHEN excluded.micro IS NULL THEN micro
+                    ELSE (micro * seconds + excluded.micro * excluded.seconds) / (seconds + excluded.seconds) END,
+       ofi = CASE WHEN ofi IS NULL THEN excluded.ofi WHEN excluded.ofi IS NULL THEN ofi
+                  ELSE (ofi * seconds + excluded.ofi * excluded.seconds) / (seconds + excluded.seconds) END,
        seconds = seconds + excluded.seconds, arthara = max(arthara, excluded.arthara)`,
   );
-  of.transaction(() => { for (const r of rows) put.run(r.code, r.t, r.p, r.s, r.addon ? 1 : 0); }).immediate();
+  of.transaction(() => {
+    for (const r of rows) put.run(r.code, r.t, r.p, r.s, r.addon ? 1 : 0, r.micro ?? null, r.ofi ?? null);
+  }).immediate();
 }
 
 /** The stock's stored minutes of order book pressure from `from` to `to` (minute keys), oldest first. */
 export function bookMinutes(of: Db, code: string, from: number, to: number): (BookMinute & { addon: boolean })[] {
-  return (of.prepare('SELECT minute AS t, pressure AS p, seconds AS s, arthara FROM book_minutes WHERE code = ? AND minute >= ? AND minute <= ? ORDER BY minute')
-    .all(code, from, to) as (BookMinute & { arthara: number })[]).map(({ arthara, ...m }) => ({ ...m, addon: arthara === 1 }));
+  type Row = { t: number; p: number; s: number; arthara: number; micro: number | null; ofi: number | null };
+  return (of.prepare('SELECT minute AS t, pressure AS p, seconds AS s, arthara, micro, ofi FROM book_minutes WHERE code = ? AND minute >= ? AND minute <= ? ORDER BY minute')
+    .all(code, from, to) as Row[]).map(({ arthara, micro, ofi, ...m }) => ({
+    ...m, ...(micro === null ? {} : { micro }), ...(ofi === null ? {} : { ofi }), addon: arthara === 1,
+  }));
 }
 
 export function getOfStamp<T>(of: Db, key: string): T | null {

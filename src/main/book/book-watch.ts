@@ -1,7 +1,7 @@
 // Follows the order books the live store gets: asks the add-on's stream for the watchlist's, averages each book's pressure over the
 // last minute for the watchlist rows, and stores one average per stock and minute for the charts.
 import { minuteKey } from '../../shared/bar-time';
-import { bookPressure, continuousTrading, type BookMinute, type BookReading } from '../../shared/book-pressure';
+import { bookOfi, bookPressure, continuousTrading, micropriceBps, type BookMinute, type BookReading, type BookSides } from '../../shared/book-pressure';
 import { LIVE_ORDERBOOK_STALE_MS, WIB_OFFSET_S, wibDayKey, type LiveOrderbook } from '../../shared/live-feed';
 import { marketOf } from '../../shared/markets';
 
@@ -29,6 +29,12 @@ const GAP_MS = 10_000;
 type State = {
   /** The standing book's pressure; null when none stands. */
   p: number | null;
+  /** The standing book's microprice premium (bps); null when its best levels cannot give one. */
+  micro: number | null;
+  /** The standing book's passive OFI against the book before it (lots); null without a book before it. */
+  ofi: number | null;
+  /** The sides of the book before the standing one, which its OFI is measured against; null when nothing stands. */
+  prev: BookSides | null;
   addon: boolean;
   /** When the standing book came. */
   since: number;
@@ -36,7 +42,8 @@ type State = {
   at: number;
   /** The last minute's stretches of one pressure, oldest first. */
   spans: { from: number; to: number; p: number }[];
-  minute: { t: number; sum: number; ms: number; addon: boolean } | null;
+  /** The minute in progress: pressure's sum and ms, and the same for `micro` and `ofi` over the samples that had them. */
+  minute: { t: number; sum: number; ms: number; microSum: number; microMs: number; ofiSum: number; ofiMs: number; addon: boolean } | null;
   /** Minutes finished since the last push. */
   done: BookMinute[];
   /** The pressure last pushed. */
@@ -44,6 +51,7 @@ type State = {
 };
 
 const round1 = (x: number): number => Math.round(x * 10) / 10;
+const round2 = (x: number): number => Math.round(x * 100) / 100;
 
 export function createBookWatch(d: {
   watchlist: () => string[];
@@ -65,7 +73,19 @@ export function createBookWatch(d: {
   let stopTimer: (() => void) | null = null;
   let saveFailing = false;
 
-  const minuteOf = (m: NonNullable<State['minute']>): BookMinute => ({ t: m.t, p: round1(m.sum / m.ms), s: round1(m.ms / 1000) });
+  const minuteOf = (m: NonNullable<State['minute']>): BookMinute => ({
+    t: m.t, p: round1(m.sum / m.ms), s: round1(m.ms / 1000),
+    ...(m.microMs > 0 ? { micro: round2(m.microSum / m.microMs) } : {}),
+    ...(m.ofiMs > 0 ? { ofi: round1(m.ofiSum / m.ofiMs) } : {}),
+  });
+
+  /** Drops the standing book: the minute keeps what it saw, and the next book has nothing to measure its OFI against. */
+  function drop(st: State): void {
+    st.p = null;
+    st.micro = null;
+    st.ofi = null;
+    st.prev = null;
+  }
 
   function finishMinute(code: string, st: State): void {
     if (st.minute === null) return;
@@ -81,7 +101,7 @@ export function createBookWatch(d: {
   function settle(code: string, st: State, now: number): void {
     const from = st.at;
     st.at = now;
-    if (st.p !== null && st.addon && !d.connected()) st.p = null;
+    if (st.p !== null && st.addon && !d.connected()) drop(st);
     if (st.p !== null && now - from <= GAP_MS) {
       const to = st.addon ? now : Math.min(now, st.since + LIVE_ORDERBOOK_STALE_MS);
       for (let a = from; a < to;) {
@@ -89,9 +109,17 @@ export function createBookWatch(d: {
         if (continuousTrading(a)) {
           const t = minuteKey(Math.floor(a / 1000), WIB_OFFSET_S);
           if (st.minute !== null && st.minute.t !== t) finishMinute(code, st);
-          st.minute ??= { t, sum: 0, ms: 0, addon: false };
+          st.minute ??= { t, sum: 0, ms: 0, microSum: 0, microMs: 0, ofiSum: 0, ofiMs: 0, addon: false };
           st.minute.sum += st.p * (b - a);
           st.minute.ms += b - a;
+          if (st.micro !== null) {
+            st.minute.microSum += st.micro * (b - a);
+            st.minute.microMs += b - a;
+          }
+          if (st.ofi !== null) {
+            st.minute.ofiSum += st.ofi * (b - a);
+            st.minute.ofiMs += b - a;
+          }
           st.minute.addon ||= st.addon;
           const last = st.spans.at(-1);
           if (last !== undefined && last.to === a && last.p === st.p) last.to = b;
@@ -100,7 +128,7 @@ export function createBookWatch(d: {
         a = b;
       }
     }
-    if (st.p !== null && !st.addon && now >= st.since + LIVE_ORDERBOOK_STALE_MS) st.p = null;
+    if (st.p !== null && !st.addon && now >= st.since + LIVE_ORDERBOOK_STALE_MS) drop(st);
     if (st.minute !== null && st.minute.t !== minuteKey(Math.floor(now / 1000), WIB_OFFSET_S)) finishMinute(code, st);
     while (st.spans.length > 0 && st.spans[0].to <= now - WINDOW_MS) st.spans.shift();
   }
@@ -171,13 +199,21 @@ export function createBookWatch(d: {
         const p = bookPressure(b);
         if (st === undefined) {
           if (p === null) continue;
-          st = { p: null, addon: false, since: now, at: now, spans: [], minute: null, done: [], sent: null };
+          st = { p: null, micro: null, ofi: null, prev: null, addon: false, since: now, at: now, spans: [], minute: null, done: [], sent: null };
           states.set(b.code, st);
         }
         settle(b.code, st, now);
         st.p = p;
         st.addon = b.source === 'arthara';
         st.since = now;
+        if (p === null) drop(st);
+        else {
+          // The book as the shared math reads it: the add-on's levels carry fields (freq, pct) it has no use for.
+          const cur: BookSides = { bids: b.bids.map(({ price, lot }) => ({ price, lot })), offers: b.offers.map(({ price, lot }) => ({ price, lot })) };
+          st.micro = micropriceBps(cur);
+          st.ofi = st.prev === null ? null : bookOfi(st.prev, cur);
+          st.prev = cur;
+        }
       }
       if (states.size > 0) stopTimer ??= every(tick, TICK_MS);
     },
@@ -187,7 +223,7 @@ export function createBookWatch(d: {
         const st = states.get(code);
         if (st === undefined) continue;
         settle(code, st, now);
-        st.p = null;
+        drop(st);
       }
     },
     readings() {
