@@ -63,12 +63,15 @@ export type IndicatorLine = {
 export type MaType = 'SMA' | 'EMA' | 'VWMA' | 'HMA';
 /** A bar and a price: a pivot of the swing an auto Fibonacci or auto trendline indicator measures. */
 export type Swing = { idx: number; price: number };
-/** Shaded trend band painted by LevelsPrimitive between two price arrays, with optional pivot dots and right-edge badge. */
+/** Shaded band painted by LevelsPrimitive between two price arrays (`curved` traces every bar; otherwise a straight channel quad). */
 export type TrendBand = {
+  /** Human-readable name shown in the Style tab (e.g. `Inner Area (±1σ)`). */
+  name?: string;
   upper: readonly number[];
   lower: readonly number[];
   color: string;
   alpha: number;
+  curved?: boolean;
   label?: string;
   anchors?: readonly Swing[];
 };
@@ -78,6 +81,8 @@ export type IndicatorOutput = {
   path?: Swing[];
   /** Optional shaded channel band (Auto Trend Channel / Auto Trendlines) painted behind candles/lines. */
   band?: TrendBand;
+  /** Optional multiple layered shaded bands (e.g. VWAP Bands ±1σ / ±2σ) painted behind candles/lines. */
+  bands?: readonly TrendBand[];
   /** Shown in the legend in place of the values: why there is nothing to draw. */
   note?: string;
   /** Shown in the legend after the values: what the drawing cannot say by itself. */
@@ -109,9 +114,9 @@ export type IndicatorDef = {
   compute(bars: readonly Bar[], p: ParamValues, data?: IndicatorData): IndicatorOutput;
 };
 
-/** What the user changed about one line of an indicator; anything left out keeps the indicator's default. */
-export type LineStyleOverride = { color?: string; width?: LineWidth; dash?: LineDash; visible?: boolean };
-/** Overrides by line index (as a string: the instances are saved as JSON). */
+/** What the user changed about one line or shaded band of an indicator; anything left out keeps the indicator's default. */
+export type LineStyleOverride = { color?: string; width?: LineWidth; dash?: LineDash; visible?: boolean; alpha?: number };
+/** Overrides by line index (`'0'..'19'`) or band index (`'b0'..'b9'`, saved as JSON). */
 export type LineStyles = Record<string, LineStyleOverride>;
 
 /** An indicator on the chart: which one, its settings, its line styles, and whether it is hidden. */
@@ -204,34 +209,72 @@ export function accumulationDistribution(bars: readonly Bar[]): number[] {
 
 /** Chaikin Money Flow: money flow volume over the last `n` bars divided by their volume; NaN in warm-up and on `n` bars of no volume. */
 export function chaikinMoneyFlow(bars: readonly Bar[], n: number): number[] {
-  const mfv = bars.map(moneyFlowVolume);
-  return bars.map((_, i) => {
-    if (i < n - 1) return NaN;
-    let flow = 0, vol = 0;
-    for (let j = i - n + 1; j <= i; j++) { flow += mfv[j]; vol += bars[j].v; }
-    return vol > 0 ? flow / vol : NaN;
-  });
+  const len = bars.length;
+  const out = new Array<number>(len).fill(NaN);
+  if (n <= 0 || len < n) return out;
+  const mfv = new Float64Array(len);
+  for (let i = 0; i < len; i++) mfv[i] = moneyFlowVolume(bars[i]);
+  const REANCHOR = 256;
+  let flow = 0, vol = 0, sinceAnchor = 0;
+  const resync = (end: number): void => {
+    flow = 0; vol = 0; sinceAnchor = 0;
+    for (let j = end - n + 1; j <= end; j++) { flow += mfv[j]; vol += bars[j].v; }
+  };
+  resync(n - 1);
+  if (vol > 0) out[n - 1] = flow / vol;
+  for (let i = n; i < len; i++) {
+    sinceAnchor++;
+    if (sinceAnchor >= REANCHOR) resync(i);
+    else { flow += mfv[i] - mfv[i - n]; vol += bars[i].v - bars[i - n].v; }
+    out[i] = vol > 0 ? flow / vol : NaN;
+  }
+  return out;
 }
 
 /**
  * Money Flow Index: a volume-weighted RSI of the typical price. Over the last `n` bars, typical price × volume counts as
  * positive flow on a bar whose typical price rose and negative on one where it fell (unchanged counts neither);
  * MFI = 100 × positive / (positive + negative). The first value is at bar `n` (each bar needs the one before); NaN where
- * the `n` bars had no flow either way, rather than TA-Lib's 0, so a suspension does not draw as oversold. Each window is
- * summed afresh: a running sum of flows near 1e12 rupiah would leave rounding residue where the window has none.
+ * the `n` bars had no flow either way, rather than TA-Lib's 0, so a suspension does not draw as oversold.
  */
 export function moneyFlowIndex(bars: readonly Bar[], n: number): number[] {
-  const flow = bars.map((b, i) => {
-    if (i === 0) return 0;
-    const tp = typical(b), prev = typical(bars[i - 1]);
-    return tp > prev ? tp * b.v : tp < prev ? -tp * b.v : 0;
-  });
-  return flow.map((_, i) => {
-    if (i < n) return NaN;
-    let pos = 0, neg = 0;
-    for (let j = i - n + 1; j <= i; j++) { if (flow[j] > 0) pos += flow[j]; else neg -= flow[j]; }
-    return pos + neg > 0 ? (100 * pos) / (pos + neg) : NaN;
-  });
+  const len = bars.length;
+  const out = new Array<number>(len).fill(NaN);
+  if (n <= 0 || len <= n) return out;
+  const flow = new Float64Array(len);
+  let prevTp = typical(bars[0]);
+  for (let i = 1; i < len; i++) {
+    const tp = typical(bars[i]);
+    flow[i] = tp > prevTp ? tp * bars[i].v : tp < prevTp ? -tp * bars[i].v : 0;
+    prevTp = tp;
+  }
+  const REANCHOR = 256;
+  let pos = 0, neg = 0, posCnt = 0, negCnt = 0, sinceAnchor = 0;
+  const resync = (end: number): void => {
+    pos = 0; neg = 0; posCnt = 0; negCnt = 0; sinceAnchor = 0;
+    for (let j = end - n + 1; j <= end; j++) {
+      const f = flow[j];
+      if (f > 0) { pos += f; posCnt++; } else if (f < 0) { neg -= f; negCnt++; }
+    }
+  };
+  resync(n);
+  if (posCnt + negCnt > 0 && pos + neg > 0) out[n] = (100 * pos) / (pos + neg);
+  for (let i = n + 1; i < len; i++) {
+    sinceAnchor++;
+    if (sinceAnchor >= REANCHOR) {
+      resync(i);
+    } else {
+      const add = flow[i];
+      const rem = flow[i - n];
+      if (add > 0) { pos += add; posCnt++; } else if (add < 0) { neg -= add; negCnt++; }
+      if (rem > 0) { pos -= rem; posCnt--; } else if (rem < 0) { neg += rem; negCnt--; }
+      // Zero counts guarantee zero rounding residue on suspended / flat stretches.
+      if (posCnt === 0) pos = 0;
+      if (negCnt === 0) neg = 0;
+    }
+    out[i] = posCnt + negCnt > 0 && pos + neg > 0 ? (100 * pos) / (pos + neg) : NaN;
+  }
+  return out;
 }
 
 /**
@@ -410,8 +453,8 @@ export function stochRsi(bars: readonly Bar[], rsiLen: number, stochLen: number,
   return { k, d };
 }
 
-/** Anchored VWAP with volume-weighted standard deviation bands (±mult and ±2*mult). */
-export function anchoredVwapBands(bars: readonly Bar[], barsBack: number, mult: number): {
+/** Anchored VWAP with volume-weighted standard deviation bands (±mult and ±mult2). */
+export function anchoredVwapBands(bars: readonly Bar[], barsBack: number, mult: number, mult2 = mult * 2): {
   vwap: number[]; up1: number[]; lo1: number[]; up2: number[]; lo2: number[];
 } {
   const n = bars.length;
@@ -435,8 +478,8 @@ export function anchoredVwapBands(bars: readonly Bar[], barsBack: number, mult: 
       vwap[i] = mean;
       up1[i] = mean + mult * sd;
       lo1[i] = mean - mult * sd;
-      up2[i] = mean + 2 * mult * sd;
-      lo2[i] = mean - 2 * mult * sd;
+      up2[i] = mean + mult2 * sd;
+      lo2[i] = mean - mult2 * sd;
     }
   }
   return { vwap, up1, lo1, up2, lo2 };
@@ -651,7 +694,7 @@ export const INDICATORS: readonly IndicatorDef[] = [
           line('Lower', ch.lower, color, 2),
         ] satisfies IndicatorLine[]).map(outOfFit),
         // A faint fill: the lines carry the channel, and a strong tint would colour every candle inside it.
-        band: { upper: ch.upper, lower: ch.lower, color, alpha: 0.03, label },
+        band: { name: 'Channel Area', upper: ch.upper, lower: ch.lower, color, alpha: 0.04, label },
         info: `${label} · R² ${ch.r2.toFixed(2)}`,
       };
     },
@@ -669,7 +712,7 @@ export const INDICATORS: readonly IndicatorDef[] = [
           line('Resistance', tl.upper, color, 2),
           line('Support', tl.lower, color, 2),
         ] satisfies IndicatorLine[]).map(outOfFit),
-        band: { upper: tl.upper, lower: tl.lower, color, alpha: 0.03, label: tl.structure, anchors: tl.anchors },
+        band: { name: 'Trend Area', upper: tl.upper, lower: tl.lower, color, alpha: 0.04, label: tl.structure, anchors: tl.anchors },
         info: tl.structure,
       };
     },
@@ -953,17 +996,28 @@ export const INDICATORS: readonly IndicatorDef[] = [
   },
   {
     id: 'vwapBands', name: 'VWAP Bands', short: 'VWAP Bands', category: 'Volume', placement: 'price', format: 'price',
-    description: 'Anchored VWAP with ±1σ and ±2σ volume-weighted standard deviation envelopes.',
-    params: [num('back', 'Bars back', 60, 1, 5000), num('mult', 'StdDev', 1, 0.1, 5, 0.1)],
+    description: 'Anchored VWAP with configurable shaded inner and outer volume-weighted standard deviation envelopes.',
+    params: [
+      num('back', 'Bars back', 60, 1, 5000),
+      num('mult', 'Inner band (σ)', 1, 0.1, 5, 0.1),
+      num('mult2', 'Outer band (σ)', 2, 0.1, 10, 0.1),
+    ],
+    legendParams: ['back', 'mult', 'mult2'],
     compute: (bars, p) => {
-      const b = anchoredVwapBands(bars, P(p, 'back'), P(p, 'mult'));
+      const m1 = P(p, 'mult');
+      const m2 = p.mult2 !== undefined ? P(p, 'mult2') : m1 * 2;
+      const b = anchoredVwapBands(bars, P(p, 'back'), m1, m2);
       return {
         lines: [
-          line('VWAP', b.vwap, C.yellow, 2),
-          line('+1σ', b.up1, C.teal),
-          line('−1σ', b.lo1, C.teal),
-          { ...line('+2σ', b.up2, C.blue), dash: 'dashed' },
-          { ...line('−2σ', b.lo2, C.blue), dash: 'dashed' },
+          line('VWAP', b.vwap, C.teal, 2),
+          { ...line(`+${m1}σ`, b.up1, C.teal), dash: 'dotted', off: true },
+          { ...line(`−${m1}σ`, b.lo1, C.teal), dash: 'dotted', off: true },
+          { ...line(`+${m2}σ`, b.up2, C.blue), dash: 'dashed' },
+          { ...line(`−${m2}σ`, b.lo2, C.blue), dash: 'dashed' },
+        ],
+        bands: [
+          { name: `Outer Area (±${m2}σ)`, upper: b.up2, lower: b.lo2, color: C.blue, alpha: 0.08, curved: true },
+          { name: `Inner Area (±${m1}σ)`, upper: b.up1, lower: b.lo1, color: C.teal, alpha: 0.12, curved: true },
         ],
       };
     },
@@ -1119,21 +1173,23 @@ export const DISTINCT_COLORS: readonly string[] = [
 ];
 export const LINE_WIDTHS: readonly LineWidth[] = [1, 2, 3, 4];
 export const LINE_DASHES: readonly LineDash[] = ['solid', 'dashed', 'dotted'];
+export const BAND_ALPHAS: readonly number[] = [0.04, 0.08, 0.12, 0.18, 0.25, 0.35];
 
 const HEX = /^#[0-9a-f]{6}$/i;
 
-/** The saved overrides, keeping only valid fields of lines 0–19. */
+/** The saved overrides, keeping only valid fields of lines 0–19 and shaded bands b0–b9. */
 export function parseStyles(raw: unknown): LineStyles {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return {};
   const out: LineStyles = {};
   for (const [k, v] of Object.entries(raw)) {
-    if (!/^(1?\d)$/.test(k) || typeof v !== 'object' || v === null) continue;
-    const { color, width, dash, visible } = v as Record<string, unknown>;
+    if (!/^(1?\d|b\d)$/.test(k) || typeof v !== 'object' || v === null) continue;
+    const { color, width, dash, visible, alpha } = v as Record<string, unknown>;
     const s: LineStyleOverride = {};
     if (typeof color === 'string' && HEX.test(color)) s.color = color.toLowerCase();
     if (LINE_WIDTHS.includes(width as LineWidth)) s.width = width as LineWidth;
     if (LINE_DASHES.includes(dash as LineDash)) s.dash = dash as LineDash;
     if (typeof visible === 'boolean') s.visible = visible;
+    if (typeof alpha === 'number' && Number.isFinite(alpha) && alpha >= 0.01 && alpha <= 0.6) s.alpha = alpha;
     if (Object.keys(s).length > 0) out[k] = s;
   }
   return out;
@@ -1142,6 +1198,32 @@ export function parseStyles(raw: unknown): LineStyles {
 /** The indicator's lines with no bars: their labels, kinds and default colours, for the style tab and colour picking. */
 export function lineTemplates(def: IndicatorDef, params: ParamValues): IndicatorLine[] {
   return def.compute([], params).lines;
+}
+
+/** The indicator's configurable shaded area bands with no bars, for the style tab. */
+export function bandTemplates(def: IndicatorDef, params: ParamValues): TrendBand[] {
+  const out = def.compute([], params);
+  const raw: TrendBand[] = [];
+  if (out.band) raw.push(out.band);
+  if (out.bands) raw.push(...out.bands);
+  return raw;
+}
+
+export const bandStyleKey = (i: number): string => `b${i}`;
+
+/** Whether band `i` is drawn (defaults to visible). */
+export function bandVisible(styles: LineStyles, i: number): boolean {
+  return styles[bandStyleKey(i)]?.visible ?? true;
+}
+
+/** Band `i`'s fill colour as drawn: the user's, else the indicator's default. */
+export function effectiveBandColor(b: TrendBand, styles: LineStyles, i: number): string {
+  return styles[bandStyleKey(i)]?.color ?? b.color;
+}
+
+/** Band `i`'s fill opacity as drawn: the user's, else the indicator's default. */
+export function effectiveBandAlpha(b: TrendBand, styles: LineStyles, i: number): number {
+  return styles[bandStyleKey(i)]?.alpha ?? b.alpha;
 }
 
 /** Whether line `i` is drawn: as the user ticked it, else unless it ships hidden. */
@@ -1156,7 +1238,7 @@ export function effectiveColor(line: IndicatorLine, styles: LineStyles, i: numbe
 
 /**
  * The output with the user's styles applied: a chosen colour replaces the default (and the per-bar colours, so a MACD
- * histogram can be one colour), width and dash replace theirs, and hidden lines (by the user, or shipped hidden) are left out.
+ * histogram can be one colour), width and dash replace theirs, hidden lines/bands are left out, and band fills apply `b0..b9`.
  */
 export function applyStyles(out: IndicatorOutput, styles: LineStyles): IndicatorOutput {
   const lines = out.lines.flatMap((l, i) => {
@@ -1167,7 +1249,26 @@ export function applyStyles(out: IndicatorOutput, styles: LineStyles): Indicator
     if (s.color !== undefined) delete styled.colors;
     return [styled];
   });
-  return { ...out, lines };
+  let band = out.band;
+  let bandIdx = 0;
+  if (band !== undefined) {
+    const i = bandIdx++;
+    if (!bandVisible(styles, i)) band = undefined;
+    else {
+      const s = styles[bandStyleKey(i)];
+      if (s) band = { ...band, color: s.color ?? band.color, alpha: s.alpha ?? band.alpha };
+    }
+  }
+  let bands = out.bands;
+  if (bands !== undefined) {
+    bands = bands.flatMap(b => {
+      const i = bandIdx++;
+      if (!bandVisible(styles, i)) return [];
+      const s = styles[bandStyleKey(i)];
+      return [s ? { ...b, color: s.color ?? b.color, alpha: s.alpha ?? b.alpha } : b];
+    });
+  }
+  return { ...out, lines, band, bands };
 }
 
 /**

@@ -86,58 +86,69 @@ type BulkScope = {
  * so the row is held back and the ticker goes to `catchUp`. Errored and queued tickers are left to `catchUp(erroredCodes)` and
  * `backfillPending`.
  */
-function storeBulkDay(
+async function storeBulkDay(
   ctx: SyncCtx,
   scope: BulkScope,
   index: StoredBar,
   predecessor: number,
   rows: readonly RawBar[],
   actions: readonly CorpAction[],
-): void {
+): Promise<void> {
   const { db } = ctx;
   const day = index.date;
   for (const row of rows) if (!scope.known.has(row.code) || scope.inactive.has(row.code)) scope.newCodes.add(row.code);
   const withAction = new Set(actions.map((a) => a.code));
   const written: string[] = [];
-  db.transaction(() => {
-    upsertCorpActions(db, actions.filter((a) => scope.known.has(a.code)));
-    const states = allSyncStates(db);
-    const prevAdjStmt = db.prepare('SELECT adj_close FROM bars_daily WHERE code = ? AND date < ? ORDER BY date DESC LIMIT 1').pluck();
-    const toInsert: StoredBar[] = [];
-    for (const row of rows) {
-      const code = row.code;
-      if (!scope.stocks.has(code)) continue;
-      const state = states.get(code) ?? null;
-      // A traded row after the stock's last bar: a dormant stock trades again, and the next catch-up or backfill fetches it.
-      if (state?.dormantSince != null && row.volume > 0 && row.date > (state.lastDate ?? 0)) wakeDormant(db, code);
-      if (state === null || state.lastFullFetch === null || state.error !== null) continue;
-      const prevAdj = prevAdjStmt.get(code, day) as number | undefined;
-      const kept = prepareRows([row], 'stock', {
-        now: scope.now,
-        prevAdjClose: prevAdj ?? null,
-        actionDates: withAction.has(code) ? new Set([day]) : NO_DATES,
-      });
-      // A zero-volume row is filler: nothing is written and the ticker's last_date stays.
-      if (kept.length === 0) continue;
-      if (state.lastDate === null || state.lastDate < predecessor) {
-        scope.behind.add(code);
-        continue;
-      }
-      for (const b of kept) toInsert.push(b);
-      written.push(code);
+  const wakeCodes: string[] = [];
+  const toInsert: StoredBar[] = [];
+  const states = allSyncStates(db);
+  const prevAdjStmt = db.prepare('SELECT adj_close FROM bars_daily WHERE code = ? AND date < ? ORDER BY date DESC LIMIT 1').pluck();
+  for (const row of rows) {
+    const code = row.code;
+    if (!scope.stocks.has(code)) continue;
+    const state = states.get(code) ?? null;
+    // A traded row after the stock's last bar: a dormant stock trades again, and the next catch-up or backfill fetches it.
+    if (state?.dormantSince != null && row.volume > 0 && row.date > (state.lastDate ?? 0)) wakeCodes.push(code);
+    if (state === null || state.lastFullFetch === null || state.error !== null) continue;
+    const prevAdj = prevAdjStmt.get(code, day) as number | undefined;
+    const kept = prepareRows([row], 'stock', {
+      now: scope.now,
+      prevAdjClose: prevAdj ?? null,
+      actionDates: withAction.has(code) ? new Set([day]) : NO_DATES,
+    });
+    // A zero-volume row is filler: nothing is written and the ticker's last_date stays.
+    if (kept.length === 0) continue;
+    if (state.lastDate === null || state.lastDate < predecessor) {
+      scope.behind.add(code);
+      continue;
     }
-    toInsert.push(index);
-    upsertBars(db, toInsert);
-    const incStmt = db.prepare(
-      `INSERT INTO sync_state (code, first_date, last_date) VALUES (@code, @lastDate, @lastDate)
-       ON CONFLICT(code) DO UPDATE SET first_date = COALESCE(first_date, excluded.first_date),
-         last_date = MAX(COALESCE(last_date, excluded.last_date), excluded.last_date)`,
-    );
-    for (const code of written) incStmt.run({ code, lastDate: day });
-    incStmt.run({ code: INDEX_CODE, lastDate: day });
-    // After the rows, so the ticker's bar for D is stored before its whole history is queued for the new adjustment.
-    for (const code of withAction) if (scope.stocks.has(code)) requireFullFetch(db, code);
-  }).immediate();
+    for (const b of kept) toInsert.push(b);
+    written.push(code);
+  }
+  toInsert.push(index);
+  const knownActions = actions.filter((a) => scope.known.has(a.code));
+  const refetchCodes = [...withAction].filter((code) => scope.stocks.has(code));
+
+  if (ctx.dbWorker) {
+    await ctx.dbWorker.syncBulkDay({
+      day, actions: knownActions, wakeCodes, bars: toInsert, writtenCodes: written, refetchCodes,
+    });
+  } else {
+    db.transaction(() => {
+      upsertCorpActions(db, knownActions);
+      for (const code of wakeCodes) wakeDormant(db, code);
+      upsertBars(db, toInsert);
+      const incStmt = db.prepare(
+        `INSERT INTO sync_state (code, first_date, last_date) VALUES (@code, @lastDate, @lastDate)
+         ON CONFLICT(code) DO UPDATE SET first_date = COALESCE(first_date, excluded.first_date),
+           last_date = MAX(COALESCE(last_date, excluded.last_date), excluded.last_date)`,
+      );
+      for (const code of written) incStmt.run({ code, lastDate: day });
+      incStmt.run({ code: INDEX_CODE, lastDate: day });
+      // After the rows, so the ticker's bar for D is stored before its whole history is queued for the new adjustment.
+      for (const code of refetchCodes) requireFullFetch(db, code);
+    }).immediate();
+  }
   for (const code of written) ctx.updated.add(code);
   ctx.updated.add(INDEX_CODE);
 }
@@ -171,7 +182,7 @@ async function bulkDates(ctx: SyncCtx, scope: BulkScope, idxRows: readonly Store
       recordIndexFailure(ctx, `bulk ${day}: ${e.message}`);
       return { gapFrom: null, indexFailed: true };
     }
-    storeBulkDay(ctx, scope, index, idxRows[i - 1]?.date ?? cursor, rows, actions);
+    await storeBulkDay(ctx, scope, index, idxRows[i - 1]?.date ?? cursor, rows, actions);
     report(ctx, 'daily', i + 1, idxRows.length);
   }
   return { gapFrom: null, indexFailed: false };

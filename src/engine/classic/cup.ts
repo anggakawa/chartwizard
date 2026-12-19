@@ -53,16 +53,14 @@ function walkHandle(bars: Bar[], rimIdx: number, rim: number, invalidation: numb
   return null;
 }
 
-/** The cup whose left rim is `left`, or null when the bars after it fail the shape or handle rules. */
-function buildCup(bars: Bar[], ctx: SeriesContext, left: Pivot): PatternHit | null {
-  const cfg = ctx.cfg.cup, a = ctx.atr[left.idx], n = bars.length;
-  if (!(a > 0)) return null;
+export type CupBowl = {
+  left: Pivot; rimIdx: number; rim: number; bottomIdx: number; depth: number; invalidation: number; fit: number;
+};
 
-  const returned = findReturn(bars, left, a, cfg);
-  if (returned < 0) return null;
-  let rimIdx = returned;
-  while (rimIdx + 1 < n && bars[rimIdx + 1].h > bars[rimIdx].h) rimIdx++;
-  // A few closes always fit a parabola (three exactly), so a spike of a few bars must not pass for a rounded bowl.
+/** Validates bowl geometry for a fixed `(left, rimIdx)`, returning the immutable bowl or null. */
+export function checkCupBowl(bars: Bar[], ctx: SeriesContext, left: Pivot, rimIdx: number): CupBowl | null {
+  const cfg = ctx.cfg.cup, a = ctx.atr[left.idx];
+  if (!(a > 0)) return null;
   if (rimIdx - left.idx < cfg.minBars) return null;
   const rim = bars[rimIdx].h;
   if (Math.abs(rim - left.price) > cfg.rimTolAtr * a) return null;
@@ -78,21 +76,44 @@ function buildCup(bars: Bar[], ctx: SeriesContext, left: Pivot): PatternHit | nu
   if (!(q.a > 0 && q.r2 >= cfg.minR2)) return null;
 
   const invalidation = rim - cfg.handleMaxRetrace * depth;
-  const handle = walkHandle(bars, rimIdx, rim, invalidation, cfg);
-  if (!handle) return null;
-  const { status, endIdx, lowest } = handle;
-
   const fit = (q.r2 - cfg.minR2) / (1 - cfg.minR2);
-  const shape = lowest === Infinity ? 1 : 1 - (rim - lowest) / (cfg.handleMaxRetrace * depth);
+  return { left, rimIdx, rim, bottomIdx, depth, invalidation, fit };
+}
+
+export function finalizeCup(
+  bars: Bar[], ctx: SeriesContext, bowl: CupBowl, status: PatternStatus, endIdx: number, lowest: number,
+): PatternHit {
+  const cfg = ctx.cfg.cup;
+  const shape = lowest === Infinity ? 1 : 1 - (bowl.rim - lowest) / (cfg.handleMaxRetrace * bowl.depth);
   return {
     kind: 'classic', name: 'cup_and_handle', bias: 'bullish', status,
-    startIdx: left.idx, endIdx,
-    points: [{ idx: left.idx, price: left.price, role: 'left_rim' }, { idx: bottomIdx, price: bars[bottomIdx].l, role: 'bottom' },
-      { idx: rimIdx, price: rim, role: 'right_rim' }],
-    lines: [{ from: { idx: left.idx, price: rim }, to: { idx: endIdx, price: rim }, role: 'rim' }],
-    ...positiveTarget(rim + depth), invalidation,
-    score: classicScore(ctx.cfg, fit, shape, classicVolume(bars, ctx, status, endIdx)),
+    startIdx: bowl.left.idx, endIdx,
+    points: [
+      { idx: bowl.left.idx, price: bowl.left.price, role: 'left_rim' },
+      { idx: bowl.bottomIdx, price: bars[bowl.bottomIdx].l, role: 'bottom' },
+      { idx: bowl.rimIdx, price: bowl.rim, role: 'right_rim' },
+    ],
+    lines: [{ from: { idx: bowl.left.idx, price: bowl.rim }, to: { idx: endIdx, price: bowl.rim }, role: 'rim' }],
+    ...positiveTarget(bowl.rim + bowl.depth), invalidation: bowl.invalidation,
+    score: classicScore(ctx.cfg, bowl.fit, shape, classicVolume(bars, ctx, status, endIdx)),
   };
+}
+
+/** The cup whose left rim is `left`, or null when the bars after it fail the shape or handle rules. */
+function buildCup(bars: Bar[], ctx: SeriesContext, left: Pivot): PatternHit | null {
+  const cfg = ctx.cfg.cup, a = ctx.atr[left.idx], n = bars.length;
+  if (!(a > 0)) return null;
+
+  const returned = findReturn(bars, left, a, cfg);
+  if (returned < 0) return null;
+  let rimIdx = returned;
+  while (rimIdx + 1 < n && bars[rimIdx + 1].h > bars[rimIdx].h) rimIdx++;
+  const bowl = checkCupBowl(bars, ctx, left, rimIdx);
+  if (!bowl) return null;
+
+  const handle = walkHandle(bars, rimIdx, bowl.rim, bowl.invalidation, cfg);
+  if (!handle) return null;
+  return finalizeCup(bars, ctx, bowl, handle.status, handle.endIdx, handle.lowest);
 }
 
 export const cupDetector: Detector = {

@@ -201,9 +201,10 @@ export function useLiveOrderbookList(): readonly string[] {
 
 export function useLiveOrderbook(code: string): LiveOrderbook | null {
   ensureStarted();
-  const norm = bareCode(code).toUpperCase();
+  const norm = code === '' ? '' : bareCode(code).toUpperCase();
   return useSyncExternalStore(
     cb => {
+      if (norm === '') return () => {};
       let set = bookListeners.get(norm);
       if (!set) { set = new Set(); bookListeners.set(norm, set); }
       set.add(cb);
@@ -212,15 +213,16 @@ export function useLiveOrderbook(code: string): LiveOrderbook | null {
         if (set && set.size === 0) bookListeners.delete(norm);
       };
     },
-    () => orderbooks.get(norm) ?? null,
+    () => (norm === '' ? null : orderbooks.get(norm) ?? null),
   );
 }
 
 export function useLiveTicks(code: string): readonly LiveTick[] {
   ensureStarted();
-  const norm = bareCode(code).toUpperCase();
+  const norm = code === '' ? '' : bareCode(code).toUpperCase();
   return useSyncExternalStore(
     cb => {
+      if (norm === '') return () => {};
       let set = tickListeners.get(norm);
       if (!set) { set = new Set(); tickListeners.set(norm, set); }
       set.add(cb);
@@ -229,7 +231,7 @@ export function useLiveTicks(code: string): readonly LiveTick[] {
         if (set && set.size === 0) tickListeners.delete(norm);
       };
     },
-    () => ticksByCode.get(norm) ?? EMPTY_TICKS,
+    () => (norm === '' ? EMPTY_TICKS : ticksByCode.get(norm) ?? EMPTY_TICKS),
   );
 }
 
@@ -247,14 +249,16 @@ export function useLiveRadarAlerts(): readonly LiveRadarAlert[] {
 /** Subscribes to the newest incoming Radar alert for a single ticker code without re-rendering on other tickers' alerts. */
 export function useLatestLiveAlert(code: string): LiveRadarAlert | null {
   ensureStarted();
-  const norm = bareCode(code).toUpperCase();
+  const norm = code === '' ? '' : bareCode(code).toUpperCase();
   const ref = useRef<LiveRadarAlert | null>(null);
   return useSyncExternalStore(
     cb => {
+      if (norm === '') return () => {};
       alertListeners.add(cb);
       return () => { alertListeners.delete(cb); };
     },
     () => {
+      if (norm === '') return null;
       let found: LiveRadarAlert | null = null;
       for (let i = 0; i < radarAlerts.length; i++) {
         if (radarAlerts[i].code === norm) { found = radarAlerts[i]; break; }
@@ -324,6 +328,29 @@ export function useHeldForCodes<T>(
       };
     },
     getSnapshot,
+  );
+}
+
+/** The real-time quote of a single code, without allocating an array per render. */
+export function useLiveQuote(code: string): LiveTickerQuote | undefined {
+  ensureStarted();
+  const norm = code === '' ? '' : bareCode(code).toUpperCase();
+  const snap = () => (norm === '' ? undefined : quotes.get(norm));
+  return useSyncExternalStore(
+    cb => {
+      if (norm === '') return () => {};
+      let set = quoteListeners.get(norm);
+      if (!set) { set = new Set(); quoteListeners.set(norm, set); }
+      set.add(cb);
+      return () => {
+        const s = quoteListeners.get(norm);
+        if (!s) return;
+        s.delete(cb);
+        if (s.size === 0) quoteListeners.delete(norm);
+      };
+    },
+    snap,
+    snap,
   );
 }
 

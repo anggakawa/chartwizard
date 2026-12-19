@@ -16,7 +16,7 @@ import { windowsText, type FlowTarget, type StockSort } from './view';
 import './rotation.css';
 
 /** `request` is a page asked for from outside the tab (the chart's Brokers panel); a higher `seq` is a new ask, even for the same page. */
-type Props = { status: AppStatus | null; request: (FlowTarget & { seq: number }) | null; onOpen(r: Omit<OpenRequest, 'seq'>): void; onSettings(): void };
+type Props = { status: AppStatus | null; request: (FlowTarget & { seq: number }) | null; onOpen(r: Omit<OpenRequest, 'seq'>): void; onSettings(): void; active?: boolean };
 
 type Route = { kind: 'stocks' } | { kind: 'brokers' } | { kind: 'stock'; code: string } | { kind: 'broker'; broker: string };
 type Detail = { route: Route; payload: RotationStockPayload | RotationBrokerPayload };
@@ -24,7 +24,7 @@ type Detail = { route: Route; payload: RotationStockPayload | RotationBrokerPayl
 const routeKey = (r: Route): string => (r.kind === 'stock' ? `s:${r.code}` : r.kind === 'broker' ? `b:${r.broker}` : r.kind);
 
 
-export const RotationTab = memo(function RotationTab({ status, request, onOpen, onSettings }: Props) {
+export const RotationTab = memo(function RotationTab({ status, request, onOpen, onSettings, active = true }: Props) {
   const [overview, setOverview] = useState<BrokerRotationOverview | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -47,35 +47,42 @@ export const RotationTab = memo(function RotationTab({ status, request, onOpen, 
   const latestDate = status?.latestDate ?? null;
   const attempt = Math.max(status?.arthara.lastAttempt?.at ?? 0, status?.invezgo.lastAttempt?.at ?? 0) || null;
 
-  // Overview only reloads when market/broker data changes (never on in-tab route switches).
+  // Overview only reloads when market/broker data changes (never on in-tab route switches or while hidden).
+  const overviewKeyRef = useRef<string | null>(null);
+  const overviewKey = `${latestDate ?? ''}|${attempt ?? ''}|${finished}`;
   useEffect(() => {
+    if (!active || overviewKeyRef.current === overviewKey) return;
     let live = true;
     setBusy(true);
     api.getBrokerRotation().then(
-      o => { if (live) { setOverview(o); setError(null); setBusy(false); } },
+      o => { if (live) { overviewKeyRef.current = overviewKey; setOverview(o); setError(null); setBusy(false); } },
       e => { if (live) { setError(errorText(e)); setBusy(false); } },
     );
     return () => { live = false; };
-  }, [latestDate, attempt, finished]);
+  }, [active, overviewKey]);
 
-  // Detail page (stock or broker drill-down) fetches only when viewing that detail route or when data refreshes.
+  // Detail page (stock or broker drill-down) fetches only when visible on that detail route or when data refreshes.
+  const detailKeyRef = useRef<string | null>(null);
+  const detailKey = `${key}|${overviewKey}`;
   useEffect(() => {
     if (route.kind !== 'stock' && route.kind !== 'broker') {
+      detailKeyRef.current = null;
       setDetail(null);
       return;
     }
+    if (!active || detailKeyRef.current === detailKey) return;
     let live = true;
     setBusy(true);
     const page: Promise<Detail> = route.kind === 'stock'
       ? api.getRotationStock(route.code).then(payload => ({ route, payload }))
       : api.getRotationBroker(route.broker).then(payload => ({ route, payload }));
     page.then(
-      d => { if (live) { setDetail(d); setError(null); setBusy(false); } },
+      d => { if (live) { detailKeyRef.current = detailKey; setDetail(d); setError(null); setBusy(false); } },
       e => { if (live) { setError(errorText(e)); setBusy(false); } },
     );
     return () => { live = false; };
     // `key` stands for `route`: a new object for the same page is not a new page.
-  }, [key, latestDate, attempt, finished]);
+  }, [active, key, detailKey]);
 
   const go = useCallback((next: Route) => setTrail(t => (routeKey(t[t.length - 1]) === routeKey(next) ? t : [...t, next])), []);
   const onStock = useCallback((code: string) => go({ kind: 'stock', code }), [go]);

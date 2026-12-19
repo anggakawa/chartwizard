@@ -2366,9 +2366,10 @@ input[type='range'] {
 
 .draw-flyout {
   position: fixed;
-  z-index: 40;
+  z-index: 60;
   display: flex;
   flex-direction: column;
+  gap: 2px;
   min-width: 234px;
   padding: 5px;
   border: 1px solid var(--border);
@@ -2378,16 +2379,28 @@ input[type='range'] {
   backdrop-filter: blur(16px);
 }
 
-.draw-toolbar .draw-flyout button {
+.draw-flyout button {
+  display: flex;
+  align-items: center;
   justify-content: flex-start;
   gap: 10px;
   width: 100%;
   height: 34px;
   padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
   font-size: var(--fs-control);
+  cursor: pointer;
 }
 
-.draw-toolbar .draw-flyout button[aria-checked='true'] {
+.draw-flyout button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text-strong);
+}
+
+.draw-flyout button[aria-checked='true'] {
   background: var(--accent-soft);
   color: var(--accent-text);
 }

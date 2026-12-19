@@ -4,7 +4,8 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { CloseIcon } from '../icons';
 import { useClearLines } from './useTheme';
 import {
-  LINE_DASHES, LINE_WIDTHS, PALETTE, defaultParams, effectiveColor, lineTemplates, lineVisible, parseParam, type IndicatorDef, type LineDash,
+  BAND_ALPHAS, LINE_DASHES, LINE_WIDTHS, PALETTE, bandStyleKey, bandTemplates, bandVisible, defaultParams, effectiveBandAlpha,
+  effectiveBandColor, effectiveColor, lineTemplates, lineVisible, parseParam, type IndicatorDef, type LineDash,
   type LineStyleOverride, type LineStyles, type LineWidth, type ParamValues,
 } from './indicators';
 
@@ -80,8 +81,10 @@ export function IndicatorSettings({ def, params, styles, defaultStyles, onSave, 
       if (v === null) invalid.add(spec.key); else parsed[spec.key] = v;
     }
   }
-  // The lines as the settings now stand (an MMA's labels follow its lengths), while every box is valid.
-  const lines = lineTemplates(def, invalid.size === 0 ? parsed : params);
+  // The lines and shaded bands as the settings now stand (an MMA's or VWAP Bands' labels follow its params), while every box is valid.
+  const activeParams = invalid.size === 0 ? parsed : params;
+  const lines = lineTemplates(def, activeParams);
+  const bands = bandTemplates(def, activeParams);
   // Clear lines sets a moving average's colour and thickness itself, so those controls stand aside while it is on.
   const clearLines = useClearLines();
   const setByClearLines = (l: { ma?: unknown }) => clearLines && l.ma !== undefined;
@@ -105,6 +108,11 @@ export function IndicatorSettings({ def, params, styles, defaultStyles, onSave, 
 
   function setLine(i: number, patch: LineStyleOverride) {
     setStyle(s => ({ ...s, [String(i)]: { ...s[String(i)], ...patch } }));
+  }
+
+  function setBand(i: number, patch: LineStyleOverride) {
+    const key = bandStyleKey(i);
+    setStyle(s => ({ ...s, [key]: { ...s[key], ...patch } }));
   }
 
   function submit(e: FormEvent) {
@@ -171,6 +179,25 @@ export function IndicatorSettings({ def, params, styles, defaultStyles, onSave, 
                   ) : (
                     <span className="style-note">{l.colors && s.color === undefined ? 'Colour by bar' : 'Histogram'}</span>
                   )}
+                </div>
+              );
+            })}
+            {bands.map((b, i) => {
+              const visible = bandVisible(style, i);
+              const label = b.name ?? `Band ${i + 1}`;
+              const alpha = effectiveBandAlpha(b, style, i);
+              const alphaOptions = BAND_ALPHAS.includes(alpha) ? BAND_ALPHAS : [...BAND_ALPHAS, alpha].sort((x, y) => x - y);
+              return (
+                <div key={`b${i}`} className={`style-row${visible ? '' : ' is-off'}`}>
+                  <label className="style-name">
+                    <input type="checkbox" checked={visible} onChange={() => setBand(i, { visible: !visible })} />
+                    {label}
+                  </label>
+                  <ColorPick color={effectiveBandColor(b, style, i)} label={label} onPick={c => setBand(i, { color: c })} />
+                  <select aria-label={`${label} opacity`} value={alpha} onChange={e => setBand(i, { alpha: Number(e.target.value) })}>
+                    {alphaOptions.map(a => <option key={a} value={a}>{`${Math.round(a * 100)}%`}</option>)}
+                  </select>
+                  <span className="style-note">Fill</span>
                 </div>
               );
             })}

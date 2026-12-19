@@ -556,3 +556,22 @@ describe('Net Foreign', () => {
   it('formats rupiah in the legend', () => expect(fmtIndicatorValue(-4.5e9, 'rp')).toBe('−Rp4.5 bn'));
   it('is listed under Volume', () => expect(searchIndicators('foreign', 'Volume').map(d => d.id)).toEqual(['netForeign']));
 });
+
+describe('VWAP Bands configurable areas', () => {
+  it('applies custom band fill colours, opacity, visibility, and outer multiplier via styles and params', () => {
+    const def = indicatorDef('vwapBands')!;
+    const params = { ...defaultParams(def), mult: 1.5, mult2: 3 };
+    const bars = randomWalk(9, 80);
+    const raw = def.compute(bars, params);
+    expect(raw.bands).toHaveLength(2);
+    expect(raw.bands!.map(b => b.name)).toEqual(['Outer Area (±3σ)', 'Inner Area (±1.5σ)']);
+
+    const parsed = parseStyles({ b0: { color: '#ff9800', alpha: 0.25 }, b1: { visible: false } });
+    expect(parsed).toEqual({ b0: { color: '#ff9800', alpha: 0.25 }, b1: { visible: false } });
+
+    const styled = applyStyles(raw, parsed);
+    expect(styled.bands).toHaveLength(1);
+    expect(styled.bands![0].color).toBe('#ff9800');
+    expect(styled.bands![0].alpha).toBe(0.25);
+  });
+});

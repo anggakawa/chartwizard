@@ -34,6 +34,7 @@ import {
 import { DrawingsPrimitive } from './DrawingsPrimitive';
 import { HighlightPrimitive } from './HighlightPrimitive';
 import { LevelsPrimitive } from './LevelsPrimitive';
+import { indicatorLayerId } from './layers';
 import { FlowPrimitive } from './FlowPrimitive';
 import { flowBarTooltip, markTooltip } from './orderflow-indicators';
 import { OverlayPrimitive } from './OverlayPrimitive';
@@ -69,6 +70,8 @@ type Props = {
   /** Shares the visible date window across panes when `syncRange` is enabled. */
   rangeSync?: RangeBus;
   syncRange?: boolean;
+  /** Top-to-bottom Photoshop-style background layer order (`paper:zones`, `ind:<uid>`). */
+  layerOrder?: readonly string[];
   /** Visual price series style: Candles, Hollow, Heikin Ashi, Line, Area, or Baseline. */
   chartType?: ChartType;
   /** The hit whose focus-mode dot is under the mouse (null when none), and a click on one. */
@@ -779,8 +782,12 @@ export const ChartView = memo(function ChartView(props: Props) {
     const h = handles.current;
     if (!h) return;
     const list = payload?.bars ?? [];
-    // Fibonacci levels and auto-trend channel bands are painted by the levels primitive.
-    h.levels.setModel(computed.flatMap(({ out, hidden }) => (out && !hidden && (out.path || out.band || out.lines.some(l => l.kind === 'level')) ? [out] : [])));
+    // Fibonacci levels, auto-trend channels, and curved volatility envelopes (VWAP Bands) are painted by the levels primitive.
+    h.levels.setModel(computed.flatMap(({ inst, out, hidden }) => (
+      out && !hidden && (out.path || out.band || (out.bands && out.bands.length > 0) || out.lines.some(l => l.kind === 'level'))
+        ? [{ id: indicatorLayerId(inst.uid), out }]
+        : []
+    )));
     // Order flow's drawings: the first shown Order-flow levels indicator's bars and zones, and every shown Big trades' markers.
     const shownFlow = computed.flatMap(({ out, hidden }) => (out && !hidden ? [out] : []));
     h.flow.setModel(shownFlow.find(o => o.profile)?.profile ?? null, shownFlow.flatMap(o => o.marks ?? []), list);
@@ -1097,7 +1104,12 @@ export const ChartView = memo(function ChartView(props: Props) {
       });
     }
     prim.setModel({ lines, zones, lastPrice: markPrice });
+    handles.current?.levels.setTradeZones(zones);
   }, [paperPos, paperOrds, markPrice, themeId]);
+
+  useEffect(() => {
+    if (props.layerOrder) handles.current?.levels.setLayerOrder(props.layerOrder);
+  }, [props.layerOrder]);
 
   // Bar Replay cut-point picker: tracks hovered candle with a vertical blue cut line and commits on click.
   const pickReplayRef = useRef(props.onPickReplayBar);
@@ -1249,7 +1261,7 @@ function updateIndicatorSeries(e: SeriesEntry, { def, out }: Computed, bars: rea
   const lines = seriesLines(out);
   // A live quote or a new bar: when nothing before the previous last bar changed, send only the points from there on, not
   // every point of a long intraday history.
-  const from = prevBars !== null && prevOut !== null && lines.length === e.series.length ? tailFrom(prevBars, seriesLines(prevOut), bars, lines) : null;
+  const from = prevBars !== null && prevOut !== null && lines.length === e.series.length ? tailFrom(prevBars, seriesLines(prevOut), bars, lines, def.id) : null;
   lines.forEach((l, i) => {
     const s = e.series[i];
     s.applyOptions({ priceFormat, lastValueVisible: lastValueVisible(def, l), priceLineVisible: false });

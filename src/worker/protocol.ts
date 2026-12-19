@@ -2,17 +2,21 @@
 import type { Bar, EngineConfig, PatternHit } from '../engine';
 import type { BacktestFilter, BacktestGroup, BacktestOccurrences, BacktestStats, BacktestSummary } from '../shared/backtest';
 import type { BrokerRotationComputation } from '../shared/broker-rotation';
+import type { ScannerRow, ScannerTf } from '../shared/ipc';
 import type { Market } from '../shared/markets';
 import type { ScreenerRow } from '../shared/screener';
 import type { SectorLevel, SectorResult } from '../shared/sectors';
 import type { StrategyRequest, StrategyResult, StrategyTrades } from '../shared/strategy';
+import type { RescanBatchItem } from './db-protocol';
 
 /** Who asked for a strategy run. A newer run of the tab supersedes its running one; an agent's runs (`mcp`) are never superseded, by the tab or by each other. */
 export type StrategyLane = 'tab' | 'mcp';
 
 export type ToWorker =
   | { type: 'chart'; id: number; bars: Bar[]; cfg: Partial<EngineConfig>; label: string /* e.g. 'BBCA D', for log lines */ }
+  | { type: 'scanner'; id: number; tf: ScannerTf; market: Market; engineVersion: string }
   | { type: 'rescan'; id: number; cacheVersion: string; cfg: Partial<EngineConfig> }
+  | { type: 'rescan:committed'; id: number; stored: number; error?: string }
   | { type: 'screener'; id: number; market: Market }
   | { type: 'sectors'; id: number; minValue: number; level: SectorLevel }
   | { type: 'rotation'; id: number }
@@ -26,7 +30,9 @@ export type ToWorker =
 
 export type FromWorker =
   | { type: 'chart:done'; id: number; hits: PatternHit[]; detectorErrors: string[] }
+  | { type: 'scanner:done'; id: number; rows: ScannerRow[] }
   | { type: 'rescan:progress'; id: number; done: number; total: number }
+  | { type: 'rescan:commit'; id: number; items: RescanBatchItem[] }
   | { type: 'rescan:done'; id: number; scanned: number; failed: number }
   | { type: 'screener:done'; id: number; rows: ScreenerRow[] }
   | { type: 'sectors:done'; id: number; result: SectorResult }

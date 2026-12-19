@@ -6,11 +6,13 @@ import { isWorkerEngine, type ProResearchWorkerEngine, type ResearchHost } from 
 import type { Db } from '../main/db/open';
 import type { Market } from '../shared/markets';
 import type { ScreenerRow } from '../shared/screener';
-import { brokerRotation } from '../main/broker-rotation/rows';
+import { brokerRotationAsync } from '../main/broker-rotation/rows';
 import { CLASSIFICATION_STAMP, getStamp } from '../main/db/arthara';
-import { screenerRows } from '../main/screener/rows';
-import { sectorRows } from '../main/sectors/rows';
+import { createScannerCache, scannerRowsAsync } from '../main/scanner/rows';
+import { screenerRowsMaybeAsync } from '../main/screener/rows';
+import { sectorRowsMaybeAsync } from '../main/sectors/rows';
 import { loadClassification, type Classification } from '../main/sectors/classification';
+import type { RescanBatchItem } from './db-protocol';
 import { rescanStale, scanChart, type JobLog, type ScanFn } from './jobs';
 import type { FromWorker, ToWorker } from './protocol';
 import { createBarsCache, createResearchHost } from './research-host';
@@ -19,8 +21,16 @@ import { createBarsCache, createResearchHost } from './research-host';
  * `openStore` opens `backtest.sqlite`; the handler calls it on the first backtest message, keeps the result and tries again after a throw.
  * `ax` opens `arthara.sqlite` read-only (null when it cannot), absent when the app runs without it; the handler calls it on the first
  * screener, sectors, backtest, strategy or rotation message, keeps a connection, and tries again on a later such message while it has none.
+ * `delegateRescanWrites`: when true (background worker in 3-worker mode), pattern rescan commits are batched and posted as `rescan:commit`
+ * to be written by the single DB/Sync worker rather than acquiring write locks on `market.sqlite` from this process.
  */
-export type WorkerHandlerDeps = { db: Db; scan?: ScanFn; openStore: () => Db; ax?: () => Db | null };
+export type WorkerHandlerDeps = {
+  db: Db;
+  scan?: ScanFn;
+  openStore: () => Db;
+  ax?: () => Db | null;
+  delegateRescanWrites?: boolean;
+};
 
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -52,26 +62,43 @@ export function createWorkerHandler(d: WorkerHandlerDeps, post: (m: FromWorker) 
     }
     return ax;
   };
+  const isPromise = <T>(v: T | Promise<T>): v is Promise<T> =>
+    typeof v === 'object' && v !== null && typeof (v as Promise<T>).then === 'function';
   /**
    * A computation with the Arthara database when it opens. A read of it that fails costs only Arthara: the computation runs again
    * without it (idx.co.id flow, the provider's sectors), and an error that happens without Arthara too is the computation's own.
    */
-  const withAx = <T>(compute: (axDb: Db | null) => T): T => {
+  const withAxMaybeAsync = <T>(compute: (axDb: Db | null) => T | Promise<T>): T | Promise<T> => {
     const opened = openAx();
     if (opened === null) return compute(null);
-    let result: T;
-    try {
-      result = compute(opened);
-    } catch (e) {
+    const onErr = (e: unknown): T | Promise<T> => {
       const plain = compute(null);
       if (!axFailing) log('warn', `reading arthara.sqlite failed; Chartwizard computes without it: ${messageOf(e)}`);
       axFailing = true;
       return plain;
+    };
+    try {
+      const result = compute(opened);
+      if (isPromise(result)) {
+        return result.then(v => { axFailing = false; return v; }, onErr);
+      }
+      axFailing = false;
+      return result;
+    } catch (e) {
+      return onErr(e);
     }
-    axFailing = false;
-    return result;
   };
-  const screener = (market: Market): ScreenerRow[] => withAx(axDb => screenerRows(d.db, market, axDb));
+  const screener = (market: Market): ScreenerRow[] | Promise<ScreenerRow[]> => withAxMaybeAsync(axDb => screenerRowsMaybeAsync(d.db, market, axDb));
+  const scannerCache = createScannerCache();
+  let nextCommitBatchId = 1;
+  const pendingCommits = new Map<number, { resolve: (stored: number) => void; reject: (e: Error) => void }>();
+  const delegateCommit = d.delegateRescanWrites
+    ? (items: RescanBatchItem[]): Promise<number> => new Promise((resolve, reject) => {
+      const id = nextCommitBatchId++;
+      pendingCommits.set(id, { resolve, reject });
+      post({ type: 'rescan:commit', id, items });
+    })
+    : undefined;
   /** The stored IDX-IC classification for the backtest and strategy reads; cached by stamp so filter clicks avoid re-reading. */
   let cachedClass: { stamp: number | null; value: Classification | null } | null = null;
   const classification = (): Classification | null => {
@@ -148,45 +175,82 @@ export function createWorkerHandler(d: WorkerHandlerDeps, post: (m: FromWorker) 
           post({ type: 'failed', id: m.id, message: messageOf(e) });
         }
         return;
+      case 'scanner':
+        scannerRowsAsync(d.db, m.tf, m.market, m.engineVersion, scannerCache).then(
+          rows => post({ type: 'scanner:done', id: m.id, rows }),
+          (e: unknown) => post({ type: 'failed', id: m.id, message: messageOf(e) }),
+        );
+        return;
       case 'screener':
         try {
-          post({ type: 'screener:done', id: m.id, rows: screener(m.market) });
+          const r = screener(m.market);
+          if (isPromise(r)) {
+            r.then(
+              rows => post({ type: 'screener:done', id: m.id, rows }),
+              (e: unknown) => post({ type: 'failed', id: m.id, message: messageOf(e) }),
+            );
+          } else {
+            post({ type: 'screener:done', id: m.id, rows: r });
+          }
         } catch (e) {
           post({ type: 'failed', id: m.id, message: messageOf(e) });
         }
         return;
-      case 'sectors':
+      case 'sectors': {
+        const started = Date.now();
         try {
-          const started = Date.now();
-          const result = withAx(axDb => sectorRows(d.db, m.minValue, m.level, axDb));
-          log('info', `sectors: ${result.sectors.length} sectors at Rp${m.minValue} in ${Date.now() - started} ms`);
-          post({ type: 'sectors:done', id: m.id, result });
+          const r = withAxMaybeAsync(axDb => sectorRowsMaybeAsync(d.db, m.minValue, m.level, axDb));
+          if (isPromise(r)) {
+            r.then(
+              result => {
+                log('info', `sectors: ${result.sectors.length} sectors at Rp${m.minValue} in ${Date.now() - started} ms`);
+                post({ type: 'sectors:done', id: m.id, result });
+              },
+              (e: unknown) => post({ type: 'failed', id: m.id, message: messageOf(e) }),
+            );
+          } else {
+            log('info', `sectors: ${r.sectors.length} sectors at Rp${m.minValue} in ${Date.now() - started} ms`);
+            post({ type: 'sectors:done', id: m.id, result: r });
+          }
         } catch (e) {
           post({ type: 'failed', id: m.id, message: messageOf(e) });
         }
         return;
-      case 'rotation':
-        try {
-          // The rotation is made of Arthara's broker rows: without the database there is nothing to fall back to.
-          const opened = openAx();
-          if (opened === null) throw new Error('arthara.sqlite could not be opened read-only');
-          const started = Date.now();
-          const result = brokerRotation(d.db, opened);
-          log('info', `broker rotation: ${result.stocks.length} stocks, ${result.reports.length} brokers through ${result.asOf ?? 'no session'} in ${Date.now() - started} ms`);
-          post({ type: 'rotation:done', id: m.id, result });
-        } catch (e) {
-          post({ type: 'failed', id: m.id, message: messageOf(e) });
+      }
+      case 'rotation': {
+        // The rotation is made of Arthara's broker rows: without the database there is nothing to fall back to.
+        const opened = openAx();
+        if (opened === null) {
+          post({ type: 'failed', id: m.id, message: 'arthara.sqlite could not be opened read-only' });
+          return;
         }
+        const started = Date.now();
+        brokerRotationAsync(d.db, opened).then(
+          result => {
+            log('info', `broker rotation: ${result.stocks.length} stocks, ${result.reports.length} brokers through ${result.asOf ?? 'no session'} in ${Date.now() - started} ms`);
+            post({ type: 'rotation:done', id: m.id, result });
+          },
+          (e: unknown) => post({ type: 'failed', id: m.id, message: messageOf(e) }),
+        );
         return;
+      }
       case 'rescan':
         rescanStale({
-          db: d.db, cacheVersion: m.cacheVersion, cfg: m.cfg, log, scan: d.scan,
+          db: d.db, cacheVersion: m.cacheVersion, cfg: m.cfg, log, scan: d.scan, commitBatch: delegateCommit,
           onProgress: (done, total) => post({ type: 'rescan:progress', id: m.id, done, total }),
         }).then(
           r => post({ type: 'rescan:done', id: m.id, scanned: r.scanned, failed: r.failed }),
           (e: unknown) => post({ type: 'failed', id: m.id, message: messageOf(e) }),
         );
         return;
+      case 'rescan:committed': {
+        const p = pendingCommits.get(m.id);
+        if (!p) return;
+        pendingCommits.delete(m.id);
+        if (m.error !== undefined) p.reject(new Error(m.error));
+        else p.resolve(m.stored);
+        return;
+      }
       case 'backtest':
         startWhenReady(engine => engine.buildBacktest(researchHost(openedStore()), {
           version: m.version, cfg: m.cfg,

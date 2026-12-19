@@ -31,7 +31,7 @@ import { openOrderflowSafely } from './orderflow/open';
 import { openIntradayStoreSafely } from './intraday/open-store';
 import { createController, logSecrets } from './controller';
 import { openArtharaDb } from './db/arthara';
-import { dailyBackup, journalSibling, newestGoodBackup, orderflowSibling, restoreBackup } from './db/backup';
+import { journalSibling, newestGoodBackup, orderflowSibling, restoreBackup } from './db/backup';
 import { openJournalDb } from './db/journal';
 import { prepareJournalFile } from './db/journal-recovery';
 import { checkDbFile, openDb, type Db } from './db/open';
@@ -40,7 +40,9 @@ import { createChartRenderer } from './electron/chart-renderer';
 import { electronDialogs } from './electron/dialogs';
 import { createUpdater } from './electron/updater';
 import { createMainWindow } from './electron/window';
+import { spawnDbWorkerPort } from './electron/db-worker-process';
 import { spawnWorkerPort } from './electron/worker-process';
+import { createDbWorkerClient } from './db-worker-client';
 import { createHandlers, readWatchlist } from './ipc/handlers';
 import { registerIpc } from './ipc/register';
 import { createLicenseClient } from './license/client';
@@ -291,10 +293,20 @@ async function main(paths: AppPaths): Promise<void> {
   };
   logger.setSecrets(logSecrets(db, safeStorage));
 
-  // Spawned lazily, on the first rescan or chart scan, so always after openDb above. The worker reads the Arthara file only when
-  // main opened (and so migrated) it.
+  // Three dedicated utilityProcess workers (spawned lazily on first use, always after openDb migrated the schemas):
+  // 1. dbWorker: single SQLite writer for heavy sync/intraday writes, batched pattern commits, and backups/quick_checks.
+  // 2. interactive worker: latency-sensitive UI compute (chart scan, scanner, screener, sectors, rotation, strategy).
+  // 3. background worker (BELOW_NORMAL priority): rescan, backtest build, and intraday batch scans.
+  const dbWorker = createDbWorkerClient(
+    () => spawnDbWorkerPort(paths.dbFile, intradayDb === null ? null : paths.intradayFile, logger), logger,
+  );
   const worker = createWorkerClient(
-    () => spawnWorkerPort(paths.dbFile, paths.backtestFile, ax === null ? null : paths.artharaFile, logger), logger,
+    {
+      interactive: () => spawnWorkerPort(paths.dbFile, paths.backtestFile, ax === null ? null : paths.artharaFile, logger, 'interactive'),
+      background: () => spawnWorkerPort(paths.dbFile, paths.backtestFile, ax === null ? null : paths.artharaFile, logger, 'background'),
+      commitRescanBatch: items => dbWorker.commitRescanBatch(items),
+    },
+    logger,
   );
   /** The auto-sync check, started once the window exists. */
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -345,11 +357,27 @@ async function main(paths: AppPaths): Promise<void> {
   const addonEnabled = (): boolean => readAddonEnabled(db);
   // One add-on client for the process, so its in-flight limit and daily cap are shared by every run; the day's count is kept in
   // the settings so a restart does not give the day's cap back.
+  // Debounce artharaAddonCalls counter writes (5s + flush on exit) so every single API call does not take a main-thread SQLite write lock.
+  let pendingAddonCalls: { day: string; calls: number } | null = null;
+  let addonCallsTimer: ReturnType<typeof setTimeout> | undefined;
+  const flushAddonCalls = (): void => {
+    clearTimeout(addonCallsTimer);
+    addonCallsTimer = undefined;
+    if (pendingAddonCalls === null || !db.open) return;
+    const v = pendingAddonCalls;
+    pendingAddonCalls = null;
+    try {
+      setSetting(db, KEYS.artharaAddonCalls, JSON.stringify(v));
+    } catch {
+      // Best-effort counter persistence.
+    }
+  };
   const addonClient = createArtharaAddonClient({
     relay: addonRelay,
     now: () => new Date(),
     counter: {
       load: () => {
+        if (pendingAddonCalls !== null) return pendingAddonCalls;
         try {
           const v = JSON.parse(getSetting(db, KEYS.artharaAddonCalls) ?? 'null') as { day?: unknown; calls?: unknown } | null;
           return v !== null && typeof v.day === 'string' && typeof v.calls === 'number' ? { day: v.day, calls: v.calls } : null;
@@ -357,7 +385,10 @@ async function main(paths: AppPaths): Promise<void> {
           return null;
         }
       },
-      save: v => setSetting(db, KEYS.artharaAddonCalls, JSON.stringify(v)),
+      save: v => {
+        pendingAddonCalls = v;
+        addonCallsTimer ??= setTimeout(flushAddonCalls, 5000);
+      },
     },
   });
   // The picks follow the add-on's decisive state (`addon.decisive()`): an `unreachable` answer or a failed link never moves them,
@@ -559,6 +590,7 @@ async function main(paths: AppPaths): Promise<void> {
   const proResearchInstalled = (): boolean => addonRegistry.getInstance(ADDON_IDS.proResearch) !== null;
   const ctrl = createController({
     db,
+    dbWorker,
     journal: journalDb,
     log: logger,
     safe: safeStorage,
@@ -795,6 +827,7 @@ async function main(paths: AppPaths): Promise<void> {
     liveOrderflow: code => (addonStream.running() ? liveOrderflow?.today(code) ?? null : null),
     log: logger,
     worker,
+    dbWorker,
     safe: safeStorage,
     now: () => new Date(),
     dialogs: headless ? headlessDialogs(logger) : electronDialogs(() => win),
@@ -820,7 +853,9 @@ async function main(paths: AppPaths): Promise<void> {
       addonStream.stop();
       addonUpdater.stop();
       update.stop();
+      flushAddonCalls();
       worker.dispose();
+      dbWorker.dispose();
       void mcpHost.close().catch((e: unknown) => logger.warn('closing the MCP pipe before the restart failed', e));
       void liveBridge.close().catch((e: unknown) => logger.warn('closing the live bridge before the restart failed', e));
       chartRenderer.dispose();
@@ -883,7 +918,9 @@ async function main(paths: AppPaths): Promise<void> {
       account,
       listAddons: () => handlers.listAddons(),
     });
+    flushAddonCalls();
     worker.dispose();
+    dbWorker.dispose();
     chartRenderer.dispose();
     closeArthara();
     closeIntraday();
@@ -919,32 +956,32 @@ async function main(paths: AppPaths): Promise<void> {
     void ctrl.maybeExtra();
   };
   const runStartupBackups = (): void => {
-    // Runs asynchronously after the window is up; dailyBackup deduplicates by target file so post-sync backups never collide.
+    // Runs asynchronously off the main thread in dbWorker (including PRAGMA quick_check); dailyBackup deduplicates by target file.
     void (async () => {
       if (check === 'ok' && db.open) {
         try {
-          await dailyBackup(db, paths.backupDir, new Date());
+          await dbWorker.dailyBackup(paths.dbFile, paths.backupDir, new Date(), 'market');
         } catch (e) {
           logger.warn('daily backup failed', e);
         }
       }
       if (of !== null && of.open) {
         try {
-          await dailyBackup(of, paths.backupDir, new Date(), 'orderflow');
+          await dbWorker.dailyBackup(paths.orderflowFile, paths.backupDir, new Date(), 'orderflow');
         } catch (e) {
           logger.warn('daily backup of the order flow failed', e);
         }
       }
       if (intradayDb !== null && intradayDb.open) {
         try {
-          await dailyBackup(intradayDb, paths.backupDir, new Date(), 'intraday');
+          await dbWorker.dailyBackup(paths.intradayFile, paths.backupDir, new Date(), 'intraday');
         } catch (e) {
           logger.warn('daily backup of the intraday store failed', e);
         }
       }
       if (journalDb.open) {
         try {
-          await dailyBackup(journalDb, paths.backupDir, new Date(), 'journal');
+          await dbWorker.dailyBackup(paths.journalFile, paths.backupDir, new Date(), 'journal');
         } catch (e) {
           logger.warn('daily backup of the trading journal failed', e);
         }
@@ -1002,7 +1039,9 @@ async function main(paths: AppPaths): Promise<void> {
     addonStream.stop();
     addonUpdater.stop();
     update.stop();
+    flushAddonCalls();
     worker.dispose();
+    dbWorker.dispose();
     void mcpHost.close().catch((e: unknown) => logger.warn('closing the MCP pipe failed', e));
     void liveBridge.close().catch((e: unknown) => logger.warn('closing the live bridge failed', e));
     chartRenderer.dispose();

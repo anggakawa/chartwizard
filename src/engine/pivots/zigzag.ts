@@ -44,6 +44,73 @@ export function zigzag(bars: Bar[], atr: number[], k: number): Pivot[] {
   return out;
 }
 
+/**
+ * Online ATR zigzag that advances one bar at a time via `step(i)`, producing the exact same `Pivot[]`
+ * at every step `i` as `zigzag(bars.slice(0, i + 1), atr, k)` in O(1) amortized time per bar.
+ * Confirmed pivots in `confirmed` are append-only and never mutate; `pivots` holds `[...confirmed, candidate]`.
+ */
+export type IncrementalZigzag = {
+  readonly k: number;
+  readonly confirmed: Pivot[];
+  readonly pivots: Pivot[];
+  step(i: number): void;
+};
+
+export function createIncrementalZigzag(bars: readonly Bar[], atr: readonly number[], k: number): IncrementalZigzag {
+  const confirmed: Pivot[] = [];
+  const pivots: Pivot[] = [];
+  const his: number[] = [];
+  const los: number[] = [];
+  let up = true, hi = 0, hiIdx = 0, lo = 0, loIdx = 0;
+  let initialized = false;
+
+  return {
+    k,
+    confirmed,
+    pivots,
+    step(i: number): void {
+      const b = bars[i];
+      if (!initialized) {
+        initialized = true;
+        his.push(0);
+        los.push(0);
+        hi = b.h; hiIdx = 0; lo = b.l; loIdx = 0;
+        pivots.push({ idx: 0, price: hi, type: 'H', confirmedAt: -1 });
+        return;
+      }
+      const ok = atr[i] > 0;
+      while (his.length > 0 && bars[his[his.length - 1]].h < b.h) his.pop();
+      his.push(i);
+      while (los.length > 0 && bars[los[los.length - 1]].l > b.l) los.pop();
+      los.push(i);
+      if (up) {
+        if (b.h > hi) { hi = b.h; hiIdx = i; }
+        else if (ok && b.c <= hi - k * atr[i]) {
+          const p: Pivot = { idx: hiIdx, price: hi, type: 'H', confirmedAt: i };
+          confirmed.push(p);
+          pivots[pivots.length - 1] = p;
+          up = false; loIdx = firstAfter(los, hiIdx); lo = bars[loIdx].l;
+          pivots.push({ idx: loIdx, price: lo, type: 'L', confirmedAt: -1 });
+          return;
+        }
+      } else {
+        if (b.l < lo) { lo = b.l; loIdx = i; }
+        else if (ok && b.c >= lo + k * atr[i]) {
+          const p: Pivot = { idx: loIdx, price: lo, type: 'L', confirmedAt: i };
+          confirmed.push(p);
+          pivots[pivots.length - 1] = p;
+          up = true; hiIdx = firstAfter(his, loIdx); hi = bars[hiIdx].h;
+          pivots.push({ idx: hiIdx, price: hi, type: 'H', confirmedAt: -1 });
+          return;
+        }
+      }
+      pivots[pivots.length - 1] = up
+        ? { idx: hiIdx, price: hi, type: 'H', confirmedAt: -1 }
+        : { idx: loIdx, price: lo, type: 'L', confirmedAt: -1 };
+    },
+  };
+}
+
 /** First entry of the ascending index list `st` that is greater than `a`; the caller ensures one exists. */
 function firstAfter(st: number[], a: number): number {
   let lo = 0, hi = st.length - 1;

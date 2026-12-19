@@ -28,6 +28,8 @@ type Props = {
   status: AppStatus | null; onOpen(r: { code: string; tf: ChartTf }): void;
   /** Whether US or crypto tickers are stored: only then are the market buttons shown. */
   multiMarket: boolean;
+  /** Whether this tab is currently visible; hidden tabs defer post-sync reloads until focused. */
+  active?: boolean;
 };
 type Kind = 'preset' | 'saved' | 'new';
 
@@ -68,7 +70,7 @@ const Row = memo(function Row({ r, columns, market, onOpen }: { r: ScreenerRow; 
   );
 });
 
-export const ScreenerTab = memo(function ScreenerTab({ status, onOpen, multiMarket }: Props) {
+export const ScreenerTab = memo(function ScreenerTab({ status, onOpen, multiMarket, active = true }: Props) {
   const [chosen, setChosen] = useState<Market>(() => { const m = readStorage(MARKET_KEY); return isMarket(m) ? m : 'IDX'; });
   // The tickers load after the tab mounts, so the remembered market applies only once there is more than IDX to choose from.
   const market: Market = multiMarket ? chosen : 'IDX';
@@ -99,14 +101,17 @@ export const ScreenerTab = memo(function ScreenerTab({ status, onOpen, multiMark
     wasSyncing.current = syncing;
   }, [syncing]);
 
+  const fetchedKeyRef = useRef<string | null>(null);
+  const fetchKey = `${market}|${latestDate ?? ''}|${syncsFinished}|${artharaVersion}`;
   useEffect(() => {
+    if (!active || fetchedKeyRef.current === fetchKey) return;
     let live = true;   // a response arriving after this effect is cleaned up is for a market or sync no longer shown
     api.listScreener(market).then(
-      p => { if (live) { setLoaded({ market, payload: p }); setLoadError(null); } },
+      p => { if (live) { fetchedKeyRef.current = fetchKey; setLoaded({ market, payload: p }); setLoadError(null); } },
       e => { if (live) setLoadError(errorText(e)); },
     );
     return () => { live = false; };
-  }, [market, latestDate, syncsFinished, artharaVersion]);
+  }, [active, market, fetchKey]);
 
   useEffect(() => {
     api.getSavedScreens().then(setSaved, e => setActionError(errorText(e)));

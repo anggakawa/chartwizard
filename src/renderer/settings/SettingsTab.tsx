@@ -291,20 +291,29 @@ export const SettingsTab = memo(function SettingsTab({ status }: { status: AppSt
     });
   }
 
+  const scrollRafRef = useRef<number | null>(null);
+  const activeIdRef = useRef(activeId);
+  activeIdRef.current = activeId;
+  useEffect(() => () => { if (scrollRafRef.current !== null) cancelAnimationFrame(scrollRafRef.current); }, []);
+
   function handleContentScroll() {
-    const container = contentRef.current;
-    if (!container) return;
-    const topOffset = container.getBoundingClientRect().top + 80;
-    let current = activeId;
-    for (const g of sections) {
-      for (const item of g.items) {
-        const el = container.querySelector<HTMLElement>(`#${item.id}`);
-        if (el && el.getBoundingClientRect().top <= topOffset) {
-          current = item.id;
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      const container = contentRef.current;
+      if (!container) return;
+      const topOffset = container.getBoundingClientRect().top + 80;
+      let current = activeIdRef.current;
+      for (const g of sections) {
+        for (const item of g.items) {
+          const el = container.querySelector<HTMLElement>(`#${item.id}`);
+          if (el && el.getBoundingClientRect().top <= topOffset) {
+            current = item.id;
+          }
         }
       }
-    }
-    if (current !== activeId) setActiveId(current);
+      if (current !== activeIdRef.current) setActiveId(current);
+    });
   }
 
   if (settings === null) {

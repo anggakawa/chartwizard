@@ -40,6 +40,29 @@ export function pressureOf(code: string): number | null {
   return entries.get(bareCode(code).toUpperCase())?.pressure ?? null;
 }
 
+/** The order book reading of a single code, without allocating an array per render. */
+export function useBookReading(code: string): BookEntry | undefined {
+  ensureStarted();
+  const norm = code === '' ? '' : bareCode(code).toUpperCase();
+  const snap = () => (norm === '' ? undefined : entries.get(norm));
+  return useSyncExternalStore(
+    cb => {
+      if (norm === '') return () => {};
+      let set = listeners.get(norm);
+      if (!set) { set = new Set(); listeners.set(norm, set); }
+      set.add(cb);
+      return () => {
+        const s = listeners.get(norm);
+        if (!s) return;
+        s.delete(cb);
+        if (s.size === 0) listeners.delete(norm);
+      };
+    },
+    snap,
+    snap,
+  );
+}
+
 /** What the window holds for these codes, by code; changes only when one of them does. */
 export function useBookReadings(codes: readonly string[]): Readonly<Record<string, BookEntry>> {
   ensureStarted();

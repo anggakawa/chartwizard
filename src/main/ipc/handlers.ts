@@ -110,6 +110,7 @@ import { CLOSE_HOUR_WIB } from '../sync/config';
 import { wibDate } from '../sync/dates';
 import { DEFAULT_AUTO_SYNC_TIME, parseHhMm } from '../sync-trigger';
 import type { UpdateService } from '../update/service';
+import type { DbWorkerClient } from '../db-worker-client';
 import type { WorkerClient } from '../worker-client';
 
 export type FileFilter = { name: string; extensions: string[] };
@@ -133,6 +134,8 @@ export type HandlerDeps = {
   ctrl: Controller;
   log: Log;
   worker: WorkerClient;
+  /** Optional dedicated DB/Sync worker to offload manual backups & integrity checks off the main thread. */
+  dbWorker?: DbWorkerClient;
   dialogs: Dialogs;
   safe: SafeStorageLike;
   appVersion: string;
@@ -531,7 +534,7 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
     return withOrderflow<SettingsView['orderflow']>(o => orderflowView({ db, of: o, now: d.now() }), null);
   }
   /** Order flow for a chart, and, not awaited, on demand for a stock outside the collection: the chart reloads when it stored something. */
-  function orderflowFor(code: string, tf: ChartPayload['tf'], bars: readonly Bar[], adjusted: boolean): ChartOrderflow {
+  function orderflowFor(code: string, tf: ChartPayload['tf'], bars: readonly Pick<Bar, 't'>[], adjusted: boolean): ChartOrderflow {
     void ctrl.ensureOrderflow(code);
     const day = d.liveOrderflow?.(code) ?? null;
     const live = day === null ? null : { date: wibDate(d.now()), ...day };
@@ -685,6 +688,15 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
       return { ...payload, bars, hits, detectorErrors, flow, orderflow, book };
     },
 
+    async getChartOrderflow(req) {
+      const { code, tf, adjusted, times } = (req ?? {}) as { code?: unknown; tf?: unknown; adjusted?: unknown; times?: unknown };
+      if (!isCode(code) || !isChartTf(tf) || !Array.isArray(times) || times.length > MAX_REPLAY_BARS) {
+        throw new Error('Invalid orderflow request');
+      }
+      const bars = times.map(t => ({ t: Number(t) })).filter(b => Number.isFinite(b.t));
+      return orderflowFor(code, tf, bars, !!adjusted);
+    },
+
     async listScanner(tf, market = 'IDX'): Promise<ScannerList> {
       if (!isMarket(market)) throw new Error('Unknown market');
       const intradayTf = isScanIntradayTf(tf);
@@ -694,21 +706,30 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
       // An intraday timeframe requires Pro Research.
       if (intradayTf) requirePro(hasProResearch());
       const version = cacheVersion(ctrl.engineOverrides());
-      const names = new Map(
-        (db.prepare('SELECT code, name FROM tickers WHERE market = ?').all(market) as { code: string; name: string }[]).map(t => [t.code, t.name]),
-      );
-      const { traded, ratios } = liquidityMaps(market);
-      const hits = listPatterns(db, tf, version).filter(p => marketOf(p.code) === market);
-      const trends = trendMaps(market, hits.map(p => p.code));
-      // The liquidity and trend columns are the daily figures on every timeframe.
-      const rows: ScannerRow[] = hits.map(p => {
-        const t = trends.get(p.code);
-        return {
-          code: p.code, name: names.get(p.code) ?? p.code, tf, startDate: p.startDate, endDate: p.endDate,
-          avgValue20: traded.get(p.code) ?? 0, volRatio20: ratios.get(p.code) ?? null, hit: p.hit,
-          trend: t?.trend ?? null, lastClose: t?.lastClose ?? null,
-        };
-      });
+      let rows: ScannerRow[];
+      const hasAny = db.prepare('SELECT 1 FROM patterns WHERE tf = ? AND engine_version = ? LIMIT 1').get(tf, version) !== undefined;
+      if (!hasAny) {
+        rows = [];
+      } else if (d.worker.scanner) {
+        // Run liquidity, pattern JSON.parse, recent bars, and trend summarization off Main in the Interactive Worker.
+        rows = await d.worker.scanner(tf, market, version);
+      } else {
+        const names = new Map(
+          (db.prepare('SELECT code, name FROM tickers WHERE market = ?').all(market) as { code: string; name: string }[]).map(t => [t.code, t.name]),
+        );
+        const { traded, ratios } = liquidityMaps(market);
+        const hits = listPatterns(db, tf, version).filter(p => marketOf(p.code) === market);
+        const trends = trendMaps(market, hits.map(p => p.code));
+        // The liquidity and trend columns are the daily figures on every timeframe.
+        rows = hits.map(p => {
+          const t = trends.get(p.code);
+          return {
+            code: p.code, name: names.get(p.code) ?? p.code, tf, startDate: p.startDate, endDate: p.endDate,
+            avgValue20: traded.get(p.code) ?? 0, volRatio20: ratios.get(p.code) ?? null, hit: p.hit,
+            trend: t?.trend ?? null, lastClose: t?.lastClose ?? null,
+          };
+        });
+      }
       if (intradayTf) {
         const record = getIntradayScan(db, tf);
         if (record === null) return { rows, hidden: 0, scan: null };
@@ -901,12 +922,14 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
         || (d.journalDb !== undefined && d.journalDb !== null
           && (isOpenDbFile(d.journalDb, file) || isOpenDbFile(d.journalDb, journalSibling(file))))
       ) throw new Error('Choose a different file than the open database');
-      await backupTo(db, file);
+      const copyOut = (target: Db, dest: string): Promise<void> =>
+        d.dbWorker && target.name && target.name !== ':memory:' ? d.dbWorker.backupTo(target.name, dest) : backupTo(target, dest);
+      await copyOut(db, file);
       // The order flow goes with it, in a file beside it: it is the one dataset that cannot be downloaded again.
-      if (of !== null && of.open) await backupTo(of, orderflowSibling(file));
+      if (of !== null && of.open) await copyOut(of, orderflowSibling(file));
       // The trading journal goes beside the market backup too; the next start restores it when present.
       if (d.journalDb !== undefined && d.journalDb !== null && d.journalDb.open) {
-        await backupTo(d.journalDb, journalSibling(file));
+        await copyOut(d.journalDb, journalSibling(file));
       }
       return file;
     },

@@ -12,8 +12,9 @@ export { DEFAULTS, ENGINE_VERSION, resolveConfig, type CandleSetting, type Candl
 export { buildContext, type Detector, type SeriesContext } from './context';
 export type { Pivot, PivotSet } from './pivots/zigzag';
 // The chart's auto Fibonacci indicators measure the swings the detectors see.
-export { zigzag } from './pivots/zigzag';
+export { zigzag, createIncrementalZigzag, type IncrementalZigzag } from './pivots/zigzag';
 export { scanSeries, type ScanOptions } from './scan';
+export { createIncrementalScanner, type IncrementalScanner } from './incremental';
 export { aggregate, weekKey } from './aggregate';
 export { rsi } from './indicators/rsi';
 // The chart's indicator overlays draw these too, so the lines match what the detectors computed.

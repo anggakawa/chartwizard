@@ -4,6 +4,7 @@ import type { Bar, PatternHit, PatternKind } from '../../engine/index';
 import type { BacktestSummary } from '../../shared/backtest';
 import { isIntradayTf } from '../../shared/intraday';
 import { TF_LABEL, type AppStatus, type ChartPayload, type ChartTf, type TickerItem } from '../../shared/ipc';
+import type { ChartOrderflow } from '../../shared/orderflow';
 import { isProState } from '../../shared/license';
 import { intradayAccess } from './intraday-access';
 import { applyLiveQuoteToPayload, type LiveTickerQuote } from '../../shared/live-feed';
@@ -20,6 +21,7 @@ import { recordFor, recordLine, recordTitle } from '../backtest/record';
 import { top3BidShare } from '../../shared/book-pressure';
 import { api } from '../api';
 import { useBookReadings } from '../book-feed';
+import { useOrderflowLive } from '../status-store';
 import { readStorage, writeStorage } from '../storage';
 import {
   BoltIcon, BuildingIcon, ChevronDownIcon, CloseIcon, CompareIcon, FxIcon, LayersIcon, Layout1Icon, Layout2Icon, Layout4Icon, LinkIcon,
@@ -53,6 +55,7 @@ import { IndicatorSettings } from './IndicatorSettings';
 import { FLOW_ENSURE_DEBOUNCE_MS, flowCodes } from './flow-ensure';
 import { IndicatorsDialog } from './IndicatorsDialog';
 import { INDICATORS, defaultParams, distinctStyles, indicatorDef, type LineStyles, type ParamValues } from './indicators';
+import { LAYER_ORDER_KEY, moveLayer, parseLayerOrder, resolveLayerOrder } from './layers';
 import { SHORTCUTS, matchShortcut, type CommandItem } from './keymap';
 import { ObjectTreePanel } from './ObjectTreePanel';
 import { OrderbookPanel, type OrderDraftRequest } from './OrderbookPanel';
@@ -134,8 +137,10 @@ const SYNC_LABELS = [
 const KINDS: { kind: PatternKind; label: string }[] = [
   { kind: 'classic', label: 'Classic' }, { kind: 'level', label: 'S/R' }, { kind: 'candle', label: 'Candles' }, { kind: 'divergence', label: 'Divergence' },
 ];
+const ORDERFLOW_INDICATOR_IDS = new Set(['delta', 'flowLevels', 'bigTrades']);
 
-export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, onUnlock, onFlow, summary, orderflowLive = 0 }: Props) {
+export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, onUnlock, onFlow, summary, orderflowLive: orderflowLiveProp = 0 }: Props) {
+  const orderflowLive = useOrderflowLive(orderflowLiveProp);
   const [state, dispatch] = useReducer(chartReducer, null, () => initChartState(readStorage(LAYOUT_KEY)));
   const saved = serializeLayout(state);
   useEffect(() => writeStorage(LAYOUT_KEY, saved), [saved]);
@@ -151,9 +156,8 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
   /** Per-pane counter bumped on every explicit symbol open so clicking any code (even the current one) refreshes & recenters. */
   const [resetSeqs, setResetSeqs] = useState<[number, number, number, number]>([0, 0, 0, 0]);
   // New final bars, a live refresh and a pruned live day all change the bars `loadChart` returns.
+  // Live orderflow ticks are patched lightweight via `api.getChartOrderflow` instead of reloading full charts every 10s.
   const version = dataVersion(status);
-  // The panes also reload as today's live order flow moves; paper trading and the compare list have no use for that.
-  const loadVersion = dataVersion(status, orderflowLive);
   // New engine thresholds change the hits `loadChart` returns, so a save reloads the chart as new bars do.
   const engineVersion = status?.engineVersion ?? null;
   // Intraday charts are a Pro feature, and only a provider with intraday bars serves them; the add-on serving them lifts both.
@@ -169,11 +173,12 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
   const intradayOn = access.on;
   const tokens = useMemo<(PaneToken | null)[]>(
     () => state.panes.map((p, i) => (i < state.layout
-      ? { req: paneRequest(state, i), version: `${loadVersion}|${engineVersion}|${openSeqs[i]}${refreshVersion(p.tf, tick, intradayOn, intradaySource)}` }
+      ? { req: paneRequest(state, i), version: `${version}|${engineVersion}|${openSeqs[i]}${refreshVersion(p.tf, tick, intradayOn, intradaySource)}` }
       : null)),
-    [state.panes, state.layout, state.adjusted, loadVersion, engineVersion, openSeqs, tick, intradayOn, intradaySource],
+    [state.panes, state.layout, state.adjusted, version, engineVersion, openSeqs, tick, intradayOn, intradaySource],
   );
   const { loads, lastLoad } = usePaneLoads(tokens);
+  const [liveOrderflows, setLiveOrderflows] = useState<Readonly<Record<string, { raw: ChartPayload; orderflow: ChartOrderflow }>>>({});
   const { loaded } = loads[state.active];
   // Only the error of the chart the pane asks for now: an earlier chart's stops showing once another is asked for.
   const loadError = paneError(paneRequest(state, state.active), loads[state.active]);
@@ -270,9 +275,13 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
   /** Each pane's payload with its live quote applied, kept while the payload, quote and tick stay the same. */
   const quoted = useRef<({ raw: ChartPayload; quote: LiveTickerQuote | undefined; tick: number; out: ChartPayload } | undefined)[]>([]);
   const liveBookCodes = useLiveOrderbookList();
-  const activeLiveBook = useLiveOrderbook(code);
-  const activeLiveTicks = useLiveTicks(code);
-  const activeLiveAlert = useLatestLiveAlert(code);
+  // Only subscribe to live orderbook/ticks/alerts for signal setup scoring when a consumer panel is actually open,
+  // and throttle updates so 160ms orderbook bursts never re-render the entire ChartTab unthrottled.
+  const needSetup = rightPanel === 'orderbook' || rightPanel === 'trade' || paper.enabled || paper.isReplay;
+  const setupCode = needSetup ? code : '';
+  const activeLiveBook = useThrottled(useLiveOrderbook(setupCode), 500);
+  const activeLiveTicks = useThrottled(useLiveTicks(setupCode), 500);
+  const activeLiveAlert = useLatestLiveAlert(setupCode);
 
   // During Bar Replay ('ready'), slice the replay pane's payload once so candles, indicators and patterns have zero lookahead.
   // Otherwise, overlay real-time local-feed ticks/quotes onto the latest bar.
@@ -293,9 +302,11 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
         withQuote = q ? applyLiveQuoteToPayload(raw, q, Date.now()) : raw;
         quoted.current[i] = { raw, quote: q, tick, out: withQuote };
       }
-      return withLiveBook(withQuote, bookReadings[key], liveBooks[key]);
+      const patched = liveOrderflows[chartKey({ code: raw.code, tf: raw.tf, adjusted: raw.adjusted })];
+      const withOf = patched && patched.raw === raw ? { ...withQuote, orderflow: patched.orderflow } : withQuote;
+      return withLiveBook(withOf, bookReadings[key], liveBooks[key]);
     }),
-    [loads, state.panes, replay.phase, replay.pane, replay.cutIdx, replay.hidePatterns, replay.replayHits, liveQuotes, bookReadings, liveBooks, tick],
+    [loads, state.panes, replay.phase, replay.pane, replay.cutIdx, replay.hidePatterns, replay.replayHits, liveQuotes, bookReadings, liveBooks, liveOrderflows, tick],
   );
   const payload = panePayloads[state.active];
 
@@ -383,6 +394,53 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
   const selectHit = useCallback((key: string) => dispatch({ type: 'select', key }), []);
   const ind = useIndicators();
   const indicators = ind.saved;
+  const [savedLayerOrder, setSavedLayerOrder] = useState<string[]>(() => parseLayerOrder(readStorage(LAYER_ORDER_KEY)));
+  const layerOrder = useMemo(() => resolveLayerOrder(savedLayerOrder, indicators), [savedLayerOrder, indicators]);
+  const handleMoveLayer = useCallback((id: string, dir: -1 | 1) => {
+    setSavedLayerOrder(prev => {
+      const next = moveLayer(resolveLayerOrder(prev, indicators), id, dir);
+      writeStorage(LAYER_ORDER_KEY, JSON.stringify(next));
+      return next;
+    });
+  }, [indicators]);
+  // Lightweight 10s live orderflow refresh: only queries `getChartOrderflow` when at least one orderflow indicator is active,
+  // avoiding full `loadChart` reloads + pattern worker rescans across all panes.
+  const hasOrderflowInd = useMemo(
+    () => indicators.some(i => !i.hidden && ORDERFLOW_INDICATOR_IDS.has(i.id)),
+    [indicators],
+  );
+  const loadsRef = useRef(loads);
+  loadsRef.current = loads;
+  useEffect(() => {
+    if (orderflowLive <= 0 || !hasOrderflowInd || typeof api.getChartOrderflow !== 'function') return;
+    let live = true;
+    const targets: { key: string; raw: ChartPayload }[] = [];
+    for (let i = 0; i < state.layout; i++) {
+      const raw = loadsRef.current[i].loaded?.payload ?? null;
+      if (!raw || raw.bars.length === 0 || marketOf(raw.code) !== 'IDX') continue;
+      targets.push({ key: chartKey({ code: raw.code, tf: raw.tf, adjusted: raw.adjusted }), raw });
+    }
+    if (targets.length === 0) return;
+    void Promise.all(targets.map(async ({ key, raw }) => {
+      try {
+        const orderflow = await api.getChartOrderflow({
+          code: raw.code, tf: raw.tf, adjusted: raw.adjusted, times: raw.bars.map(b => b.t),
+        });
+        return { key, raw, orderflow };
+      } catch {
+        return null;
+      }
+    })).then(results => {
+      if (!live) return;
+      const updates: Record<string, { raw: ChartPayload; orderflow: ChartOrderflow }> = {};
+      let any = false;
+      for (const r of results) {
+        if (r) { updates[r.key] = { raw: r.raw, orderflow: r.orderflow }; any = true; }
+      }
+      if (any) setLiveOrderflows(prev => ({ ...prev, ...updates }));
+    });
+    return () => { live = false; };
+  }, [orderflowLive, hasOrderflowInd, state.layout]);
   // Net Foreign asks for each shown stock's exact flow once per change of the list: a status push or a reload does not. It asks
   // only once the list has stood for FLOW_ENSURE_DEBOUNCE_MS, so a stock passed over while arrowing through a list is never asked for.
   const flowList = flowCodes(state.panes.slice(0, state.layout), indicators).join(' ');
@@ -772,9 +830,9 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
   const activeMarket = marketOf(code);
   const activePref = paper.sizePrefs[activeMarket];
 
-  // Live Scalp/Swing signal & chart technical verification for the active pane.
+  // Live Scalp/Swing signal & chart technical verification for the active pane (computed only when a consumer panel is open).
   const activeSetup = useMemo(() => {
-    if (!payload || payload.bars.length === 0) return null;
+    if (!needSetup || !payload || payload.bars.length === 0) return null;
     let tapeHakaPct: number | null = null;
     if (activeLiveTicks.length > 0) {
       let buyVal = 0;
@@ -821,7 +879,7 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
       tapeHakaPct,
       htfTrend,
     });
-  }, [payload, activeLiveBook, activeLiveTicks, activeLiveAlert]);
+  }, [needSetup, payload, activeLiveBook, activeLiveTicks, activeLiveAlert]);
 
   const activeModeEval = activeSetup ? (tradeMode === 'scalp' ? activeSetup.scalp : activeSetup.swing) : null;
   const activePlan = activeModeEval?.plan ?? null;
@@ -1271,7 +1329,7 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
                 onEditIndicator={setEditing} drawings={allDrawings[p.code] ?? NO_DRAWINGS} onDrawingsChange={handlers.onDrawingsChange}
                 tool={i === state.active ? tool : null} onToolDone={toolDone} magnet={magnet} drawingsHidden={drawingsHidden}
                 volumeSignals={volumeSignals} sync={bus} syncCrosshair={syncOpts.crosshair} rangeSync={rangeBus} syncRange={syncOpts.range}
-                chartType={chartType} onActivate={activatePane}
+                chartType={chartType} layerOrder={layerOrder} onActivate={activatePane}
                 comparisons={i === state.active ? compare.series : NO_COMPARE}
                 onRemoveCompare={compare.remove}
                 paperEnabled={paper.enabled || paper.isReplay}
@@ -1395,6 +1453,8 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
             onPatternMode={setPatternMode}
             filter={filter}
             onToggleKind={kind => dispatch({ type: 'toggleKind', kind })}
+            layerOrder={layerOrder}
+            onMoveLayer={handleMoveLayer}
           />
         )}
         {/* Slim right-edge icon rail (TradingView/Vela style): switch panels or collapse for a full-width chart. */}

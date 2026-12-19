@@ -1,12 +1,17 @@
 // Triangles, wedges, rectangles and channels (spec §5.3): over the last 5–6 pivots, a least-squares line through
 // the highs and one through the lows that every pivot touches and every close stays between, named by their slopes.
-import type { Bar, Bias, PatternHit } from '../../shared/types';
+import type { Bar, Bias, PatternHit, PatternStatus } from '../../shared/types';
 import type { Detector, SeriesContext } from '../context';
 import type { Pivot } from '../pivots/zigzag';
 import { beyond, fitLine, lineAt, type Line } from '../util/geometry';
 import { resolveStatus } from '../util/lifecycle';
 import { mergeDuplicates } from '../util/merge';
 import { classicScore, classicVolume, positiveTarget } from '../util/score';
+
+export type LinesShape = {
+  U: Line; L: Line; tol: number; residual: number; name: string; baseBias: Bias;
+  lowInv: number; highInv: number; height: number;
+};
 
 type Slope = 'flat' | 'rising' | 'falling';
 type Shape = { upper: Slope; lower: Slope; also?: 'converging' | 'parallel'; name: string; bias: Bias };
@@ -42,8 +47,7 @@ function classify(U: Line, L: Line, f: number): Shape | undefined {
     && (s.also === undefined || (s.also === 'converging' ? d < -f : Math.abs(d) <= f)));
 }
 
-/** The pattern formed by the consecutive pivots `win`, or null when they fail the line rules. */
-function buildLines(bars: Bar[], ctx: SeriesContext, win: Pivot[]): PatternHit | null {
+export function checkLinesShape(bars: Bar[], ctx: SeriesContext, win: Pivot[]): LinesShape | null {
   const { touchTolAtr, flatSlopeAtr, minTouches, rectMaxDriftAtr, rectMinHeightAtr } = ctx.cfg.lines;
   const first = win[0], last = win[win.length - 1], a = ctx.atr[last.idx];
   const highs = win.filter(p => p.type === 'H'), lows = win.filter(p => p.type === 'L');
@@ -70,30 +74,47 @@ function buildLines(bars: Bar[], ctx: SeriesContext, win: Pivot[]): PatternHit |
   for (let x = first.idx; x <= last.idx; x++) {
     if (beyond(bars[x].c, lineAt(L, x), -1) || beyond(bars[x].c, lineAt(U, x), 1)) return null;
   }
+  return {
+    U, L, tol, residual, name: shape.name, baseBias: shape.bias,
+    lowInv: lineAt(L, last.idx), highInv: lineAt(U, last.idx),
+    height: lineAt(U, first.idx) - lineAt(L, first.idx),
+  };
+}
 
-  const up = (j: number) => beyond(bars[j].c, lineAt(U, j), 1), down = (j: number) => beyond(bars[j].c, lineAt(L, j), -1);
-  const lowInv = lineAt(L, last.idx), highInv = lineAt(U, last.idx), b = shape.bias;
-  const { status, endIdx } = resolveStatus(bars, {
-    forming: last.confirmedAt < 0, from: last.idx + 1, baseEnd: last.idx,
-    fails: j => (b === 'bullish' && bars[j].c < lowInv) || (b === 'bearish' && bars[j].c > highInv),
-    breaks: j => (b !== 'bearish' && up(j)) || (b !== 'bullish' && down(j)),
-  });
+export function finalizeLines(
+  bars: Bar[], ctx: SeriesContext, win: Pivot[], s: LinesShape, status: PatternStatus, endIdx: number,
+): PatternHit {
+  const first = win[0], b = s.baseBias;
+  const up = (j: number) => beyond(bars[j].c, lineAt(s.U, j), 1);
   // A neutral pattern takes its bias from its breakout direction; until it breaks out it has no target or invalidation.
   const bias: Bias = b !== 'neutral' || status !== 'breakout' ? b : up(endIdx) ? 'bullish' : 'bearish';
-  const height = lineAt(U, first.idx) - lineAt(L, first.idx);
-  const levels = bias === 'bullish' ? { ...positiveTarget(lineAt(U, endIdx) + height), invalidation: lowInv }
-    : bias === 'bearish' ? { ...positiveTarget(lineAt(L, endIdx) - height), invalidation: highInv } : {};
+  const levels = bias === 'bullish' ? { ...positiveTarget(lineAt(s.U, endIdx) + s.height), invalidation: s.lowInv }
+    : bias === 'bearish' ? { ...positiveTarget(lineAt(s.L, endIdx) - s.height), invalidation: s.highInv } : {};
   return {
-    kind: 'classic', name: shape.name, bias, status,
+    kind: 'classic', name: s.name, bias, status,
     startIdx: first.idx, endIdx,
     points: win.map(p => ({ idx: p.idx, price: p.price, role: p.type === 'H' ? 'touch_high' : 'touch_low' })),
     lines: [
-      { from: { idx: first.idx, price: lineAt(U, first.idx) }, to: { idx: endIdx, price: lineAt(U, endIdx) }, role: 'upper' },
-      { from: { idx: first.idx, price: lineAt(L, first.idx) }, to: { idx: endIdx, price: lineAt(L, endIdx) }, role: 'lower' },
+      { from: { idx: first.idx, price: lineAt(s.U, first.idx) }, to: { idx: endIdx, price: lineAt(s.U, endIdx) }, role: 'upper' },
+      { from: { idx: first.idx, price: lineAt(s.L, first.idx) }, to: { idx: endIdx, price: lineAt(s.L, endIdx) }, role: 'lower' },
     ],
     ...levels,
-    score: classicScore(ctx.cfg, 1 - residual / win.length / tol, win.length >= 6 ? 1 : 0.5, classicVolume(bars, ctx, status, endIdx)),
+    score: classicScore(ctx.cfg, 1 - s.residual / win.length / s.tol, win.length >= 6 ? 1 : 0.5, classicVolume(bars, ctx, status, endIdx)),
   };
+}
+
+/** The pattern formed by the consecutive pivots `win`, or null when they fail the line rules. */
+export function buildLines(bars: Bar[], ctx: SeriesContext, win: Pivot[]): PatternHit | null {
+  const s = checkLinesShape(bars, ctx, win);
+  if (!s) return null;
+  const last = win[win.length - 1], b = s.baseBias;
+  const up = (j: number) => beyond(bars[j].c, lineAt(s.U, j), 1), down = (j: number) => beyond(bars[j].c, lineAt(s.L, j), -1);
+  const { status, endIdx } = resolveStatus(bars, {
+    forming: last.confirmedAt < 0, from: last.idx + 1, baseEnd: last.idx,
+    fails: j => (b === 'bullish' && bars[j].c < s.lowInv) || (b === 'bearish' && bars[j].c > s.highInv),
+    breaks: j => (b !== 'bearish' && up(j)) || (b !== 'bullish' && down(j)),
+  });
+  return finalizeLines(bars, ctx, win, s, status, endIdx);
 }
 
 export const linesDetector: Detector = {

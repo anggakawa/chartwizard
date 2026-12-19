@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { AppStatus, TickerItem } from '../shared/ipc';
 import { isProState } from '../shared/license';
 import { api } from './api';
@@ -8,10 +8,17 @@ import { DataNoticeDialog } from './DataNoticeDialog';
 import { errorText } from './format';
 import { useBacktestSummary } from './backtest/useBacktestSummary';
 import { AlertIcon, ChartIcon, FunnelIcon, GearIcon, FlowIcon, HistoryIcon, JournalIcon, LockIcon, LogoIcon, ScanIcon, SectorsIcon } from './icons';
-import { LockedPanel } from './LockedPanel';
 import type { FlowTarget } from './rotation/view';
+import { StatusStoreProvider, tabStatusKey, useLiveStatus, useShellStatus, useStatusError, useTabStatus } from './status-store';
 import { ThemeMenu } from './ThemePicker';
 import { StatusBar } from './StatusBar';
+
+export { tabStatusKey };
+
+function WithLiveStatus({ live, fallback, children }: { live: boolean; fallback: AppStatus | null; children: (status: AppStatus | null) => ReactNode }) {
+  const status = useLiveStatus(live, fallback);
+  return <>{children(status)}</>;
+}
 
 // Lazy-load non-initial tabs so startup only parses & evaluates ChartTab.
 const JournalTab = lazy(() => import('./journal/JournalTab').then(m => ({ default: m.JournalTab })));
@@ -21,30 +28,6 @@ const SectorsTab = lazy(() => import('./sectors/SectorsTab').then(m => ({ defaul
 const RotationTab = lazy(() => import('./rotation/RotationTab').then(m => ({ default: m.RotationTab })));
 const BacktestTab = lazy(() => import('./backtest/BacktestTab').then(m => ({ default: m.BacktestTab })));
 const SettingsTab = lazy(() => import('./settings/SettingsTab').then(m => ({ default: m.SettingsTab })));
-
-/**
- * Fingerprint of every `AppStatus` field that tabs react to, omitting high-frequency progress counters
- * (`sync.done`, `scan.done`, `backtest.done`, `arthara.done`, `invezgo.done`, `orderflow.done`, `callsToday`).
- * Keeps `tabStatus` referentially stable across progress ticks so only `StatusBar` re-renders.
- */
-export function tabStatusKey(s: AppStatus | null): string {
-  if (s === null) return 'null';
-  return [
-    s.provider, s.noticeAccepted ? 1 : 0, s.latestDate ?? '', s.engineVersion,
-    s.addonIntraday ? 1 : 0, s.addonServes ? 1 : 0,
-    s.live?.date ?? '', s.live?.asOf ?? '', s.live?.count ?? '',
-    s.sync.running ? 1 : 0, s.scan.running ? 1 : 0, s.backtest.running ? 1 : 0,
-    s.intradayScan.running ? 1 : 0, s.intradayScan.tf ?? '',
-    s.lastRun?.status ?? '', s.lastRun?.finished ?? '',
-    s.license.state, s.license.paidUntil ?? '', s.proResearch ? 1 : 0,
-    s.flow.enabled ? 1 : 0, s.flow.stored, s.flow.wanted, s.flow.through ?? '', s.flow.lastAttempt?.at ?? '',
-    s.arthara.running ? 1 : 0, s.arthara.flowVersion, s.arthara.lastAttempt?.at ?? '',
-    s.extraSource,
-    s.invezgo.running ? 1 : 0, s.invezgo.lastAttempt?.at ?? '',
-    s.orderflow.running ? 1 : 0, s.orderflow.version, s.orderflow.lastAttempt?.at ?? '',
-    s.update.state,
-  ].join('|');
-}
 
 type Tab = 'chart' | 'journal' | 'scanner' | 'screener' | 'sectors' | 'rotation' | 'backtest' | 'settings';
 const TABS: { id: Tab; label: string; icon: typeof ChartIcon; pro?: boolean }[] = [
@@ -56,27 +39,29 @@ const TABS: { id: Tab; label: string; icon: typeof ChartIcon; pro?: boolean }[] 
 ];
 
 export function App() {
+  return (
+    <StatusStoreProvider>
+      <AppShell />
+    </StatusStoreProvider>
+  );
+}
+
+function AppShell() {
   const [tab, setTab] = useState<Tab>('chart');
   // Mount non-chart tabs lazily on first visit, then keep them mounted so their filters/rows survive tab switches
   // without saturating the single background worker and building thousands of hidden DOM nodes at startup.
   const [visited, setVisited] = useState<ReadonlySet<Tab>>(() => new Set(['chart']));
-  const [status, setStatus] = useState<AppStatus | null>(null);
+  const status = useShellStatus();
+  const tabStatus = useTabStatus();
+  const statusError = useStatusError();
   const [tickers, setTickers] = useState<TickerItem[]>([]);
-  const [statusError, setStatusError] = useState<string | null>(null);
   const [tickersError, setTickersError] = useState<string | null>(null);
   const [openRequest, setOpenRequest] = useState<OpenRequest | null>(null);
   const [flowRequest, setFlowRequest] = useState<(FlowTarget & { seq: number }) | null>(null);
   // The provider whose notice the user put off with Not now: asked again only after a restart, the banner says so meanwhile.
   const [noticeLater, setNoticeLater] = useState<string | null>(null);
-  const latestDate = status?.latestDate ?? null;
-  const pro = status?.proResearch ?? isProState(status?.license.state ?? 'none');
-  // Keep a referentially stable AppStatus for tabs across progress-counter ticks (sync/scan/backtest/collector counts).
-  const stableStatusRef = useRef<{ key: string; value: AppStatus | null }>({ key: 'null', value: null });
-  const nextStatusKey = tabStatusKey(status);
-  if (nextStatusKey !== stableStatusRef.current.key) {
-    stableStatusRef.current = { key: nextStatusKey, value: status };
-  }
-  const tabStatus = stableStatusRef.current.value;
+  const latestDate = tabStatus?.latestDate ?? null;
+  const pro = tabStatus?.proResearch ?? isProState(tabStatus?.license.state ?? 'none');
   const summary = useBacktestSummary(tabStatus);
 
   const openTab = useCallback((next: Tab) => {
@@ -84,14 +69,6 @@ export function App() {
     setVisited(prev => (prev.has(next) ? prev : new Set(prev).add(next)));
   }, []);
   const openSettings = useCallback(() => openTab('settings'), [openTab]);
-
-  useEffect(() => {
-    let live = true;
-    const show = (s: AppStatus) => { if (live) { setStatus(s); setStatusError(null); } };
-    const off = api.onStatus(show);
-    api.getStatus().then(show, e => { if (live) setStatusError(errorText(e)); });
-    return () => { live = false; off(); };
-  }, []);
 
   // A sync can add tickers, so the list is reloaded whenever the latest stored date moves, and when a run finishes: it refreshes
   // the US and crypto lists without moving that date. Those are listed only under EODHD, so a provider switch reloads it too.
@@ -173,7 +150,7 @@ export function App() {
       <main className="app-main">
         {/* The chart tab stays mounted while hidden, so it keeps its chart, selection and filters. */}
         <section className="tab-panel" role="tabpanel" id="panel-chart" aria-labelledby="tab-chart" hidden={tab !== 'chart'}>
-          <ChartTab tickers={tickers} status={tabStatus} openRequest={openRequest} onUnlock={openSettings} onFlow={openFlow} summary={summary} orderflowLive={status?.orderflowLive ?? 0} />
+          <ChartTab tickers={tickers} status={tabStatus} openRequest={openRequest} onUnlock={openSettings} onFlow={openFlow} summary={summary} />
         </section>
         {/* Other tabs lazy-load and mount on first visit, then stay mounted while hidden so their filters and rows are preserved. */}
         <Suspense fallback={null}>
@@ -184,27 +161,34 @@ export function App() {
           </section>
           <section className="tab-panel" role="tabpanel" id="panel-scanner" aria-labelledby="tab-scanner" hidden={tab !== 'scanner'}>
             {visited.has('scanner') && (
-              <ScannerTab status={tab === 'scanner' && status?.intradayScan.running ? status : tabStatus} active={tab === 'scanner'}
-                onOpen={openFromScanner} onUnlock={openSettings} multiMarket={multiMarket} summary={summary} />
+              <WithLiveStatus live={tab === 'scanner' && (tabStatus?.intradayScan.running ?? false)} fallback={tabStatus}>
+                {s => <ScannerTab status={s} active={tab === 'scanner'} onOpen={openFromScanner} onUnlock={openSettings} multiMarket={multiMarket} summary={summary} />}
+              </WithLiveStatus>
             )}
           </section>
           {/* Screener, Sectors and Broker flow are Free Open Core; the Backtest tab needs Pro Research. */}
           <section className="tab-panel" role="tabpanel" id="panel-screener" aria-labelledby="tab-screener" hidden={tab !== 'screener'}>
-            {visited.has('screener') && <ScreenerTab status={tabStatus} onOpen={openFromScanner} multiMarket={multiMarket} />}
+            {visited.has('screener') && <ScreenerTab status={tabStatus} active={tab === 'screener'} onOpen={openFromScanner} multiMarket={multiMarket} />}
           </section>
           <section className="tab-panel" role="tabpanel" id="panel-sectors" aria-labelledby="tab-sectors" hidden={tab !== 'sectors'}>
-            {visited.has('sectors') && <SectorsTab status={tabStatus} onOpen={openFromScanner} onSettings={openSettings} />}
+            {visited.has('sectors') && <SectorsTab status={tabStatus} active={tab === 'sectors'} onOpen={openFromScanner} onSettings={openSettings} />}
           </section>
           <section className="tab-panel" role="tabpanel" id="panel-rotation" aria-labelledby="tab-rotation" hidden={tab !== 'rotation'}>
-            {visited.has('rotation') && <RotationTab status={tabStatus} request={flowRequest} onOpen={openFromScanner} onSettings={openSettings} />}
+            {visited.has('rotation') && <RotationTab status={tabStatus} active={tab === 'rotation'} request={flowRequest} onOpen={openFromScanner} onSettings={openSettings} />}
           </section>
           <section className="tab-panel" role="tabpanel" id="panel-backtest" aria-labelledby="tab-backtest" hidden={tab !== 'backtest'}>
             {visited.has('backtest') && (
-              <BacktestTab status={tab === 'backtest' ? status : tabStatus} active={tab === 'backtest'} onOpen={openFromScanner} onUnlock={openSettings} />
+              <WithLiveStatus live={tab === 'backtest'} fallback={tabStatus}>
+                {s => <BacktestTab status={s} active={tab === 'backtest'} onOpen={openFromScanner} onUnlock={openSettings} />}
+              </WithLiveStatus>
             )}
           </section>
           <section className="tab-panel" role="tabpanel" id="panel-settings" aria-labelledby="tab-settings" hidden={tab !== 'settings'}>
-            {visited.has('settings') && <SettingsTab status={tab === 'settings' ? status : tabStatus} />}
+            {visited.has('settings') && (
+              <WithLiveStatus live={tab === 'settings'} fallback={tabStatus}>
+                {s => <SettingsTab status={s} />}
+              </WithLiveStatus>
+            )}
           </section>
         </Suspense>
       </main>

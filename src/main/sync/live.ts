@@ -118,7 +118,8 @@ export async function liveUpdate(ctx: SyncCtx): Promise<void> {
     return;
   }
   const rows = [...bars.values()];
-  replaceLiveBars(db, rows);
+  if (ctx.dbWorker) await ctx.dbWorker.syncReplaceLiveBars(rows);
+  else replaceLiveBars(db, rows);
   const asOf = rows.reduce<number | null>((max, b) => (max === null || b.asOf > max ? b.asOf : max), null);
   ctx.live = { count: rows.filter((b) => b.code !== INDEX_CODE).length, asOf };
 }

@@ -35,6 +35,7 @@ type Props = {
   /** This pane's ticker's drawings; the tool is null on every pane but the active one. */
   drawings: Drawing[]; onDrawingsChange(list: Drawing[]): void; tool: ToolId | null; onToolDone(): void; magnet: boolean; drawingsHidden: boolean;
   volumeSignals: boolean; sync: CrosshairBus; syncCrosshair?: boolean; rangeSync?: RangeBus; syncRange?: boolean; chartType?: ChartType;
+  layerOrder?: readonly string[];
   /** Makes this pane the active one. */
   onActivate(pane: number): void;
   comparisons?: readonly CompareBarSeries[];

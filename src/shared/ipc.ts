@@ -234,6 +234,8 @@ export type ReplaySessionSummaryRow = Pick<
 export interface IdxApi {
   listTickers(): Promise<TickerItem[]>;
   loadChart(req: ChartRequest): Promise<ChartPayload>;
+  /** Lightweight incremental order-flow refresh for an open chart so live orderflow ticks never reload bars or rescan patterns. */
+  getChartOrderflow(req: { code: string; tf: ChartTf; adjusted: boolean; times: number[] }): Promise<ChartOrderflow>;
   /** `1h` and `4h` serve the IDX market only. */
   listScanner(tf: ScannerTf, market?: Market): Promise<ScannerList>;
   /** The watchlist rows' prices from the stored bars, in the order asked; a code without bars is left out. */
@@ -416,7 +418,7 @@ export type IdxInvoke = Omit<IdxApi, 'onStatus' | 'onLiveBridge' | 'onPaper' | '
 
 /** One `ipcMain.handle` channel per `IdxInvoke` method; the `satisfies` clause fails typecheck when a method has none. */
 export const INVOKE_CHANNELS = {
-  listTickers: 'tickers:list', loadChart: 'chart:load', listScanner: 'scanner:list', getWatchQuotes: 'watchlist:quotes', exportCsv: 'scanner:export-csv',
+  listTickers: 'tickers:list', loadChart: 'chart:load', getChartOrderflow: 'chart:orderflow', listScanner: 'scanner:list', getWatchQuotes: 'watchlist:quotes', exportCsv: 'scanner:export-csv',
   scanIntraday: 'scanner:scan-intraday', stopIntradayScan: 'scanner:stop-intraday',
   listScreener: 'screener:list', getSavedScreens: 'screener:get-saved', setSavedScreens: 'screener:set-saved',
   listSectors: 'sectors:list', setSectorMinValue: 'settings:set-sector-min-value', setSectorLevel: 'settings:set-sector-level',

@@ -23,22 +23,33 @@ export type ChildLike = {
  */
 export function workerEnv(
   env: Readonly<Record<string, string | undefined>>, dbFile: string, backtestFile: string, artharaFile: string | null,
+  role?: 'interactive' | 'background',
 ): Record<string, string | undefined> {
   const dropped = new Set([
     ...PROVIDERS.flatMap(p => (p.tokenEnv === null ? [] : [p.tokenEnv.toUpperCase()])),
     ARTHARA_KEY_ENV,
     'IDX_CHART_ARTHARA_FILE',
+    'IDX_CHART_WORKER_ROLE',
   ]);
   const out: Record<string, string | undefined> = {};
   for (const [k, v] of Object.entries(env)) if (!dropped.has(k.toUpperCase())) out[k] = v;
   out.IDX_CHART_DB_FILE = dbFile;
   out.IDX_CHART_BACKTEST_FILE = backtestFile;
   if (artharaFile !== null) out.IDX_CHART_ARTHARA_FILE = artharaFile;
+  if (role !== undefined) out.IDX_CHART_WORKER_ROLE = role;
   return out;
 }
 
 /** The code `onExit` reports when there is no real one: `fork` threw, the child hit a fatal error, or `kill()` ended it. */
 export const NO_EXIT_CODE = -1;
+
+/** Structural port shared by pattern/compute workers and the dedicated DB/sync worker. */
+export type GenericWorkerPort<TIn, TOut> = {
+  post(m: TIn): void;
+  onMessage(cb: (m: TOut) => void): void;
+  onExit(cb: (code: number) => void): void;
+  kill(): void;
+};
 
 /**
  * A port over the child `fork` starts, right away.
@@ -48,10 +59,10 @@ export const NO_EXIT_CODE = -1;
  *   hears it, so `createWorkerClient` (which adds its listener after `spawn` returns) never waits on a child that never ran.
  * - Child messages after the exit are ignored.
  */
-export function childWorkerPort(fork: () => ChildLike, log?: Log): WorkerPort {
-  const messageListeners: ((m: FromWorker) => void)[] = [];
+export function childWorkerPort<TIn = ToWorker, TOut = FromWorker>(fork: () => ChildLike, log?: Log): GenericWorkerPort<TIn, TOut> {
+  const messageListeners: ((m: TOut) => void)[] = [];
   const exitListeners: ((code: number) => void)[] = [];
-  let held: ToWorker[] = [];
+  let held: TIn[] = [];
   let spawned = false;
   let exitCode: number | null = null;
 
@@ -81,7 +92,7 @@ export function childWorkerPort(fork: () => ChildLike, log?: Log): WorkerPort {
     held = [];
   });
   c?.on('message', m => {
-    if (exitCode === null) for (const cb of messageListeners) cb(m as FromWorker);
+    if (exitCode === null) for (const cb of messageListeners) cb(m as TOut);
   });
   c?.on('exit', code => exited(code));
   // The third argument, a Node diagnostic report, is large and lists the environment; it is never logged.
@@ -101,7 +112,7 @@ export function childWorkerPort(fork: () => ChildLike, log?: Log): WorkerPort {
     },
     onExit(cb) {
       exitListeners.push(cb);
-      if (exitCode !== null) tell(cb, exitCode);
+      if (exitCode !== null) tell(cb, codeOrFallback(exitCode));
     },
     kill() {
       if (exitCode !== null) return;
@@ -110,3 +121,5 @@ export function childWorkerPort(fork: () => ChildLike, log?: Log): WorkerPort {
     },
   };
 }
+
+const codeOrFallback = (c: number): number => c;

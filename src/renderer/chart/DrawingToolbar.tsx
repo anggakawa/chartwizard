@@ -1,6 +1,7 @@
 // The drawing toolbar on the left of the chart, as on TradingView: the cursor, one button a group of drawing tools showing the
 // tool last used there (the rest in a flyout from the arrow at its edge), then magnet, hide and remove-all.
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ChannelIcon, CursorIcon, EyeIcon, EyeOffIcon, FibExtIcon, FibIcon, HLineIcon, HRayIcon, LongPosIcon, MagnetIcon, RayIcon, RectIcon, RulerIcon,
   ShortPosIcon, SmcZoneIcon, TrashIcon, TrendLineIcon,
@@ -52,9 +53,12 @@ export function DrawingToolbar({ tool, onTool, magnet, onMagnet, hidden, onHidde
     };
     window.addEventListener('keydown', onKey);
     window.addEventListener('mousedown', onDown);
+    const onResize = () => setFlyout(null);
+    window.addEventListener('resize', onResize);
     return () => {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('resize', onResize);
     };
   }, [flyout]);
 
@@ -62,7 +66,10 @@ export function DrawingToolbar({ tool, onTool, magnet, onMagnet, hidden, onHidde
     if (flyout?.group === group) { setFlyout(null); return; }
     const a = anchor.getBoundingClientRect();
     const rail = railRef.current?.getBoundingClientRect();
-    setFlyout({ group, top: a.top, left: (rail?.right ?? a.right) + 4 });
+    const itemCount = groupTools(group).length;
+    const estHeight = itemCount * 34 + 14;
+    const top = Math.max(8, Math.min(a.top, window.innerHeight - estHeight - 8));
+    setFlyout({ group, top, left: (rail?.right ?? a.right) + 6 });
   }
 
   /** Up and down move through the flyout's items, wrapping round. */
@@ -105,7 +112,7 @@ export function DrawingToolbar({ tool, onTool, magnet, onMagnet, hidden, onHidde
           <TrashIcon size={18} />
         </button>
       </div>
-      {flyout !== null && (
+      {flyout !== null && createPortal(
         <div ref={menuRef} className="draw-flyout" role="menu" data-testid="draw-flyout"
           aria-label={DRAW_GROUPS.find(g => g.id === flyout.group)?.label} style={{ top: flyout.top, left: flyout.left }} onKeyDown={onMenuKey}>
           {groupTools(flyout.group).map(t => {
@@ -118,7 +125,8 @@ export function DrawingToolbar({ tool, onTool, magnet, onMagnet, hidden, onHidde
               </button>
             );
           })}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

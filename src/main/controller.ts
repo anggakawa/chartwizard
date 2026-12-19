@@ -70,10 +70,13 @@ import type { SyncProgress } from './sync/context';
 import { isSyncRunning, runSync, type SyncResult } from './sync/run';
 import { wibDate } from './sync/dates';
 import { refreshSnapshot } from './sync/snapshot';
+import type { DbWorkerClient } from './db-worker-client';
 import type { WorkerClient } from './worker-client';
 
 export type ControllerDeps = {
   db: Db;
+  /** Optional dedicated DB/Sync worker that executes heavy SQLite writes and daily backups off the main thread. */
+  dbWorker?: DbWorkerClient;
   /** Trading journal database; when present its daily backup runs beside the market and order-flow backups. */
   journal?: Db | null;
   log: Log & { setSecrets(secrets: readonly string[]): void };
@@ -501,6 +504,7 @@ export function createController(d: ControllerDeps): Controller {
   /** One instance, so the run is one at a time and `stop()` reaches the current run. */
   const storeRunner: StoreRun | null = d.intradayStore === undefined ? null : createStoreRun({
     store: d.intradayStore.store,
+    dbWorker: d.dbWorker,
     codes: storeCodes,
     arthara: () => d.intradayStore?.arthara() ?? null,
     yahoo: storeYahoo,
@@ -511,11 +515,12 @@ export function createController(d: ControllerDeps): Controller {
 
   /**
    * The host a scan runs on: the market database with the scan's db helpers bound to it, the settings and provider gate it reads,
-   * and the worker's detectors. A scanner keeps its host, so a new scanner gets a new one.
+   * and the worker's detectors. Runs on the background compute lane (`intradayChart`) when available so batch intraday scans
+   * never delay interactive chart opens.
    */
   const scanHost = (): IntradayScanHost => createIntradayScanHost({
     db, now: d.now, log, provider: intradayProvider,
-    chart: (bars, cfg, label) => d.worker.chart(bars, cfg, label),
+    chart: (bars, cfg, label) => (d.worker.intradayChart ?? d.worker.chart)(bars, cfg, label),
     overrides: () => engineOverrides(),
     traded: () => avgTradedValue20(db, undefined, 'IDX'),
   });
@@ -1263,7 +1268,7 @@ export function createController(d: ControllerDeps): Controller {
     const provider = d.makeProvider(id, token);
     let r: SyncResult;
     try {
-      r = await runSync({ db, provider, now: d.now, log: d.log, onProgress: onSyncProgress, flow: d.makeFlow() }, { live });
+      r = await runSync({ db, dbWorker: d.dbWorker, provider, now: d.now, log: d.log, onProgress: onSyncProgress, flow: d.makeFlow() }, { live });
     } finally {
       runInFlight = false;
     }
@@ -1278,23 +1283,27 @@ export function createController(d: ControllerDeps): Controller {
       } catch (e) {
         log.warn('paper trading evaluation failed', e);
       }
-      // Both daily backups target separate files and are no-ops once today's copy exists; run them concurrently.
+      // Run daily backups off the main thread in the DB/Sync worker when available (keeps PRAGMA quick_check off main).
+      const runDailyBackup = (target: Db, kind: 'market' | 'orderflow' | 'journal' | 'intraday'): Promise<string | null> =>
+        d.dbWorker && target.name && target.name !== ':memory:'
+          ? d.dbWorker.dailyBackup(target.name, d.backupDir, d.now(), kind)
+          : dailyBackup(target, d.backupDir, d.now(), kind);
       await Promise.all([
-        dailyBackup(db, d.backupDir, d.now()).catch((e: unknown) => {
+        runDailyBackup(db, 'market').catch((e: unknown) => {
           log.warn('daily backup failed', e);
         }),
         d.orderflow?.of.open
-          ? dailyBackup(d.orderflow.of, d.backupDir, d.now(), 'orderflow').catch((e: unknown) => {
+          ? runDailyBackup(d.orderflow.of, 'orderflow').catch((e: unknown) => {
             log.warn('daily backup of the order flow failed', e);
           })
           : Promise.resolve(),
         d.journal?.open
-          ? dailyBackup(d.journal, d.backupDir, d.now(), 'journal').catch((e: unknown) => {
+          ? runDailyBackup(d.journal, 'journal').catch((e: unknown) => {
             log.warn('daily backup of the trading journal failed', e);
           })
           : Promise.resolve(),
         d.intradayStore?.store.open
-          ? dailyBackup(d.intradayStore.store, d.backupDir, d.now(), 'intraday').catch((e: unknown) => {
+          ? runDailyBackup(d.intradayStore.store, 'intraday').catch((e: unknown) => {
             log.warn('daily backup of the intraday store failed', e);
           })
           : Promise.resolve(),

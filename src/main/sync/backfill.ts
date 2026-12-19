@@ -42,11 +42,15 @@ export async function fullFetch(ctx: SyncCtx, code: string): Promise<void> {
       `EODHD history for ${code} starts at ${fromYmd(first.date)}, after the stored first bar ${fromYmd(storedFirst)}`,
     );
   }
-  db.transaction(() => {
-    replaceHistory(db, code, bars);
-    recordFullFetch(db, code, { firstDate: first?.date ?? null, lastDate: last?.date ?? null, atIso: now.toISOString() });
-    invalidateScans(db, code);
-  }).immediate();
+  if (ctx.dbWorker) {
+    await ctx.dbWorker.syncReplaceHistory(code, bars, { firstDate: first?.date ?? null, lastDate: last?.date ?? null, atIso: now.toISOString() });
+  } else {
+    db.transaction(() => {
+      replaceHistory(db, code, bars);
+      recordFullFetch(db, code, { firstDate: first?.date ?? null, lastDate: last?.date ?? null, atIso: now.toISOString() });
+      invalidateScans(db, code);
+    }).immediate();
+  }
   ctx.fullyFetched.add(code);
   if (bars.length > 0) ctx.updated.add(code);
 }

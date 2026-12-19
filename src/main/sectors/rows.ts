@@ -59,3 +59,55 @@ export function sectorRows(
   }
   return { ...computeSectors(members, series, source === 'provider'), source };
 }
+
+const YIELD_BUDGET_MS = 12;
+
+/**
+ * Cooperative version of `sectorRows` for the interactive worker: runs synchronously on tiny datasets and yields
+ * via `setImmediate` every ~12 ms on full markets so incoming chart requests preempt it.
+ */
+export function sectorRowsMaybeAsync(
+  db: Db, minValue: number, level: SectorLevel = DEFAULT_SECTOR_LEVEL, ax: Db | null = null,
+): SectorResult | Promise<SectorResult> {
+  const codes = activeCodes(db, 'IDX', UNIVERSE_TYPE);
+  if (codes.length <= 32) return sectorRows(db, minValue, level, ax);
+  return sectorRowsAsync(db, minValue, level, ax);
+}
+
+/** Cooperative async version of `sectorRows` for the interactive worker: yields every ~12 ms so chart scans preempt it. */
+export async function sectorRowsAsync(
+  db: Db, minValue: number, level: SectorLevel = DEFAULT_SECTOR_LEVEL, ax: Db | null = null,
+): Promise<SectorResult> {
+  const classification = loadClassification(ax);
+  const source: SectorSource = classification === null ? 'provider' : 'idx-ic';
+  const recent = db.prepare(
+    codeBarsSql(['date', 'high', 'low', 'close', 'adj_close AS adjClose', 'volume', 'suspect'], { order: 'DESC', limit: true }),
+  );
+  const index = (recent.all({ code: INDEX_CODE, limit: BARS_NEEDED }) as StoredRow[]).reverse();
+  const series = { dates: index.map(r => r.date), closes: index.map(r => r.adjClose) };
+  if (index.length === 0) return { ...computeSectors([], series), source };
+  const cutoff = index[Math.max(0, index.length - ACTIVE_WITHIN_DATES)].date;
+  const snaps = new Map(listSnapshot(db, 'IDX').map(s => [s.code, s]));
+
+  const members: MemberInput[] = [];
+  const codes = activeCodes(db, 'IDX', UNIVERSE_TYPE);
+  let sliceStart = performance.now();
+  for (let i = 0; i < codes.length; i++) {
+    const code = codes[i];
+    if (code === INDEX_CODE) continue;
+    const snap = snaps.get(code);
+    const sector = sectorOf(code, level, classification, snap);
+    if (!sector || !snap || snap.marketCap === null || !(snap.marketCap > 0)) continue;
+    const bars = (recent.all({ code, limit: BARS_NEEDED }) as StoredRow[]).reverse();
+    if (bars.length === 0 || bars[bars.length - 1].date < cutoff) continue;
+    const value = avgValue20Of(bars);
+    if (value === null || value < minValue) continue;
+    members.push({ code, sector, marketCap: snap.marketCap, bars: bars.filter(b => b.suspect === 0) });
+    if ((i & 31) === 31 && performance.now() - sliceStart >= YIELD_BUDGET_MS) {
+      await new Promise(resolve => setImmediate(resolve));
+      sliceStart = performance.now();
+    }
+  }
+  await new Promise(resolve => setImmediate(resolve));
+  return { ...computeSectors(members, series, source === 'provider'), source };
+}

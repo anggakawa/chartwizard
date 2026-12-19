@@ -87,13 +87,50 @@ export function rollMax(a: number[], n: number): number[] {
   return out;
 }
 
-/** Population standard deviation over a window of n values. */
+/** Population standard deviation over a window of n values (O(N) shifted sliding variance, re-anchored periodically for stability). */
 export function stdev(a: number[], n: number): number[] {
-  const m = sma(a, n);
-  return a.map((_, i) => {
-    if (i < n - 1) return NaN;
-    let s = 0;
-    for (let j = i - n + 1; j <= i; j++) s += (a[j] - m[i]) ** 2;
-    return Math.sqrt(s / n);
-  });
+  const len = a.length;
+  const out = new Array<number>(len).fill(NaN);
+  if (n <= 0 || len < n) return out;
+  if (n === 1) {
+    for (let i = 0; i < len; i++) out[i] = Number.isFinite(a[i]) ? 0 : NaN;
+    return out;
+  }
+  const REANCHOR = 256;
+  let shift = 0, sum = 0, sumSq = 0, bad = 0, sinceAnchor = 0;
+  const reset = (end: number): void => {
+    const start = end - n + 1;
+    shift = Number.isFinite(a[start]) ? a[start] : 0;
+    sum = 0; sumSq = 0; bad = 0; sinceAnchor = 0;
+    for (let j = start; j <= end; j++) {
+      const v = a[j];
+      if (!Number.isFinite(v)) { bad++; continue; }
+      const d = v - shift;
+      sum += d;
+      sumSq += d * d;
+    }
+  };
+  reset(n - 1);
+  if (bad === 0) {
+    const mean = sum / n;
+    const v = sumSq / n - mean * mean;
+    out[n - 1] = v > 0 ? Math.sqrt(v) : 0;
+  }
+  for (let i = n; i < len; i++) {
+    sinceAnchor++;
+    if (sinceAnchor >= REANCHOR) {
+      reset(i);
+    } else {
+      const add = a[i];
+      const rem = a[i - n];
+      if (Number.isFinite(add)) { const d = add - shift; sum += d; sumSq += d * d; } else bad++;
+      if (Number.isFinite(rem)) { const d = rem - shift; sum -= d; sumSq -= d * d; } else bad--;
+    }
+    if (bad === 0) {
+      const mean = sum / n;
+      const v = sumSq / n - mean * mean;
+      out[i] = v > 0 ? Math.sqrt(v) : 0;
+    }
+  }
+  return out;
 }

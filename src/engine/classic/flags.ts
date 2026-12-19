@@ -13,7 +13,12 @@ import { classicScore, classicVolume, positiveTarget } from '../util/score';
  * The bars as a bull flag sees them. A bear flag is a bull flag of the negated prices, so the bear view is
  * `hi = −l`, `lo = −h`, `cl = −c`, and every price it reports is multiplied back by `s = −1`.
  */
-type View = { s: 1 | -1; hi: Float64Array; lo: Float64Array; cl: Float64Array };
+export type FlagView = { s: 1 | -1; hi: Float64Array; lo: Float64Array; cl: Float64Array };
+type View = FlagView;
+
+export type PreparedFlagData = {
+  bull: FlagView; bear: FlagView; cumVol: Float64Array; lowArg: Int32Array; highArg: Int32Array;
+};
 
 /** The pole from its start `b` (lowest `lo`) to its end `t` (highest `hi`), the ATR at `b` and the invalidation level. */
 type Pole = { b: number; t: number; a: number; height: number; invalidation: number };
@@ -74,63 +79,87 @@ function buildHit(bars: Bar[], ctx: SeriesContext, v: View, pole: Pole, highs: n
   };
 }
 
+/** Evaluates a single pole top `t` in view `v` against prefix length `n`; returns the hit if any. */
+export function scanFlagPole(
+  bars: Bar[], ctx: SeriesContext, v: FlagView, poleStart: Int32Array, priorTop: Int32Array,
+  cumVol: Float64Array, t: number, n: number,
+): PatternHit | null {
+  const { poleMinAtr, minBars, maxBars, maxRetrace } = ctx.cfg.flag;
+  const { hi, lo, cl } = v;
+  if (!(hi[t] > hi[priorTop[t]])) return null;
+  const b = poleStart[t], a = ctx.atr[b], height = hi[t] - lo[b];
+  if (!(a > 0) || !(height >= poleMinAtr * a)) return null;
+  const pole: Pole = { b, t, a, height, invalidation: hi[t] - maxRetrace * height };
+  const poleVol = (cumVol[t + 1] - cumVol[b]) / (t - b + 1), f = ctx.cfg.lines.flatSlopeAtr * a;
+  const highs = [t], lows: number[] = [], U = newFit(t, hi[t]), L = newFit(t, hi[t]);
+  addPoint(U, t, hi[t]);
+  let minLo = Infinity, last: Window | null = null;
+
+  // Window j holds the flag bars t+1 … j−1; bar y = j − 1 has just joined it.
+  for (let j = t + 2, jEnd = Math.min(t + maxBars + 1, n); j <= jEnd; j++) {
+    const y = j - 1;
+    // A higher high ends the walk with no hit; for y ≤ t + minBars this is the pole end's look-ahead.
+    if (hi[y] > hi[t]) break;
+    // Every later window holds bar y, so none of them is valid; an earlier valid one has already failed on y.
+    if (lo[y] < pole.invalidation) break;
+    minLo = Math.min(minLo, lo[y]);
+    const x = j - 2;                             // x + 1 = y is in the flag, so x's swing test is now decidable
+    if (x > t) {
+      if (hi[x] > hi[x - 1] && hi[x] >= hi[y]) { highs.push(x); addPoint(U, x, hi[x]); }
+      if (lo[x] < lo[x - 1] && lo[x] <= lo[y]) { lows.push(x); addPoint(L, x, lo[x]); }
+    }
+    if (j <= t + minBars) continue;
+
+    const lines = highs.length >= 2 && lows.length >= 2 ? { U: fitOf(U), L: fitOf(L) } : null;
+    let win: Window | null = null;
+    if (lines && lines.U.slope <= -f) {
+      const form = Math.abs(lines.U.slope - lines.L.slope) <= f ? 'flag' : lines.L.slope >= f ? 'pennant' : null;
+      // Every flag low is already ≥ the invalidation (the break above), so the retracement is within maxRetrace.
+      if (form && (cumVol[j] - cumVol[t + 1]) / (j - 1 - t) < poleVol) {
+        win = { form, ...lines, nh: highs.length, nl: lows.length, minLo };
+        last = win;
+      }
+    }
+    if (j === n) {
+      if (win) return buildHit(bars, ctx, v, pole, highs, lows, win, 'confirmed', n - 1);
+      break;
+    }
+    if (last && lo[j] < pole.invalidation) {
+      return buildHit(bars, ctx, v, pole, highs, lows, last, 'failed', j);
+    }
+    if (lines && beyond(cl[j], lineAt(lines.U, j), 1)) {
+      if (win) return buildHit(bars, ctx, v, pole, highs, lows, win, 'breakout', j);
+      break;
+    }
+  }
+  return null;
+}
+
+/** Precomputes causal views, volume prefix sums, and monotonic deque argmins once for the full series. */
+export function prepareFlagData(bars: readonly Bar[], poleMaxBars: number): PreparedFlagData {
+  const n = bars.length, cumVol = new Float64Array(n + 1);
+  const bull: FlagView = { s: 1, hi: new Float64Array(n), lo: new Float64Array(n), cl: new Float64Array(n) };
+  const bear: FlagView = { s: -1, hi: new Float64Array(n), lo: new Float64Array(n), cl: new Float64Array(n) };
+  for (let i = 0; i < n; i++) {
+    const { h, l, c, v } = bars[i];
+    bull.hi[i] = h; bull.lo[i] = l; bull.cl[i] = c;
+    bear.hi[i] = -l; bear.lo[i] = -h; bear.cl[i] = -c;
+    cumVol[i + 1] = cumVol[i] + v;
+  }
+  const lowArg = priorArgMin(bull.lo, poleMaxBars), highArg = priorArgMin(bear.lo, poleMaxBars);
+  return { bull, bear, cumVol, lowArg, highArg };
+}
+
 /**
  * Bull flags and pennants of view `v` (bear ones in the bear view). `poleStart[t]` is the earliest lowest `lo` and
  * `priorTop[t]` an index of the highest `hi` over the poleMaxBars bars before t; `cumVol` is the volume prefix sum.
- * Each pole end walks its flag windows once, adding one bar and at most one swing high and low per step.
  */
 function scanView(bars: Bar[], ctx: SeriesContext, v: View, poleStart: Int32Array, priorTop: Int32Array,
   cumVol: Float64Array, hits: PatternHit[]): void {
-  const { poleMinAtr, minBars, maxBars, maxRetrace } = ctx.cfg.flag;
-  const { hi, lo, cl } = v, n = bars.length;
+  const { minBars } = ctx.cfg.flag, n = bars.length;
   for (let t = 1; t <= n - minBars - 1; t++) {
-    if (!(hi[t] > hi[priorTop[t]])) continue;
-    const b = poleStart[t], a = ctx.atr[b], height = hi[t] - lo[b];
-    if (!(a > 0) || !(height >= poleMinAtr * a)) continue;
-    const pole: Pole = { b, t, a, height, invalidation: hi[t] - maxRetrace * height };
-    const poleVol = (cumVol[t + 1] - cumVol[b]) / (t - b + 1), f = ctx.cfg.lines.flatSlopeAtr * a;
-    const highs = [t], lows: number[] = [], U = newFit(t, hi[t]), L = newFit(t, hi[t]);
-    addPoint(U, t, hi[t]);
-    let minLo = Infinity, last: Window | null = null;
-
-    // Window j holds the flag bars t+1 … j−1; bar y = j − 1 has just joined it.
-    for (let j = t + 2, jEnd = Math.min(t + maxBars + 1, n); j <= jEnd; j++) {
-      const y = j - 1;
-      // A higher high ends the walk with no hit; for y ≤ t + minBars this is the pole end's look-ahead.
-      if (hi[y] > hi[t]) break;
-      // Every later window holds bar y, so none of them is valid; an earlier valid one has already failed on y.
-      if (lo[y] < pole.invalidation) break;
-      minLo = Math.min(minLo, lo[y]);
-      const x = j - 2;                             // x + 1 = y is in the flag, so x's swing test is now decidable
-      if (x > t) {
-        if (hi[x] > hi[x - 1] && hi[x] >= hi[y]) { highs.push(x); addPoint(U, x, hi[x]); }
-        if (lo[x] < lo[x - 1] && lo[x] <= lo[y]) { lows.push(x); addPoint(L, x, lo[x]); }
-      }
-      if (j <= t + minBars) continue;
-
-      const lines = highs.length >= 2 && lows.length >= 2 ? { U: fitOf(U), L: fitOf(L) } : null;
-      let win: Window | null = null;
-      if (lines && lines.U.slope <= -f) {
-        const form = Math.abs(lines.U.slope - lines.L.slope) <= f ? 'flag' : lines.L.slope >= f ? 'pennant' : null;
-        // Every flag low is already ≥ the invalidation (the break above), so the retracement is within maxRetrace.
-        if (form && (cumVol[j] - cumVol[t + 1]) / (j - 1 - t) < poleVol) {
-          win = { form, ...lines, nh: highs.length, nl: lows.length, minLo };
-          last = win;
-        }
-      }
-      if (j === n) {
-        if (win) hits.push(buildHit(bars, ctx, v, pole, highs, lows, win, 'confirmed', n - 1));
-        break;
-      }
-      if (last && lo[j] < pole.invalidation) {
-        hits.push(buildHit(bars, ctx, v, pole, highs, lows, last, 'failed', j));
-        break;
-      }
-      if (lines && beyond(cl[j], lineAt(lines.U, j), 1)) {
-        if (win) hits.push(buildHit(bars, ctx, v, pole, highs, lows, win, 'breakout', j));
-        break;
-      }
-    }
+    const hit = scanFlagPole(bars, ctx, v, poleStart, priorTop, cumVol, t, n);
+    if (hit) hits.push(hit);
   }
 }
 
@@ -138,18 +167,7 @@ export const flagsDetector: Detector = {
   name: 'flags',
   kind: 'classic',
   detect(bars, ctx) {
-    const n = bars.length, cumVol = new Float64Array(n + 1);
-    const bull: View = { s: 1, hi: new Float64Array(n), lo: new Float64Array(n), cl: new Float64Array(n) };
-    const bear: View = { s: -1, hi: new Float64Array(n), lo: new Float64Array(n), cl: new Float64Array(n) };
-    for (let i = 0; i < n; i++) {
-      const { h, l, c, v } = bars[i];
-      bull.hi[i] = h; bull.lo[i] = l; bull.cl[i] = c;
-      bear.hi[i] = -l; bear.lo[i] = -h; bear.cl[i] = -c;
-      cumVol[i + 1] = cumVol[i] + v;
-    }
-    // The earliest lowest low before t starts a bull pole and is the bear view's highest `hi`; the earliest highest
-    // high starts a bear pole and is the bull view's highest `hi`.
-    const lowArg = priorArgMin(bull.lo, ctx.cfg.flag.poleMaxBars), highArg = priorArgMin(bear.lo, ctx.cfg.flag.poleMaxBars);
+    const { bull, bear, cumVol, lowArg, highArg } = prepareFlagData(bars, ctx.cfg.flag.poleMaxBars);
     const hits: PatternHit[] = [];
     scanView(bars, ctx, bull, lowArg, highArg, cumVol, hits);
     scanView(bars, ctx, bear, highArg, lowArg, cumVol, hits);

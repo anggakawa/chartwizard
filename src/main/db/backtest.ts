@@ -50,17 +50,21 @@ function isCurrent(file: string): boolean {
 
 /**
  * Opens `backtest.sqlite` in WAL mode, creating it. A file whose `user_version` is not BACKTEST_SCHEMA, or that is not a
- * database or fails `quick_check`, is deleted with its `-wal` and `-shm` and created again. Any other error is thrown.
+ * database or fails `quick_check`, is deleted with its `-wal` and `-shm` and created again (skipped when `readonly` is true,
+ * e.g. for an interactive reader sharing the file with a background builder). Any other error is thrown.
  */
-export function openBacktestDb(file: string): Db {
+export function openBacktestDb(file: string, opts: { readonly?: boolean } = {}): Db {
   const inMemory = file === ':memory:';
   if (!inMemory) {
     mkdirSync(dirname(file), { recursive: true });
-    if (existsSync(file) && !isCurrent(file)) for (const f of [file, `${file}-wal`, `${file}-shm`]) rmSync(f, { force: true });
+    if (!opts.readonly && existsSync(file) && !isCurrent(file)) {
+      for (const f of [file, `${file}-wal`, `${file}-shm`]) rmSync(f, { force: true });
+    }
   }
   const db = new Database(file);
   try {
     if (!inMemory) {
+      db.pragma('busy_timeout = 5000');
       db.pragma('journal_mode = WAL');
       db.pragma('synchronous = NORMAL');
       db.pragma('cache_size = -32000');
@@ -68,6 +72,7 @@ export function openBacktestDb(file: string): Db {
     }
     if (db.pragma('user_version', { simple: true }) !== BACKTEST_SCHEMA) {
       db.transaction(() => {
+        if (db.pragma('user_version', { simple: true }) === BACKTEST_SCHEMA) return;
         db.exec(SCHEMA_SQL);
         db.pragma(`user_version = ${BACKTEST_SCHEMA}`);
       }).immediate();
@@ -102,9 +107,14 @@ export function allProgress(store: Db): Progress[] {
   return store.prepare('SELECT code, version, through_date AS throughDate, last_full_fetch AS lastFullFetch FROM progress').all() as Progress[];
 }
 
-/** How many rows this connection has written (`total_changes()`), which a cached read keys on to know the store has not changed. */
+/**
+ * Monotonic write stamp combining cross-process `PRAGMA data_version` and in-connection `total_changes()`.
+ * Cached reads key on this so both same-process writes (tests) and separate background-worker writes invalidate immediately.
+ */
 export function storeChanges(store: Db): number {
-  return store.prepare('SELECT total_changes()').pluck().get() as number;
+  const dataVersion = (store.pragma('data_version', { simple: true }) as number) ?? 1;
+  const localChanges = store.prepare('SELECT total_changes()').pluck().get() as number;
+  return Math.max(0, dataVersion - 1) * 1_000_000_000 + localChanges;
 }
 
 /** The stock's classic and divergence signals, for the overlap test. */

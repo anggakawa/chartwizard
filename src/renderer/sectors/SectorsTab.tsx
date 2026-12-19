@@ -21,7 +21,7 @@ import { rotationRow, type Phase, type RotationRow, type RotationSort } from './
 import { Rrg } from './Rrg';
 import './sectors.css';
 
-type Props = { status: AppStatus | null; onOpen(r: Omit<OpenRequest, 'seq'>): void; onSettings(): void };
+type Props = { status: AppStatus | null; onOpen(r: Omit<OpenRequest, 'seq'>): void; onSettings(): void; active?: boolean };
 
 const MIN_VALUE_LABELS: Record<SectorMinValue, string> = { 5e8: 'Rp500M', 1e9: 'Rp1B', 5e9: 'Rp5B' };
 
@@ -32,7 +32,7 @@ const INFO = [
   'Sectors use today’s members and sectors, so history has survivorship bias.',
 ];
 
-export const SectorsTab = memo(function SectorsTab({ status, onOpen, onSettings }: Props) {
+export const SectorsTab = memo(function SectorsTab({ status, onOpen, onSettings, active = true }: Props) {
   const [payload, setPayload] = useState<SectorPayload | null>(null);
   const [screener, setScreener] = useState<ScreenerRow[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -70,26 +70,31 @@ export const SectorsTab = memo(function SectorsTab({ status, onOpen, onSettings 
   }, [syncing]);
 
   // Screener rows don't depend on `minValue` or `level`: fetch in parallel with getSettings and skip on threshold/level toggles.
+  const screenerKeyRef = useRef<string | null>(null);
+  const screenerKey = `${latestDate ?? ''}|${syncsFinished}|${arthara}`;
   useEffect(() => {
+    if (!active || screenerKeyRef.current === screenerKey) return;
     let live = true;
     api.listScreener().then(
-      s => { if (live) setScreener(s.rows); },
+      s => { if (live) { screenerKeyRef.current = screenerKey; setScreener(s.rows); } },
       e => { if (live) setLoadError(errorText(e)); },
     );
     return () => { live = false; };
-  }, [latestDate, syncsFinished, arthara]);
+  }, [active, screenerKey]);
 
   // A superseded request (the threshold or level changed again, or a sync finished) is dropped by `live`, so the last choice wins.
+  const sectorsKeyRef = useRef<string | null>(null);
+  const sectorsKey = minValue === null ? null : `${minValue}|${level}|${latestDate ?? ''}|${syncsFinished}|${arthara}`;
   useEffect(() => {
-    if (minValue === null) return;
+    if (!active || minValue === null || sectorsKey === null || sectorsKeyRef.current === sectorsKey) return;
     let live = true;
     setBusy(true);
     api.listSectors(minValue, level).then(
-      p => { if (live) { setPayload(p); setLoadError(null); setBusy(false); } },
+      p => { if (live) { sectorsKeyRef.current = sectorsKey; setPayload(p); setLoadError(null); setBusy(false); } },
       e => { if (live) { setLoadError(errorText(e)); setBusy(false); } },
     );
     return () => { live = false; };
-  }, [minValue, level, latestDate, syncsFinished, arthara]);
+  }, [active, minValue, level, sectorsKey]);
 
   function chooseMinValue(v: SectorMinValue) {
     setMinValue(v);

@@ -5,10 +5,10 @@ import type { TickerItem } from '../../shared/ipc';
 import type { WatchQuote } from '../../shared/watch-quote';
 import { bareCode, MARKET_LABEL, marketOf } from '../../shared/markets';
 import { api } from '../api';
-import { pressureOf, useAnyBookPressure, useBookReadings } from '../book-feed';
+import { pressureOf, useAnyBookPressure, useBookReading } from '../book-feed';
 import { errorText, humanName } from '../format';
 import { ChevronDownIcon, CloseIcon, Layout2Icon, OrderbookIcon, PlusIcon, SearchIcon } from '../icons';
-import { useLiveQuotesForCodes } from '../live-feed';
+import { useLiveQuote } from '../live-feed';
 import { readStorage, writeStorage } from '../storage';
 import { splitFailed, type PatternListItem, type PatternMode, type PatternSort } from './overlays';
 import { biasColor } from './theme';
@@ -47,14 +47,13 @@ const SORT_TITLES: Record<PressureSort, string> = {
 };
 
 /** One watchlist row: the code and name, a smooth inline sparkline, right-aligned price + % change, and the order book's pressure. */
-function WatchOpen({ code, name, quote: stored, showBook, onOpen }: {
+const WatchOpen = memo(function WatchOpen({ code, name, quote: stored, showBook, onOpen }: {
   code: string; name: string; quote: WatchQuote | undefined; /** Some row has a pressure, so every row leaves room for it. */ showBook: boolean; onOpen(code: string): void;
 }) {
-  const live = useLiveQuotesForCodes([code]);
-  const readings = useBookReadings([code]);
-  // Neither holds anything but this row's code.
-  const pressure = Object.values(readings)[0]?.pressure ?? null;
-  const quote = stored && withLiveQuote(stored, Object.values(live)[0], Date.now());
+  const liveQuote = useLiveQuote(code);
+  const reading = useBookReading(code);
+  const pressure = reading?.pressure ?? null;
+  const quote = stored && withLiveQuote(stored, liveQuote, Date.now());
   const book = pressure === null ? null : pressureCells(pressure);
   const cells = quote === undefined ? null : quoteCells(quote);
   const path = quote === undefined ? '' : sparkPath(quote.spark, SPARK_W, SPARK_H);
@@ -86,7 +85,7 @@ function WatchOpen({ code, name, quote: stored, showBook, onOpen }: {
       )}
     </button>
   );
-}
+});
 
 /** Human-friendly semantic status label for pattern cards. */
 function statusLabel(status: PatternListItem['status']): string {

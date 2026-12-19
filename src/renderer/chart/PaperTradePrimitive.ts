@@ -193,19 +193,8 @@ export class PaperTradePrimitive implements ISeriesPrimitive<Time> {
       }
     }
 
-    // 2. Risk/reward shading zones (e.g. between entry and SL/TP).
-    for (const z of this.model.zones) {
-      const y1 = series.priceToCoordinate(z.fromPrice);
-      const y2 = series.priceToCoordinate(z.toPrice);
-      if (y1 === null || y2 === null) continue;
-      const top = Math.min(y1, y2);
-      const h = Math.abs(y2 - y1);
-      if (h < 1) continue;
-      ctx.save();
-      ctx.fillStyle = z.color;
-      ctx.fillRect(0, top, width, h);
-      ctx.restore();
-    }
+    // 2. Risk/reward shading zones are composited in Photoshop layer order by LevelsPrimitive (`zOrder: 'bottom'`)
+    // so they never wash over candlesticks or muddy overlapping indicator bands.
 
     // 3. Horizontal price lines (Entry, SL, TP, Limit, Stop, drag preview).
     const lines = this.effectiveLines();

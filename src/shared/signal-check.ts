@@ -961,12 +961,18 @@ function evaluateSwing(
  * Evaluates a stock's current trend, chart levels/patterns, technical indicators, and orderflow
  * for both Scalp and Swing trade setups, including executable SL/TP plans snapped to IDX tick sizes.
  */
+/** Maximum tail bars analyzed by `analyzeSignalSetup`: covers SMA(200), autoTrendlines(100), zigzag(80) and Wilder warm-up to 1e-12 precision. */
+const MAX_SIGNAL_BARS = 350;
+
 export function analyzeSignalSetup(input: AnalyzeSignalInput): SignalSetupAnalysis | null {
   const { code, bars } = input;
   if (bars.length === 0) return null;
 
+  const totalBars = bars.length;
+  const sliceStart = totalBars > MAX_SIGNAL_BARS ? totalBars - MAX_SIGNAL_BARS : 0;
   // Fold livePrice into the tail bar if provided so indicators reflect live price without mutating caller's bars.
-  const workBars: Bar[] = bars.map(b => ({ ...b }));
+  const workBars: Bar[] = new Array(totalBars - sliceStart);
+  for (let i = sliceStart; i < totalBars; i++) workBars[i - sliceStart] = { ...bars[i] };
   const last = workBars[workBars.length - 1];
   const price = input.livePrice && input.livePrice > 0 ? input.livePrice : last.c;
   if (price <= 0) return null;
@@ -1168,7 +1174,7 @@ export function analyzeSignalSetup(input: AnalyzeSignalInput): SignalSetupAnalys
   let pattern: SignalPatternContext | null = input.topPattern ?? null;
   if (!pattern && input.hits && input.hits.length > 0) {
     const nonLevel = input.hits
-      .filter(h => h.kind !== 'level' && h.endIdx >= Math.max(0, n - 15))
+      .filter(h => h.kind !== 'level' && h.endIdx >= Math.max(0, totalBars - 15))
       .sort((a, b) => {
         const ra = a.status === 'breakout' ? 0 : a.status === 'forming' ? 1 : 2;
         const rb = b.status === 'breakout' ? 0 : b.status === 'forming' ? 1 : 2;
@@ -1186,7 +1192,7 @@ export function analyzeSignalSetup(input: AnalyzeSignalInput): SignalSetupAnalys
     code,
     price,
     side,
-    barsCount: n,
+    barsCount: totalBars,
     trend,
     indicators,
     levels,

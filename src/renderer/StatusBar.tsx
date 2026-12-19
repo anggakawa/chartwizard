@@ -4,13 +4,15 @@ import { api } from './api';
 import { FOOTER_NOTE } from './copy';
 import { errorText } from './format';
 import { RestartButton } from './RestartButton';
+import { useLiveStatus } from './status-store';
 import { statusSegments } from './status-text';
 
 /** How long the outcome of a manual sync stays in the bar. */
 const OUTCOME_MS = 10_000;
 
 /** The bottom bar: data date and progress on the left, the Restart now prompt once an update is downloaded, the footer note on the right. */
-export function StatusBar({ status }: { status: AppStatus | null }) {
+export function StatusBar({ status: statusProp }: { status: AppStatus | null }) {
+  const status = useLiveStatus(true, statusProp);
   // An object, so that a second outcome with the same text still restarts the timer.
   const [outcome, setOutcome] = useState<{ text: string } | null>(null);
   // True from the click until the outcome arrives: the sync shows in `status` only a moment after the click.

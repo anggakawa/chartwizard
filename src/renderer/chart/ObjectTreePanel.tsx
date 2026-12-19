@@ -7,6 +7,7 @@ import { CloseIcon, EyeIcon, EyeOffIcon, GearIcon, LockIcon, PlusIcon, TrashIcon
 import type { CompareBarSeries } from './compare';
 import { toolDef, type Drawing } from './drawings';
 import { indicatorDef, instanceLabel, type IndicatorInstance } from './indicators';
+import { buildLayerItems } from './layers';
 import type { ChartFilter, PatternMode } from './overlays';
 import { CHART_TYPES, type ChartType } from './series-data';
 
@@ -35,6 +36,9 @@ type Props = {
   onPatternMode(mode: PatternMode): void;
   filter: ChartFilter;
   onToggleKind(kind: PatternKind): void;
+  /** Top-to-bottom background area layer order (`paper:zones`, `ind:<uid>`). */
+  layerOrder?: readonly string[];
+  onMoveLayer?(id: string, dir: -1 | 1): void;
 };
 
 const KINDS: { kind: PatternKind; label: string }[] = [
@@ -51,6 +55,7 @@ function drawingSummary(d: Drawing): string {
 }
 
 export function ObjectTreePanel(p: Props) {
+  const layerItems = p.layerOrder ? buildLayerItems(p.layerOrder, p.indicators) : [];
   return (
     <aside className="sidebar object-tree" data-testid="object-tree" aria-label="Object tree">
       <div className="panel-head ot-head">
@@ -99,6 +104,55 @@ export function ObjectTreePanel(p: Props) {
                     <button type="button" className="icon-btn" title={`Remove ${bareCode(c.code)}`} onClick={() => p.onRemoveCompare(c.code)}>
                       <CloseIcon size={13} />
                     </button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {/* Background Area Layers (Photoshop-style Z-order: higher overrides lower) */}
+        {layerItems.length > 1 && p.onMoveLayer && (
+          <section className="ot-section">
+            <div className="ot-sec-head">
+              <span>Layers (Top → Bottom)</span>
+              <span className="ot-meta">Top overrides below</span>
+            </div>
+            <ul className="ot-list" data-testid="ot-layers">
+              {layerItems.map((layer, idx) => (
+                <li key={layer.id} className={layer.hidden ? 'ot-row is-dim' : 'ot-row'}>
+                  <span className="ot-name">{layer.label}</span>
+                  <span className="ot-actions">
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      disabled={idx === 0}
+                      title="Move layer up (higher priority)"
+                      aria-label={`Move ${layer.label} up`}
+                      onClick={() => p.onMoveLayer!(layer.id, -1)}
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      disabled={idx === layerItems.length - 1}
+                      title="Move layer down (lower priority)"
+                      aria-label={`Move ${layer.label} down`}
+                      onClick={() => p.onMoveLayer!(layer.id, 1)}
+                    >
+                      ↓
+                    </button>
+                    {layer.uid && (
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        title={layer.hidden ? 'Show' : 'Hide'}
+                        onClick={() => p.onToggleIndicator(layer.uid!)}
+                      >
+                        {layer.hidden ? <EyeOffIcon size={13} /> : <EyeIcon size={13} />}
+                      </button>
+                    )}
                   </span>
                 </li>
               ))}

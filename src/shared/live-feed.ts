@@ -285,6 +285,28 @@ export function bucketMinuteKey(minKey: number, tf: IntradayTf, anchorMinKey?: n
   return day * 10000 + h * 100 + m;
 }
 
+/** Tracks bar arrays produced by tail-only live quote updates so indicator series skip O(N) full-history diff scans. */
+const TAIL_ORIGIN = new WeakMap<readonly Bar[], { base: readonly Bar[]; unchangedBefore: number }>();
+
+function tagTailBars(next: Bar[], base: readonly Bar[], unchangedBefore: number): Bar[] {
+  TAIL_ORIGIN.set(next, { base, unchangedBefore });
+  return next;
+}
+
+/**
+ * Returns the index `from` before which `prevBars` and `bars` are guaranteed element-identical via `applyLiveQuoteToPayload`
+ * (or null when they do not share a known live-quote tail origin).
+ */
+export function barTailUnchangedBefore(prevBars: readonly { t: number }[], bars: readonly { t: number }[]): number | null {
+  const m = prevBars.length, n = bars.length;
+  if (m < 2 || (n !== m && n !== m + 1)) return null;
+  const a = TAIL_ORIGIN.get(prevBars as readonly Bar[]);
+  const b = TAIL_ORIGIN.get(bars as readonly Bar[]);
+  if (b && b.base === (prevBars as readonly Bar[])) return b.unchangedBefore;
+  if (a && b && a.base === b.base) return Math.min(a.unchangedBefore, b.unchangedBefore);
+  return null;
+}
+
 /** The live marker of a bar the real-time quote updated; it names the add-on when the quote came from it. */
 function realtimeLive(date: number, quote: LiveTickerQuote): NonNullable<ChartPayload['live']> {
   return { date, asOf: quote.asOf, source: 'realtime', ...(quote.source === 'arthara' ? { vendor: 'arthara' as const } : {}) };
@@ -334,7 +356,7 @@ export function applyLiveQuoteToPayload(payload: ChartPayload, quote: LiveTicker
       };
       const bars = payload.bars.slice();
       bars[bars.length - 1] = nextBar;
-      return { ...payload, bars, live: realtimeLive(today, quote) };
+      return { ...payload, bars: tagTailBars(bars, payload.bars, payload.bars.length - 1), live: realtimeLive(today, quote) };
     }
 
     // New trading day not yet present in SQLite bars.
@@ -346,7 +368,7 @@ export function applyLiveQuoteToPayload(payload: ChartPayload, quote: LiveTicker
       c: price,
       v: quote.volumeShares,
     };
-    return { ...payload, bars: [...payload.bars, nextBar], live: realtimeLive(today, quote) };
+    return { ...payload, bars: tagTailBars([...payload.bars, nextBar], payload.bars, payload.bars.length), live: realtimeLive(today, quote) };
   }
 
   if (payload.tf === 'W') {
@@ -367,7 +389,7 @@ export function applyLiveQuoteToPayload(payload: ChartPayload, quote: LiveTicker
       };
       const bars = payload.bars.slice();
       bars[bars.length - 1] = nextBar;
-      return { ...payload, bars, live: realtimeLive(quote.date, quote) };
+      return { ...payload, bars: tagTailBars(bars, payload.bars, payload.bars.length - 1), live: realtimeLive(quote.date, quote) };
     }
 
     const nextBar: Bar = {
@@ -378,7 +400,7 @@ export function applyLiveQuoteToPayload(payload: ChartPayload, quote: LiveTicker
       c: price,
       v: quote.volumeShares,
     };
-    return { ...payload, bars: [...payload.bars, nextBar], live: realtimeLive(quote.date, quote) };
+    return { ...payload, bars: tagTailBars([...payload.bars, nextBar], payload.bars, payload.bars.length), live: realtimeLive(quote.date, quote) };
   }
 
   if (isIntradayTf(payload.tf)) {
@@ -451,7 +473,8 @@ export function applyLiveQuoteToPayload(payload: ChartPayload, quote: LiveTicker
     }
 
     if (!changed) return payload;
-    return { ...payload, bars, live: realtimeLive(quote.date, quote) };
+    const unchangedBefore = Math.max(0, payload.bars.length - 1);
+    return { ...payload, bars: tagTailBars(bars, payload.bars, unchangedBefore), live: realtimeLive(quote.date, quote) };
   }
 
   return payload;

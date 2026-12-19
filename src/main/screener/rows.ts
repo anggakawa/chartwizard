@@ -82,6 +82,79 @@ export function screenerRows(db: Db, market: Market = 'IDX', ax: Db | null = nul
   return rows;
 }
 
+const YIELD_BUDGET_MS = 12;
+
+/**
+ * Cooperative version of `screenerRows` for the interactive worker: runs synchronously when the dataset finishes
+ * within one 12 ms slice, and yields via `setImmediate` every ~12 ms on large markets (~850 stocks) so incoming
+ * chart requests preempt it without stalling.
+ */
+export function screenerRowsMaybeAsync(db: Db, market: Market = 'IDX', ax: Db | null = null): ScreenerRow[] | Promise<ScreenerRow[]> {
+  const list = members(db, market);
+  if (list.length <= 32) return screenerRows(db, market, ax);
+  return screenerRowsAsync(db, market, ax);
+}
+export async function screenerRowsAsync(db: Db, market: Market = 'IDX', ax: Db | null = null): Promise<ScreenerRow[]> {
+  const recent = db.prepare(
+    codeBarsSql(['date', 'high', 'low', 'close', 'adj_close AS adjClose', 'volume'], { order: 'DESC', limit: true }),
+  );
+  const basis = metricsBasis(market);
+  const index = (recent.all({ code: BENCHMARK[market], limit: basis.barsNeeded }) as DayRow[]).reverse();
+  if (index.length === 0) return [];
+  const cutoff = index[Math.max(0, index.length - ACTIVE_WITHIN_DATES)].date;
+  const series = { dates: index.map(r => r.date), closes: index.map(r => r.adjClose) };
+  const exact = market === 'IDX' ? countingExact(db, ax) : null;
+  const flowDays = market === 'IDX' ? loadFlowDays(db, exact !== null) : null;
+  const coverage = exact !== null && flowDays !== null ? allCoverage(exact, 'flow') : new Map<string, Coverage>();
+  const snaps = new Map<string, CompanySnapshot>((market === 'CC' ? [] : listSnapshot(db, market)).map(s => [s.code, s]));
+  const classification = market === 'IDX' ? loadClassification(ax) : null;
+
+  const flowStmt = flowDays !== null && flowDays.ok.size > 0
+    ? db.prepare('SELECT date, buy, sell, avg_price AS avgPrice FROM foreign_flow WHERE code = ? AND date >= ? ORDER BY date')
+    : null;
+  const exactStmt = exact !== null && flowDays !== null
+    ? exact.prepare('SELECT date, buy_val AS buyVal, sell_val AS sellVal FROM flow_exact WHERE code = ? AND date >= ? ORDER BY date')
+    : null;
+
+  const rows: ScreenerRow[] = [];
+  const list = members(db, market);
+  let sliceStart = performance.now();
+  for (let i = 0; i < list.length; i++) {
+    const t = list[i];
+    const bars = (recent.all({ code: t.code, limit: basis.barsNeeded }) as DayRow[]).reverse();
+    if (bars.length === 0 || bars[bars.length - 1].date < cutoff) continue;
+    const snap = snaps.get(t.code);
+    const nets = new Map<number, number>();
+    let span: FlowSpan | null = null;
+    if (flowDays !== null && flowDays.dates.length > 0) {
+      const oldest = flowDays.dates[0];
+      if (flowStmt !== null) {
+        for (const r of flowStmt.all(t.code, oldest) as StoredFlow[]) nets.set(r.date, estNet(r));
+      }
+      const cov = coverage.get(t.code);
+      if (exactStmt !== null && cov?.first != null && cov.through != null) {
+        span = { first: cov.first, through: cov.through };
+        const exactNets = new Map<number, number>();
+        for (const r of exactStmt.all(t.code, Math.max(span.first, oldest)) as StoredFlowExact[]) {
+          exactNets.set(r.date, r.buyVal - r.sellVal);
+        }
+        for (const d of flowDays.dates) if (d >= span.first && d <= span.through) nets.set(d, exactNets.get(d) ?? 0);
+      }
+    }
+    const { metrics, history } = computeMetricsAndHistory(bars, series, snap, basis, computeFlowMetrics(flowDays, nets, span));
+    rows.push({
+      code: t.code, name: t.name || snap?.name || t.code,
+      sector: sectorOf(t.code, 'sector', classification, snap), industry: industryOf(t.code, classification, snap),
+      metrics, history,
+    });
+    if ((i & 31) === 31 && performance.now() - sliceStart >= YIELD_BUDGET_MS) {
+      await new Promise(resolve => setImmediate(resolve));
+      sliceStart = performance.now();
+    }
+  }
+  return rows;
+}
+
 /** The tickers a market's screener lists, by code (indexed query without sync_state join). */
 function members(db: Db, market: Market): { code: string; name: string }[] {
   if (market === 'IDX') {

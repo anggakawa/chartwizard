@@ -1,4 +1,5 @@
 import type { FlowSource } from '../../shared/foreign-flow';
+import type { DbWorkerClient } from '../db-worker-client';
 import type { Db } from '../db/open';
 import { getSyncState, markDormant, setSyncError } from '../db/sync-state';
 import type { Log } from '../log';
@@ -19,6 +20,8 @@ export type SyncProgress = {
 
 export type SyncDeps = {
   db: Db;
+  /** Optional dedicated DB/Sync worker to offload heavy SQLite bar writes off the main process. */
+  dbWorker?: DbWorkerClient;
   provider: DataProvider;
   now: () => Date;
   log: Log;

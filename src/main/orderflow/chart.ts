@@ -37,7 +37,7 @@ export function barIndexAt(starts: readonly number[], minute: number): number {
  * date except an `ok` day.
  */
 export function chartOrderflow(
-  db: Db, of: Db | null, code: string, tf: ChartTf, bars: readonly Bar[], adjusted: boolean, fetching = false,
+  db: Db, of: Db | null, code: string, tf: ChartTf, bars: readonly Pick<Bar, 't'>[], adjusted: boolean, fetching = false,
   live: LiveDay | null = null,
 ): ChartOrderflow {
   if (marketOf(code) !== 'IDX' || code === INDEX_CODE) return { state: 'notIdx', fetching: false };

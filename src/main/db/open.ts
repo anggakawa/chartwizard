@@ -14,6 +14,7 @@ export function openDb(file: string): Db {
     if (!inMemory) {
       db.pragma('journal_mode = WAL');
       db.pragma('synchronous = NORMAL');
+      db.pragma('busy_timeout = 5000');
       db.pragma('cache_size = -32000');
       db.pragma('temp_store = MEMORY');
     }

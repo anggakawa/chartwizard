@@ -6,6 +6,7 @@ import { STORED_TFS, type StoredTf, type StoreSource } from '../../shared/intrad
 import type { Bar } from '../../shared/types';
 import type { ArtharaAddonClient } from '../arthara-addon/arthara-client';
 import { ArtharaError } from '../arthara/client';
+import type { DbWorkerClient } from '../db-worker-client';
 import { markSeries, replaceSeries, seriesInfo, upsertBars } from '../db/intraday-store';
 import type { Db } from '../db/open';
 import type { Log } from '../log';
@@ -24,6 +25,8 @@ export const STORE_CONCURRENCY = 3;
 
 export type StoreRunDeps = {
   store: Db;
+  /** Optional dedicated DB/Sync worker so intraday SQLite writes never block Electron's main thread. */
+  dbWorker?: DbWorkerClient;
   /** The liquid universe, already filtered by the traded-value floor. */
   codes: () => string[];
   /** The add-on's intraday history call while the add-on serves, else null. */
@@ -192,6 +195,13 @@ async function execute(d: StoreRunDeps, stopped: () => boolean): Promise<StoreOu
     else if (failsInRow >= STORE_FAILS_IN_ROW) abortMessage = message;
   };
 
+  const putBars = (code: string, tf: StoredTf, src: StoreSource, bars: readonly Bar[]): Promise<void> | void =>
+    (d.dbWorker ? d.dbWorker.intradayUpsertBars(code, tf, src, bars) : upsertBars(d.store, code, tf, src, bars));
+  const dropSeries = (code: string, tf: StoredTf, src: StoreSource): Promise<void> | void =>
+    (d.dbWorker ? d.dbWorker.intradayReplaceSeries(code, tf, src) : replaceSeries(d.store, code, tf, src));
+  const mark = (code: string, tf: StoredTf, patch: { complete?: boolean; toppedUpAt?: number }): Promise<void> | void =>
+    (d.dbWorker ? d.dbWorker.intradayMarkSeries(code, tf, patch) : markSeries(d.store, code, tf, patch));
+
   const runChunk = async (chunk: TopupChunk): Promise<void> => {
     let codes = [...chunk.codes];
     try {
@@ -226,7 +236,7 @@ async function execute(d: StoreRunDeps, stopped: () => boolean): Promise<StoreOu
           if (at === -1) throw e;
           const dropped = codes[at];
           codes.splice(at, 1);
-          markSeries(d.store, dropped, chunk.tf, { toppedUpAt });
+          await mark(dropped, chunk.tf, { toppedUpAt });
           series += 1;
           done += 1;
           d.onProgress?.(done, total);
@@ -248,10 +258,10 @@ async function execute(d: StoreRunDeps, stopped: () => boolean): Promise<StoreOu
         let chunkStored = 0;
         for (const [code, bars] of byCode) {
           const complete = completedBars(bars, chunk.tf, now);
-          upsertBars(d.store, code, chunk.tf, 'arthara', complete);
+          await putBars(code, chunk.tf, 'arthara', complete);
           chunkStored += complete.length;
         }
-        for (const code of codes) markSeries(d.store, code, chunk.tf, { toppedUpAt });
+        for (const code of codes) await mark(code, chunk.tf, { toppedUpAt });
         stored += chunkStored;
         series += codes.length;
         succeed(codes.length);
@@ -266,7 +276,7 @@ async function execute(d: StoreRunDeps, stopped: () => boolean): Promise<StoreOu
   const runBackfill = async (item: Extract<SeriesWork, { kind: 'backfill' }>): Promise<void> => {
     try {
       checkStop();
-      if (item.replace) replaceSeries(d.store, item.code, item.tf, 'arthara');
+      if (item.replace) await dropSeries(item.code, item.tf, 'arthara');
       let cursor: string | undefined;
       let pages = 0;
       let complete = false;
@@ -279,7 +289,7 @@ async function execute(d: StoreRunDeps, stopped: () => boolean): Promise<StoreOu
         const res = await arthara!(query);
         const bars = res.rows.filter(r => r.code === item.code).map(r => r.bar);
         const kept = completedBars(bars, item.tf, now);
-        upsertBars(d.store, item.code, item.tf, 'arthara', kept);
+        await putBars(item.code, item.tf, 'arthara', kept);
         stored += kept.length;
         pages += 1;
         const next = res.meta.nextCursor;
@@ -290,15 +300,15 @@ async function execute(d: StoreRunDeps, stopped: () => boolean): Promise<StoreOu
         if (pages >= STORE_MAX_PAGES) break;
         cursor = next;
       }
-      if (complete) markSeries(d.store, item.code, item.tf, { complete: true });
+      if (complete) await mark(item.code, item.tf, { complete: true });
       series += 1;
       succeed(1);
     } catch (e) {
       if (e instanceof RunStopped) return;
       const ticker = unknownTicker(e);
       if (isUnknownTickerError(e) && (ticker === null || ticker === item.code.toUpperCase())) {
-        upsertBars(d.store, item.code, item.tf, 'arthara', []);
-        markSeries(d.store, item.code, item.tf, { complete: true });
+        await putBars(item.code, item.tf, 'arthara', []);
+        await mark(item.code, item.tf, { complete: true });
         d.log.info(`intraday store ${item.code} ${item.tf}: Arthara does not list it; stored as empty`);
         series += 1;
         succeed(1);
@@ -313,9 +323,9 @@ async function execute(d: StoreRunDeps, stopped: () => boolean): Promise<StoreOu
       checkStop();
       const res = await yahoo!.intraday(item.code, item.tf);
       const kept = completedBars(res.bars, item.tf, now);
-      upsertBars(d.store, item.code, item.tf, 'yahoo', kept);
+      await putBars(item.code, item.tf, 'yahoo', kept);
       stored += kept.length;
-      markSeries(d.store, item.code, item.tf, { complete: true, toppedUpAt });
+      await mark(item.code, item.tf, { complete: true, toppedUpAt });
       series += 1;
       succeed(1);
     } catch (e) {
