@@ -85,16 +85,22 @@ export function micropriceBps(b: BookSides): number | null {
 }
 
 /**
- * Passive order-flow imbalance, net lots, inside a band around the mid: the bid lots added less the offer lots added since
- * `prev`, counting only levels within `bandBps` of `cur`'s mid. Null when either book lacks a side or the mid is not finite.
+ * Passive order-flow imbalance, net lots, inside a band anchored at `cur`'s best bid and best offer: bid levels at or above
+ * `bestBid · (1 − bandBps/10⁴)` and offer levels at or below `bestOffer · (1 + bandBps/10⁴)` count, so the band follows the
+ * tick size (a one-rupiah IDX tick at 145 is 69 bps) rather than the mid. The bid lots added less the offer lots added since
+ * `prev`. Null when either book lacks a side or a best level is not finite.
  */
 export function bookOfi(prev: BookSides, cur: BookSides, bandBps = 15): number | null {
   if (prev.bids.length === 0 || prev.offers.length === 0 || cur.bids.length === 0 || cur.offers.length === 0) return null;
-  const mid = midOf(cur);
-  if (mid === null || !(mid > 0)) return null;
-  const near = (l: Level): boolean => (Math.abs(l.price - mid) * 10_000) / mid <= bandBps;
-  const sum = (ls: readonly Level[]): number => ls.reduce((a, l) => (near(l) ? a + l.lot : a), 0);
-  return sum(cur.bids) - sum(prev.bids) - (sum(cur.offers) - sum(prev.offers));
+  const s = sides(cur);
+  const bestBid = s.bids[0].price, bestOffer = s.offers[0].price;
+  if (!Number.isFinite(bestBid) || !Number.isFinite(bestOffer)) return null;
+  const bidFloor = bestBid * (1 - bandBps / 10_000);
+  const offerCap = bestOffer * (1 + bandBps / 10_000);
+  const sum = (ls: readonly Level[], keep: (l: Level) => boolean): number => ls.reduce((a, l) => (keep(l) ? a + l.lot : a), 0);
+  const dBid = sum(cur.bids, (l) => l.price >= bidFloor) - sum(prev.bids, (l) => l.price >= bidFloor);
+  const dAsk = sum(cur.offers, (l) => l.price <= offerCap) - sum(prev.offers, (l) => l.price <= offerCap);
+  return dBid - dAsk;
 }
 
 /**

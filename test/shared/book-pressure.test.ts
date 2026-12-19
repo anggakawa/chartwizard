@@ -110,12 +110,30 @@ describe('bookOfi', () => {
     expect(bookOfi(prev, b([[1000, 150]], [[1001, 120]]))).toBe(30);
   });
 
-  it('counts only levels within the band of the mid', () => {
-    // The mid is 1000.5: 999 and 1002 sit 15 bps from it, inside the default band; 998 and 1003 sit 25 bps away, outside it.
+  it('counts only levels inside the band, anchored at the best bid and the best offer', () => {
+    // Band at 15 bps: bids ≥ 1000·0.9985 = 998.5 and offers ≤ 1001·1.0015 = 1002.5 count; 998 and 1003 fall outside.
     const prev = b([[1000, 100], [999, 50], [998, 50]], [[1001, 100], [1002, 50], [1003, 50]]);
     expect(bookOfi(prev, b([[1000, 100], [999, 80], [998, 50]], [[1001, 100], [1002, 50], [1003, 50]]))).toBe(30);
     expect(bookOfi(prev, b([[1000, 100], [999, 50], [998, 80]], [[1001, 100], [1002, 50], [1003, 50]]))).toBe(0);
     expect(bookOfi(prev, b([[1000, 100], [999, 50], [998, 50]], [[1001, 100], [1002, 50], [1003, 90]]), 30)).toBe(-40);
+  });
+
+  it('keeps an IDX one-rupiah tick (69 bps at 145) inside the band, and leaves the level below it out', () => {
+    // 145/146: bids ≥ 145·0.9985 = 144.78 and offers ≤ 146·1.0015 = 146.22 count — the top level only, not 144 or 147.
+    const prev = b([[145, 100], [144, 50]], [[146, 100], [147, 50]]);
+    expect(bookOfi(prev, b([[145, 130], [144, 50]], [[146, 100], [147, 50]]))).toBe(30);
+    expect(bookOfi(prev, b([[145, 100], [144, 90]], [[146, 100], [147, 50]]))).toBe(0);
+    expect(bookOfi(prev, b([[145, 100], [144, 50]], [[146, 100], [147, 90]]))).toBe(0);
+    expect(bookOfi(prev, b([[145, 100], [144, 50]], [[146, 130], [147, 50]]))).toBe(-30);
+  });
+
+  it('ties each side\'s band to its own best level, however far the other side sits', () => {
+    // Offers far away do not stretch the bid band: 999 is still within 15 bps of 1000, the best bid.
+    const wide = b([[1000, 100], [999, 50]], [[1100, 100]]);
+    expect(bookOfi(wide, b([[1000, 100], [999, 80]], [[1100, 100]]))).toBe(30);
+    // A far bid does not stretch the offer band: 1003 is 20 bps above 1001, the best offer, and out of it.
+    const farBid = b([[900, 100]], [[1001, 100], [1003, 50]]);
+    expect(bookOfi(farBid, b([[900, 100]], [[1001, 100], [1003, 90]]))).toBe(0);
   });
 
   it('is null when either book lacks a side', () => {

@@ -91,28 +91,24 @@ describe('the reading', () => {
 });
 
 describe('the microprice premium and OFI of a minute', () => {
-  /** A book at 1450/1451: its levels sit inside the OFI band of the mid (15 bps), which the 145/146 one does not. */
-  const tight = (bidLot: number, offerLot: number): LiveOrderbook => ({
-    code: 'BUAT', ts: now, source: 'arthara',
-    bids: [{ price: 1450, lot: bidLot, freq: 1, pct: null }], offers: [{ price: 1451, lot: offerLot, freq: 1, pct: null }],
-  } as LiveOrderbook);
-
   it('averages each over the minute by the time its books stood, skipping the books that cannot give one', () => {
-    w.books([tight(300, 100)]);
+    // A 145/146 book is a one-rupiah tick: its best levels sit ~69 bps from the mid, but the OFI band is taken from the best
+    // levels themselves, so they count.
+    w.books([book(300, 100)]);
     pass(30);
-    w.books([tight(400, 100)]);
+    w.books([book(400, 100)]);
     pass(30);
-    expect(saved).toEqual([{ code: 'BUAT', t: 202612150910, p: 55, s: 60, addon: true, micro: 1.9, ofi: 100 }]);
+    expect(saved).toEqual([{ code: 'BUAT', t: 202612150910, p: 55, s: 60, addon: true, micro: 18.9, ofi: 100 }]);
   });
 
   it('has no OFI for the first book, and none again after the book was dropped', () => {
-    w.books([tight(300, 100)]);
+    w.books([book(300, 100)]);
     pass(5);
     w.removed(['BUAT']);
-    w.books([tight(300, 100)]);
+    w.books([book(300, 100)]);
     pass(55);
     w.stop();
-    expect(saved).toEqual([{ code: 'BUAT', t: 202612150910, p: 50, s: 60, addon: true, micro: 1.72 }]);
+    expect(saved).toEqual([{ code: 'BUAT', t: 202612150910, p: 50, s: 60, addon: true, micro: 17.18 }]);
   });
 
   it('leaves out the field of a book whose best level holds no lots', () => {
@@ -133,7 +129,8 @@ describe('the stored minutes', () => {
     expect(saved).toEqual([{ code: 'BUAT', t: 202612150910, p: 50, s: 30, addon: true, micro: 17.18 }]);
     w.books([book(0, 100)]);
     pass(50);
-    expect(saved[1]).toEqual({ code: 'BUAT', t: 202612150911, p: -75, s: 60, addon: true, micro: 17.18, ofi: 0 });
+    // The bid side drops from 300 lots at 145 to none: the top level is in the band (from the best bid), so OFI is −300.
+    expect(saved[1]).toEqual({ code: 'BUAT', t: 202612150911, p: -75, s: 60, addon: true, micro: 17.18, ofi: -300 });
   });
   it('stores the minute in progress when it stops', () => {
     w.books([book(300, 100)]);
