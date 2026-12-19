@@ -20,7 +20,7 @@ const finite = (h: PatternHit) => [
 const sane = (h: PatternHit) => finite(h) && h.score >= 0 && h.score <= 1;
 
 it('index exposes the contract', () => {
-  expect(engine.ENGINE_VERSION).toBe('1.0.0');
+  expect(engine.ENGINE_VERSION).toBe('1.1.0');
   expect(engine.DEFAULTS.liveBars).toBe(20);
   for (const f of ['buildContext', 'scanSeries', 'aggregate', 'rsi', 'isReversal', 'resolveConfig'] as const) expect(typeof engine[f]).toBe('function');
 });
@@ -96,7 +96,7 @@ it('random walks stay quiet, trendlines keep their side, and no duplicates survi
 });
 it('PATTERN_NAMES covers every emitted name', () => {
   expect(PATTERN_NAMES.candle).toHaveLength(21);
-  expect(PATTERN_NAMES.classic).toHaveLength(17);
+  expect(PATTERN_NAMES.classic).toHaveLength(25);
   const all = Object.values(PATTERN_NAMES).flat();
   expect(new Set(all).size).toBe(all.length);
   const series = [REG_BULL, HS, synth([70, 120, 104, ...osc(104, 20), 120, 116, ...osc(116, 4), 125]), randomWalk(1, 1000), randomWalk(2, 1000)];
@@ -107,7 +107,7 @@ it('PATTERN_NAMES is deep-frozen: a stray write throws', () => {
   expect(() => { (PATTERN_NAMES.classic as string[]).push('triangle'); }).toThrow(TypeError);
   expect(() => { (PATTERN_NAMES.level as string[])[0] = 'floor'; }).toThrow(TypeError);
   expect(PATTERN_NAMES.candle).toHaveLength(21);
-  expect(PATTERN_NAMES.classic).toHaveLength(17);
+  expect(PATTERN_NAMES.classic).toHaveLength(25);
   expect(PATTERN_NAMES.level[0]).toBe('support');
 });
 it('THIRD_PARTY_NOTICES.md names every ported source', () => {

@@ -121,8 +121,9 @@ describe('validateOverrides', () => {
     const MIN_1 = ['atrPeriod', 'rsiPeriod', 'smaFast', 'smaSlow', 'volAvgPeriod', 'liveBars', 'candle.trendBars', 'double.minBarsApart',
       'double.priorBars', 'hs.priorBars', 'activity.minDistinctCloses',
       'lines.minTouches', 'lines.windowSizes', 'flag.poleMaxBars', 'flag.minBars', 'flag.maxBars', 'cup.minBars', 'cup.handleMinBars',
-      'cup.handleMaxBars', 'sr.keepEach', 'trendline.keepEach', 'trendline.maxPivots', 'divergence.minBars', 'divergence.maxBars'];
-    const MIN_0 = ['candleSettings.*.period', 'divergence.extremeWindow', 'confluence.windowBars', 'double.minReboundBars'];
+      'cup.handleMaxBars', 'sr.keepEach', 'trendline.keepEach', 'trendline.maxPivots', 'divergence.minBars', 'divergence.maxBars',
+      'elliott.minLegBars', 'elliott.ewoFast', 'elliott.ewoSlow'];
+    const MIN_0 = ['candleSettings.*.period', 'divergence.extremeWindow', 'confluence.windowBars', 'double.minReboundBars', 'elliott.maxSkip'];
     expect(Object.keys(WHOLE_NUMBERS).sort()).toEqual([...MIN_1, ...MIN_0].sort());
     for (const p of MIN_1) expect(WHOLE_NUMBERS[p], p).toBe(1);
     for (const p of MIN_0) expect(WHOLE_NUMBERS[p], p).toBe(0);

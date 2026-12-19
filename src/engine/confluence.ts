@@ -7,6 +7,7 @@ import type { SeriesContext } from './context';
 /** The classic patterns that reverse the move before them. */
 const CLASSIC_REVERSALS: ReadonlySet<string> = new Set([
   'double_top', 'double_bottom', 'head_and_shoulders', 'inverse_head_and_shoulders', 'rising_wedge', 'falling_wedge',
+  'elliott_impulse_bull', 'elliott_impulse_bear', 'elliott_zigzag_bull', 'elliott_zigzag_bear',
 ]);
 
 /** Whether `hit` reverses the move before it: a reversal candle, a classic reversal or a regular divergence, never a level. */

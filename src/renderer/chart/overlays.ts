@@ -212,8 +212,13 @@ export function buildOverlays(hits: readonly PatternHit[], selectedKey: string |
       if (zone) zones.push(zone);
       else {
         const pts = [...h.points].sort((a, b) => a.idx - b.idx);        // a copy: the engine's hit stays as it is
+        const isElliott = h.name.startsWith('elliott_');
         for (let i = 1; i < pts.length; i++) {
-          segments.push({ key, pane: 'price', x1: pts[i - 1].idx, y1: pts[i - 1].price, x2: pts[i].idx, y2: pts[i].price, color, width: 1 + bold, dash: false });
+          const waveTag = isElliott && labelled ? pts[i].role.replace(/^w/, '').toUpperCase() : undefined;
+          segments.push({
+            key, pane: 'price', x1: pts[i - 1].idx, y1: pts[i - 1].price, x2: pts[i].idx, y2: pts[i].price, color, width: 1 + bold, dash: false,
+            ...(waveTag !== undefined ? { label: waveTag } : {}),
+          });
         }
       }
     }

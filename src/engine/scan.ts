@@ -10,6 +10,7 @@ import type { EngineConfig } from './config';
 import { applyConfluence } from './confluence';
 import { buildContext, type Detector } from './context';
 import { divergenceDetector } from './divergence/divergence';
+import { elliottDetector } from './elliott/detector';
 import { srDetector } from './levels/supportResistance';
 import { trendlineDetector } from './levels/trendlines';
 import { activityOk } from './util/quality';
@@ -21,7 +22,7 @@ export type ScanOptions = {
 
 export const DETECTORS: readonly Detector[] = [
   candleDetector, doubleDetector, headShouldersDetector, linesDetector, flagsDetector, cupDetector,
-  srDetector, trendlineDetector, divergenceDetector,
+  elliottDetector, srDetector, trendlineDetector, divergenceDetector,
 ];
 
 const byString = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);

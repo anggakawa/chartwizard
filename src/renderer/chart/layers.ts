@@ -7,7 +7,7 @@ export const LAYER_ORDER_KEY = 'idx-chart.layer-order.v1';
 
 /** Price indicators that paint shaded background areas via LevelsPrimitive. */
 export const AREA_INDICATOR_IDS: ReadonlySet<string> = new Set([
-  'vwapBands', 'autofib', 'autofibext', 'goldenpocket', 'autoChannel', 'autoTrendline',
+  'vwapBands', 'autofib', 'autofibext', 'goldenpocket', 'autoElliott', 'autoChannel', 'autoTrendline',
 ]);
 
 /** Wide, ultra-faint structural washes that default beneath Trade Zones unless the user moves them up. */

@@ -43,7 +43,7 @@ it('rescanStale stores live daily and weekly hits with bar dates and marks the t
   expect(progress).toEqual([[1, 2], [2, 2]]);
   const daily = getTickerPatterns(db, 'REGB', 'D');
   expect(daily.find(p => p.hit.name === 'double_bottom'))
-    .toMatchObject({ startDate: 20200326, endDate: 20200520, computedThrough: 20200522, engineVersion: '1.0.0' });
+    .toMatchObject({ startDate: 20200326, endDate: 20200520, computedThrough: 20200522, engineVersion: ENGINE_VERSION });
   expect(daily.every(p => p.hit.endIdx >= 102 - 20)).toBe(true);
   expect(getTickerPatterns(db, 'REGB', 'W').every(p => p.computedThrough === 20200522)).toBe(true);
   expect(staleTickers(db, 'D', ENGINE_VERSION)).toEqual([]);

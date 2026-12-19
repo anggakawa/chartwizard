@@ -22,3 +22,10 @@ export { ema, rollMax, rollMin, sma, stdev } from './indicators/ma';
 export { adx, atr, supertrend } from './indicators/volatility';
 export { isReversal } from './confluence';
 export { PATTERN_NAMES } from './names';
+export { elliottWaveOscillator } from './elliott/ewo';
+export { analyzeElliott, degreeLabelFor, type AnalyzeElliottOptions } from './elliott/parser';
+export { buildElliottProjection, type FibScale } from './elliott/projections';
+export type {
+  ElliottAnalysis, ElliottConfig, ElliottProjection, FibLevelTarget, WaveCount, WaveDirection, WaveKind, WavePoint,
+  WaveScoreBreakdown, WaveStage,
+} from './elliott/types';

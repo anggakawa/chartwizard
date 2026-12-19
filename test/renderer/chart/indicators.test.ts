@@ -213,7 +213,7 @@ it('labels, search and setting parsing', () => {
   expect(instanceLabel(indicatorDef('bb')!, { length: 20, mult: 2 })).toBe('BB 20 2');
   expect(instanceLabel(indicatorDef('obv')!, {})).toBe('OBV');
   expect(searchIndicators('moving', null).map(d => d.id)).toEqual(['sma', 'ema', 'mma', 'vwma', 'hma', 'bb', 'volma']);
-  expect(searchIndicators('', 'Momentum').map(d => d.id)).toEqual(['macd', 'rsi', 'stoch', 'stochRsi', 'cci', 'willr', 'roc']);
+  expect(searchIndicators('', 'Momentum').map(d => d.id)).toEqual(['macd', 'rsi', 'stoch', 'stochRsi', 'cci', 'willr', 'roc', 'ewo']);
   expect(searchIndicators('', 'Volume').map(d => d.id)).toEqual(['volma', 'obv', 'ad', 'cmf', 'mfi', 'netForeign', 'delta', 'flowLevels', 'bigTrades', 'bookPressure', 'bookWalls', 'avwap', 'vwapBands']);
   expect([instanceLabel(indicatorDef('ad')!, {}), instanceLabel(indicatorDef('avwap')!, { back: 60 })]).toEqual(['A/D', 'AVWAP 60']);
   expect(searchIndicators('macd', 'Trend')).toEqual([]);

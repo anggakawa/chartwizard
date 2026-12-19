@@ -2,7 +2,7 @@
 import { deepFreeze } from './util/freeze';
 
 /** Bump whenever a change alters detector output: Plan 3's pattern cache is keyed on it. */
-export const ENGINE_VERSION = '1.0.0';
+export const ENGINE_VERSION = '1.1.0';
 
 export type CandleSettingName = 'BodyLong' | 'BodyVeryLong' | 'BodyShort' | 'BodyDoji' | 'ShadowLong' | 'ShadowVeryLong'
   | 'ShadowShort' | 'ShadowVeryShort' | 'Near' | 'Far' | 'Equal';
@@ -35,6 +35,9 @@ export type EngineConfig = {
   trendline: { touchTolAtr: number; keepEach: number; maxPivots: number; fullScoreStrength: number };
   divergence: { minBars: number; maxBars: number; extremeWindow: number; minDiff: number; bullZoneMax: number;
                 bearZoneMin: number; midline: number; fullScoreDiff: number };
+  elliott: { minWave1Atr: number; minLegBars: number; maxSkip: number; wickOverlapTolAtr: number;
+             minW5Ratio: number; maxZigzagBRetrace: number; ewoFast: number; ewoSlow: number;
+             minScore: number; wickTolAtr: number };
   confluence: { windowBars: number; bonus: number };
 };
 
@@ -75,6 +78,9 @@ export const DEFAULTS: EngineConfig = deepFreeze({
   trendline: { touchTolAtr: 0.3, keepEach: 2, maxPivots: 40, fullScoreStrength: 4 },
   divergence: { minBars: 5, maxBars: 60, extremeWindow: 2, minDiff: 3, bullZoneMax: 40,
                 bearZoneMin: 60, midline: 50, fullScoreDiff: 10 },
+  elliott: { minWave1Atr: 2.0, minLegBars: 2, maxSkip: 1, wickOverlapTolAtr: 0,
+             minW5Ratio: 0.382, maxZigzagBRetrace: 0.85, ewoFast: 5, ewoSlow: 35,
+             minScore: 0.62, wickTolAtr: 1 },
   confluence: { windowBars: 3, bonus: 0.15 },
 });
 
@@ -103,6 +109,7 @@ export function resolveConfig(cfg: Partial<EngineConfig> = {}): EngineConfig {
     sr: { ...DEFAULTS.sr, ...cfg.sr },
     trendline: { ...DEFAULTS.trendline, ...cfg.trendline },
     divergence: { ...DEFAULTS.divergence, ...cfg.divergence },
+    elliott: { ...DEFAULTS.elliott, ...cfg.elliott },
     confluence: { ...DEFAULTS.confluence, ...cfg.confluence },
   };
 }

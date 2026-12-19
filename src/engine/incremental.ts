@@ -13,6 +13,10 @@ import type { SeriesContext } from './context';
 import {
   buildDivergence, checkDivergenceShape, extremeIdx, finalizeDivergence, type DivergenceShape, type Oscillator,
 } from './divergence/divergence';
+import {
+  buildElliott, checkElliottShape, ELLIOTT_VARIANTS, evalElliottBar, finalizeElliott, type ElliottHitVariant, type ElliottShape,
+} from './elliott/detector';
+import { elliottWaveOscillator } from './elliott/ewo';
 import { sma } from './indicators/ma';
 import { rsi as calcRsi } from './indicators/rsi';
 import { atr as calcAtr } from './indicators/volatility';
@@ -72,6 +76,7 @@ export function createIncrementalScanner(bars: readonly Bar[], cfg?: Partial<Eng
   const smaFast = sma(close, c.smaFast);
   const smaSlow = sma(close, c.smaSlow);
   const volAvg = sma(fullBars.map(b => b.v), c.volAvgPeriod);
+  const ewo = elliottWaveOscillator(fullBars, c.elliott.ewoFast, c.elliott.ewoSlow);
 
   const zigzags: IncrementalZigzag[] = c.pivotScales.map(k => createIncrementalZigzag(fullBars, atr, k));
   const prefixBars: Bar[] = [];
@@ -697,6 +702,115 @@ export function createIncrementalScanner(bars: readonly Bar[], cfg?: Partial<Eng
     return cupMergedCache;
   };
 
+  // --- Tracker 7: Elliott Waves (Impulse & Zigzag) ---
+  type EwActive = { key: number; pts: Pivot[]; shape: ElliottShape; hit: PatternHit };
+  type EwPending = { key: number; pts: Pivot[] };
+  const numEwVar = ELLIOTT_VARIANTS.length;
+  const ewNext: Int32Array[] = Array.from({ length: numScales }, () => new Int32Array(numEwVar));
+  const ewPending: EwPending[][][] = Array.from({ length: numScales }, () => Array.from({ length: numEwVar }, () => []));
+  const ewActive: EwActive[][][] = Array.from({ length: numScales }, () => Array.from({ length: numEwVar }, () => []));
+  const ewImm: OrderedHit[][][] = Array.from({ length: numScales }, () => Array.from({ length: numEwVar }, () => []));
+  const ewCand: (PatternHit | null)[][] = Array.from({ length: numScales }, () => new Array(numEwVar).fill(null));
+  let ewMaxImmEnd = -1;
+  let ewMergedDay = -1;
+  let ewMergedCache: PatternHit[] = [];
+
+  const stepElliott = (day: number): void => {
+    const bar = prefixBars[day];
+    for (let s = 0; s < numScales; s++) {
+      const conf = zigzags[s].confirmed;
+      const piv = zigzags[s].pivots;
+      const scaleK = zigzags[s].k;
+      for (let v = 0; v < numEwVar; v++) {
+        const { variant, len } = ELLIOTT_VARIANTS[v];
+        const pend = ewPending[s][v];
+        const act = ewActive[s][v];
+        const imm = ewImm[s][v];
+
+        // 1. Advance existing active confirmed patterns by 1 bar (`day`).
+        for (let idx = act.length - 1; idx >= 0; idx--) {
+          const a = act[idx];
+          const { fails, breaks } = evalElliottBar(bar, a.shape);
+          if (fails || breaks) {
+            const hit = finalizeElliott(prefixBars, ctx, a.pts, a.shape, fails ? 'failed' : 'breakout', day);
+            insertByKey(imm, { key: a.key, hit });
+            if (hit.endIdx > ewMaxImmEnd) ewMaxImmEnd = hit.endIdx;
+            act.splice(idx, 1);
+          }
+        }
+
+        // 2. Register newly confirmed tuples (last pivot just confirmed).
+        while (ewNext[s][v] + len - 1 < conf.length) {
+          const pIdx = ewNext[s][v]++;
+          pend.push({ key: pIdx, pts: conf.slice(pIdx, pIdx + len) });
+        }
+
+        // 3. Graduate pending tuples once their WICK_RADIUS window is complete (`day >= last.idx + WICK_RADIUS`).
+        for (let idx = pend.length - 1; idx >= 0; idx--) {
+          const item = pend[idx];
+          const last = item.pts[item.pts.length - 1];
+          if (day < last.idx + WICK_RADIUS) continue;
+          pend.splice(idx, 1);
+          const shape = checkElliottShape(prefixBars, ctx, ewo, scaleK, variant as ElliottHitVariant, item.pts);
+          if (!shape) continue;
+          const { status, endIdx } = resolveStatus(prefixBars, {
+            forming: false,
+            from: last.idx + 1,
+            baseEnd: last.idx,
+            fails: j => evalElliottBar(prefixBars[j], shape).fails,
+            breaks: j => evalElliottBar(prefixBars[j], shape).breaks,
+          });
+          const hit = finalizeElliott(prefixBars, ctx, item.pts, shape, status, endIdx);
+          if (status === 'confirmed') {
+            insertByKey(act as unknown as OrderedHit[], { ...item, shape, hit } as unknown as OrderedHit);
+          } else {
+            insertByKey(imm, { key: item.key, hit });
+            if (hit.endIdx > ewMaxImmEnd) ewMaxImmEnd = hit.endIdx;
+          }
+        }
+
+        // 4. Trailing candidate tuple ending on the unconfirmed running extreme.
+        ewCand[s][v] = piv.length >= len
+          ? buildElliott(prefixBars, ctx, ewo, scaleK, variant, piv.slice(piv.length - len))
+          : null;
+      }
+    }
+  };
+
+  const ewHasLive = (liveFrom: number): boolean => {
+    if (ewMaxImmEnd >= liveFrom) return true;
+    for (let s = 0; s < numScales; s++) {
+      for (let v = 0; v < numEwVar; v++) {
+        const cHit = ewCand[s][v];
+        if (cHit && cHit.endIdx >= liveFrom) return true;
+        for (const a of ewActive[s][v]) if (a.hit.endIdx >= liveFrom) return true;
+        if (ewPending[s][v].length > 0) return true;
+      }
+    }
+    return false;
+  };
+
+  const ewMerged = (day: number): PatternHit[] => {
+    if (ewMergedDay === day) return ewMergedCache;
+    const raw: PatternHit[] = [];
+    for (let s = 0; s < numScales; s++) {
+      const scaleK = zigzags[s].k;
+      for (let v = 0; v < numEwVar; v++) {
+        const { variant } = ELLIOTT_VARIANTS[v];
+        const actOrdered: OrderedHit[] = ewActive[s][v].map(a => ({ key: a.key, hit: a.hit }));
+        for (const p of ewPending[s][v]) {
+          const hit = buildElliott(prefixBars, ctx, ewo, scaleK, variant, p.pts);
+          if (hit) insertByKey(actOrdered, { key: p.key, hit });
+        }
+        pushMergedByKey(raw, ewImm[s][v], actOrdered);
+        if (ewCand[s][v]) raw.push(ewCand[s][v]!);
+      }
+    }
+    ewMergedCache = mergeDuplicates(raw, c.mergeOverlap);
+    ewMergedDay = day;
+    return ewMergedCache;
+  };
+
   // --- Stepping & Scanning ---
   let currentDay = -1;
 
@@ -707,6 +821,7 @@ export function createIncrementalScanner(bars: readonly Bar[], cfg?: Partial<Eng
     if (linesHasLive(liveFrom)) for (const h of linesMerged(day)) if (h.endIdx >= liveFrom && activityOk(prefixBars, h, c)) out.push(h);
     if (flagsHasLive(liveFrom)) for (const h of flagsMerged(day)) if (h.endIdx >= liveFrom && activityOk(prefixBars, h, c)) out.push(h);
     if (cupHasLive(liveFrom)) for (const h of cupMerged(day)) if (h.endIdx >= liveFrom && activityOk(prefixBars, h, c)) out.push(h);
+    if (ewHasLive(liveFrom)) for (const h of ewMerged(day)) if (h.endIdx >= liveFrom && activityOk(prefixBars, h, c)) out.push(h);
     return out;
   };
 
@@ -720,6 +835,7 @@ export function createIncrementalScanner(bars: readonly Bar[], cfg?: Partial<Eng
       stepLines(i);
       stepFlags(i);
       stepCup(i);
+      stepElliott(i);
       stepDiv(i);
     },
 

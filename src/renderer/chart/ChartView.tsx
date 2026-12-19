@@ -784,7 +784,7 @@ export const ChartView = memo(function ChartView(props: Props) {
     const list = payload?.bars ?? [];
     // Fibonacci levels, auto-trend channels, and curved volatility envelopes (VWAP Bands) are painted by the levels primitive.
     h.levels.setModel(computed.flatMap(({ inst, out, hidden }) => (
-      out && !hidden && (out.path || out.band || (out.bands && out.bands.length > 0) || out.lines.some(l => l.kind === 'level'))
+      out && !hidden && (out.path || out.band || (out.bands && out.bands.length > 0) || (out.waves && out.waves.length > 0) || out.lines.some(l => l.kind === 'level'))
         ? [{ id: indicatorLayerId(inst.uid), out }]
         : []
     )));

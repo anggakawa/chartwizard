@@ -7,7 +7,7 @@ import type { IndicatorLine, Placement } from './indicators';
 const CAUSAL_INDICATORS: ReadonlySet<string> = new Set([
   'sma', 'ema', 'mma', 'vwma', 'hma', 'supertrend', 'psar', 'adx',
   'bb', 'kc', 'donchian', 'atr', 'macd', 'rsi', 'stoch', 'stochRsi',
-  'cci', 'willr', 'roc', 'volma', 'obv', 'ad', 'cmf', 'mfi',
+  'cci', 'willr', 'roc', 'ewo', 'volma', 'obv', 'ad', 'cmf', 'mfi',
 ]);
 
 /** What an indicator's series look like to the chart: where they go and what kind each is. Fibonacci levels are not series. */

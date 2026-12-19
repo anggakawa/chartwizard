@@ -19,6 +19,7 @@ export const WHOLE_NUMBERS: Readonly<Record<string, 0 | 1>> = {
   'sr.keepEach': 1,
   'trendline.keepEach': 1, 'trendline.maxPivots': 1,
   'divergence.minBars': 1, 'divergence.maxBars': 1,
+  'elliott.minLegBars': 1, 'elliott.maxSkip': 0, 'elliott.ewoFast': 1, 'elliott.ewoSlow': 1,
   'candleSettings.*.period': 0, 'divergence.extremeWindow': 0, 'confluence.windowBars': 0,
 };
 

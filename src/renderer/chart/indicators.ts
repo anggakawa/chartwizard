@@ -1,7 +1,7 @@
 // Chart indicators, TradingView style: the catalogue the Indicators dialog lists, what each one computes from the bars,
 // and the instances the user added (saved in this browser profile). Pure: no DOM, no lightweight-charts, no window.idx.
-import { adx, atr, ema, rollMax, rollMin, rsi, sma, stdev, supertrend, zigzag } from '../../engine/index';
-import type { Bar } from '../../engine/index';
+import { adx, analyzeElliott, atr, elliottWaveOscillator, ema, rollMax, rollMin, rsi, sma, stdev, supertrend, zigzag } from '../../engine/index';
+import type { Bar, WaveCount } from '../../engine/index';
 import type { Time } from 'lightweight-charts';
 import type { ChartFlow } from '../../shared/foreign-flow';
 import type { ChartOrderflow } from '../../shared/orderflow';
@@ -75,10 +75,29 @@ export type TrendBand = {
   label?: string;
   anchors?: readonly Swing[];
 };
+/** One labelled vertex of an Elliott Wave path painted by LevelsPrimitive. */
+export type WavePathPoint = {
+  idx: number;
+  price: number;
+  label: string;
+  side: 'above' | 'below';
+  confirmed: boolean;
+};
+/** An Elliott Wave polyline overlay with optional forward target arrow into the Auto-Fib zone. */
+export type WaveOverlay = {
+  points: readonly WavePathPoint[];
+  color: string;
+  dash: LineDash;
+  width: number;
+  alt?: boolean;
+  projection?: { from: Swing; toIdx: number; targetLow: number; targetHigh: number; primaryTarget: number; color: string };
+};
 export type IndicatorOutput = {
   lines: IndicatorLine[]; /** Dashed horizontal guides, e.g. Stochastic's 80 / 20. */ levels?: number[];
   /** The swing a Fibonacci indicator measured, drawn as a dashed zigzag through its pivots. */
   path?: Swing[];
+  /** Elliott Wave paths, vertex badges, and projected next-leg arrows painted by LevelsPrimitive. */
+  waves?: readonly WaveOverlay[];
   /** Optional shaded channel band (Auto Trend Channel / Auto Trendlines) painted behind candles/lines. */
   band?: TrendBand;
   /** Optional multiple layered shaded bands (e.g. VWAP Bands ±1σ / ±2σ) painted behind candles/lines. */
@@ -573,6 +592,120 @@ function retracement(bars: readonly Bar[], dev: number, specs: readonly FibSpec[
   return { lines: fibLines(bars, specs, from.idx, l => to.price + (from.price - to.price) * l), path: sw };
 }
 
+const ELLIOTT_DEGREE_SCALES: Record<string, readonly number[]> = {
+  'Minor (2 ATR)': [2],
+  'Intermediate (3.5 ATR)': [3.5],
+  'Primary (6 ATR)': [6],
+};
+
+function wavePointsToOverlay(count: WaveCount, color: string, alt: boolean): WaveOverlay {
+  const pts: WavePathPoint[] = count.points.map((pt, i) => {
+    const isHigh = (i % 2 === 1) === (count.dir === 1);
+    return {
+      idx: pt.idx,
+      price: pt.price,
+      label: alt ? `(${pt.label})` : pt.label,
+      side: isHigh ? 'above' : 'below',
+      confirmed: pt.confirmed,
+    };
+  });
+  return {
+    points: pts,
+    color: count.invalidated ? C.gray : color,
+    dash: count.invalidated ? 'dotted' : alt ? 'dashed' : 'solid',
+    width: alt ? 1 : 2,
+    ...(alt ? { alt: true } : {}),
+  };
+}
+
+/** Auto Elliott Wave indicator output: labeled wave paths + context-aware Auto-Fibonacci projection levels. */
+function computeAutoElliott(bars: readonly Bar[], p: ParamValues): IndicatorOutput {
+  const showFib = p.showFib !== 'Off';
+  const showAlt = p.showAlt === 'On';
+  const includeZigzag = p.patterns !== 'Impulse only';
+  const fibScale = p.fibScale === 'Linear' ? 'linear' : 'log';
+  const scales = ELLIOTT_DEGREE_SCALES[String(p.degree)];
+
+  if (bars.length === 0) {
+    // Template lines for Style tab & colour picking when called with an empty array.
+    return {
+      lines: [
+        { label: 'Fib 1', kind: 'level', color: C.gray, width: 1, values: [] },
+        { label: 'Target Zone Low', kind: 'level', color: GOLD, width: 1, fill: 0.14, values: [] },
+        { label: 'Target Zone High', kind: 'level', color: GOLD, width: 1, fill: 0.14, values: [] },
+        { label: 'Fib Outer', kind: 'level', color: C.blue, width: 1, values: [] },
+        { label: 'Invalidation', kind: 'level', color: C.red, width: 1, dash: 'dashed', values: [] },
+      ],
+    };
+  }
+
+  const analysis = analyzeElliott(bars, { scales, includeZigzag, fibScale });
+  const { primary, alternate, projection } = analysis;
+  if (!primary) {
+    return { lines: [], note: 'No valid Elliott Wave count on this chart yet.' };
+  }
+
+  const mainColor = primary.dir === 1 ? C.green : C.red;
+  const primaryWave = wavePointsToOverlay(primary, mainColor, false);
+  const lastPt = primary.points[primary.points.length - 1];
+  if (showFib && projection && !primary.invalidated) {
+    primaryWave.projection = {
+      from: { idx: lastPt.idx, price: lastPt.price },
+      toIdx: bars.length - 1 + 8,
+      targetLow: projection.targetLow,
+      targetHigh: projection.targetHigh,
+      primaryTarget: projection.primaryTarget,
+      color: GOLD,
+    };
+  }
+
+  const waves: WaveOverlay[] = [primaryWave];
+  if (showAlt && alternate) {
+    waves.push(wavePointsToOverlay(alternate, C.purple, true));
+  }
+
+  const lines: IndicatorLine[] = [];
+  if (showFib && projection) {
+    // Sort non-invalidation levels by price so consecutive `inZone` levels shade cleanly in LevelsPrimitive.
+    const fibTargets = projection.levels
+      .filter(l => l.kind !== 'invalidation')
+      .sort((a, b) => a.price - b.price);
+    let prevInZone = false;
+    for (const lv of fibTargets) {
+      const shade = lv.inZone && prevInZone ? 0.16 : undefined;
+      lines.push({
+        label: lv.label,
+        kind: 'level',
+        color: lv.inZone ? GOLD : fibColor(lv.ratio),
+        width: lv.inZone ? 2 : 1,
+        values: bars.map((_, i) => (i >= projection.anchorIdx ? lv.price : NaN)),
+        ...(shade !== undefined ? { fill: shade } : {}),
+      });
+      prevInZone = lv.inZone;
+    }
+    const inv = projection.levels.find(l => l.kind === 'invalidation');
+    if (inv) {
+      lines.push({
+        label: inv.label,
+        kind: 'level',
+        color: C.red,
+        width: 1,
+        dash: 'dashed',
+        values: bars.map((_, i) => (i >= projection.anchorIdx ? inv.price : NaN)),
+      });
+    }
+  }
+
+  const scorePct = `${Math.round(primary.score * 100)}%`;
+  const zoneText = projection
+    ? ` · Target ${fmtPrice(projection.targetLow)}–${fmtPrice(projection.targetHigh)} · Invalid ${fmtPrice(projection.invalidation)}`
+    : '';
+  const invTag = primary.invalidated ? ' [Invalidated]' : '';
+  const info = `${projection?.summary ?? (primary.kind === 'impulse' ? 'Impulse' : 'Zigzag')} (${primary.degreeLabel}, ${scorePct})${zoneText}${invTag}`;
+
+  return { lines, waves, info };
+}
+
 export const INDICATORS: readonly IndicatorDef[] = [
   {
     id: 'sma', name: 'Moving Average', short: 'MA', category: 'Moving averages', placement: 'price', format: 'price',
@@ -1047,6 +1180,33 @@ export const INDICATORS: readonly IndicatorDef[] = [
       + 'its end as a target.',
     params: [deviation()],
     compute: (bars, p) => retracement(bars, P(p, 'dev'), POCKET_LEVELS),
+  },
+  {
+    id: 'ewo', name: 'Elliott Wave Oscillator', short: 'EWO', category: 'Momentum', placement: 'pane', format: 'number',
+    description: 'SMA(5) minus SMA(35) of the median price (H+L)/2: peaks during Wave 3, pulls back toward zero in Wave 4, '
+      + 'and diverges on Wave 5.',
+    params: [num('fast', 'Fast length', 5, 1, 100), num('slow', 'Slow length', 35, 2, 250)],
+    compute: (bars, p) => {
+      const vals = elliottWaveOscillator(bars, P(p, 'fast'), P(p, 'slow'));
+      return {
+        lines: [{ label: 'EWO', values: vals, color: C.green, kind: 'histogram', colors: vals.map(v => (v >= 0 ? C.green : C.red)) }],
+        levels: [0],
+      };
+    },
+  },
+  {
+    id: 'autoElliott', name: 'Auto Elliott Waves', short: 'Auto Elliott', category: 'Fibonacci', placement: 'price', format: 'price',
+    description: 'Causal multi-scale Elliott Wave counter (Impulse 1–5 & Zigzag A–B–C) with automatic context-aware Fibonacci '
+      + 'retracement/extension target zones and structural invalidation levels.',
+    params: [
+      { kind: 'choice', key: 'degree', label: 'Degree', options: ['Auto', 'Minor (2 ATR)', 'Intermediate (3.5 ATR)', 'Primary (6 ATR)'], default: 'Auto' },
+      { kind: 'choice', key: 'showFib', label: 'Auto Fibonacci', options: ['On', 'Off'], default: 'On' },
+      { kind: 'choice', key: 'fibScale', label: 'Fib scale', options: ['Log', 'Linear'], default: 'Log' },
+      { kind: 'choice', key: 'showAlt', label: 'Alternate count', options: ['Off', 'On'], default: 'Off' },
+      { kind: 'choice', key: 'patterns', label: 'Patterns', options: ['Impulse + Zigzag', 'Impulse only'], default: 'Impulse + Zigzag' },
+    ],
+    legendParams: ['degree'],
+    compute: (bars, p) => computeAutoElliott(bars, p),
   },
 ];
 

@@ -4,7 +4,7 @@ import { configFields } from '../../src/renderer/settings/thresholds';
 import type { CandleSettingName, EngineConfig } from '../../src/engine/config';
 
 it('defaults match the spec', () => {
-  expect(ENGINE_VERSION).toBe('1.0.0');
+  expect(ENGINE_VERSION).toBe('1.1.0');
   expect(DEFAULTS.pivotScales).toEqual([2, 3.5, 6]);
   expect(DEFAULTS.candleSettings.BodyDoji).toEqual({ range: 'highLow', period: 10, factor: 0.1 });
   expect(DEFAULTS.candleSettings.ShadowShort).toEqual({ range: 'shadows', period: 10, factor: 1 });

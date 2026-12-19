@@ -8,7 +8,7 @@ import type {
 } from 'lightweight-charts';
 import { fmtPrice } from '../format';
 import { haloText } from './DrawingsPrimitive';
-import type { IndicatorLine, IndicatorOutput, TrendBand } from './indicators';
+import type { IndicatorLine, IndicatorOutput, TrendBand, WaveOverlay } from './indicators';
 import { placeClear, type TagRect } from './label-place';
 import { PAPER_ZONES_LAYER } from './layers';
 import type { PaperZone } from './PaperTradePrimitive';
@@ -41,7 +41,7 @@ const MAX_WIDTH_CACHE = 512;
 
 type PreparedLevel = LevelRow & { text: string; fillColor: string | null; dash: number[]; width: number };
 type PreparedBand = TrendBand & { fillColor: string; firstIdx: number; lastIdx: number };
-type PreparedSet = { id: string; path: IndicatorOutput['path']; bands: PreparedBand[]; rows: PreparedLevel[] };
+type PreparedSet = { id: string; path: IndicatorOutput['path']; waves?: readonly WaveOverlay[]; bands: PreparedBand[]; rows: PreparedLevel[] };
 
 function prepareBand(b: TrendBand | undefined): PreparedBand | null {
   if (!b) return null;
@@ -123,6 +123,7 @@ export class LevelsPrimitive implements ISeriesPrimitive<Time> {
       return {
         id,
         path: out.path,
+        waves: out.waves,
         bands,
         rows: levelRows(out).map(r => ({
           ...r,
@@ -390,6 +391,11 @@ export class LevelsPrimitive implements ISeriesPrimitive<Time> {
         });
         ctx.stroke();
       }
+      if (out.waves && out.waves.length > 0) {
+        for (const w of out.waves) {
+          this.paintWaveOverlay(ctx, xOf, series, width, w);
+        }
+      }
       const labels: { text: string; x: number; y: number; color: string }[] = [];
       for (const row of out.rows) {
         const x1 = xOf(row.start), y = series.priceToCoordinate(row.price);
@@ -416,5 +422,83 @@ export class LevelsPrimitive implements ISeriesPrimitive<Time> {
         ctx.fillText(l.text, l.x, l.y);
       }
     }
+  }
+
+  private paintWaveOverlay(
+    ctx: CanvasRenderingContext2D,
+    xOf: (i: number) => number | null,
+    series: SeriesAttachedParameter<Time>['series'],
+    width: number,
+    w: WaveOverlay,
+  ): void {
+    const coords = w.points.map(p => ({ p, x: xOf(p.idx), y: series.priceToCoordinate(p.price) }));
+    ctx.save();
+    ctx.globalAlpha = w.alt ? 0.65 : 1;
+    ctx.strokeStyle = w.color;
+    ctx.lineWidth = w.width;
+
+    // 1. Wave legs: solid for confirmed legs, dashed for an unconfirmed live leg, dotted when invalidated.
+    for (let i = 1; i < coords.length; i++) {
+      const a = coords[i - 1], b = coords[i];
+      if (a.x === null || a.y === null || b.x === null || b.y === null) continue;
+      if (Math.max(a.x, b.x) < -20 || Math.min(a.x, b.x) > width + 20) continue;
+      const legDash = w.dash === 'dotted' ? DASHES.dotted : (!b.p.confirmed || w.dash === 'dashed') ? DASHES.dashed : DASHES.solid;
+      ctx.setLineDash(legDash);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
+
+    // 2. Forward projection arrow from the last pivot into the Auto-Fibonacci primary target.
+    if (w.projection) {
+      const x1 = xOf(w.projection.from.idx);
+      const y1 = series.priceToCoordinate(w.projection.from.price);
+      const x2Raw = xOf(w.projection.toIdx);
+      const x2 = x2Raw !== null ? Math.min(x2Raw, width - 14) : (x1 !== null ? Math.min(x1 + 52, width - 14) : null);
+      const y2 = series.priceToCoordinate(w.projection.primaryTarget);
+      if (x1 !== null && y1 !== null && x2 !== null && y2 !== null && x2 > x1 + 4) {
+        ctx.strokeStyle = w.projection.color;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+        // Crisp arrowhead pointing toward the projected Fib target.
+        const ang = Math.atan2(y2 - y1, x2 - x1);
+        const head = 7;
+        ctx.setLineDash(DASHES.solid);
+        ctx.fillStyle = w.projection.color;
+        ctx.beginPath();
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(x2 - head * Math.cos(ang - 0.45), y2 - head * Math.sin(ang - 0.45));
+        ctx.lineTo(x2 - head * Math.cos(ang + 0.45), y2 - head * Math.sin(ang + 0.45));
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    // 3. Wave vertex badges ('0', '1'..'5', 'A'..'C').
+    ctx.setLineDash(DASHES.solid);
+    ctx.font = `600 11px ${CHART_FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const c of coords) {
+      if (c.x === null || c.y === null || c.x < -12 || c.x > width + 12) continue;
+      const by = c.p.side === 'above' ? c.y - 14 : c.y + 14;
+      const bw = Math.max(18, ctx.measureText(c.p.label).width + 8);
+      const bh = 16;
+      ctx.beginPath();
+      ctx.roundRect(c.x - bw / 2, by - bh / 2, bw, bh, 4);
+      ctx.fillStyle = `${COLORS.bg}e8`;
+      ctx.fill();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = withAlpha(w.color, c.p.confirmed ? 0.85 : 0.55);
+      ctx.stroke();
+      ctx.fillStyle = w.color;
+      ctx.fillText(c.p.label, c.x, by + 0.5);
+    }
+    ctx.restore();
   }
 }
