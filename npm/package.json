@@ -1,0 +1,44 @@
+{
+  "name": "chartwizard",
+  "version": "0.9.9",
+  "description": "Chartwizard headless for Linux x64 — IDX charting, scanner and backtest engine that AI agents drive over MCP",
+  "keywords": [
+    "chartwizard",
+    "idx",
+    "stock",
+    "chart",
+    "scanner",
+    "backtest",
+    "mcp",
+    "headless"
+  ],
+  "homepage": "https://chart.codewizard.id",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/anggakawa/chartwizard.git",
+    "directory": "npm"
+  },
+  "license": "Apache-2.0",
+  "bin": {
+    "chartwizard": "bin/chartwizard.js",
+    "chartwizard-mcp": "bin/chartwizard-mcp.js"
+  },
+  "files": [
+    "bin",
+    "lib",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "postinstall": "node lib/install.js"
+  },
+  "os": [
+    "linux"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "engines": {
+    "node": ">=18"
+  }
+}
