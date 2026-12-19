@@ -1,6 +1,6 @@
 // Multi-addon signed entitlement rules (v2) shared by the platform server, main process and renderer.
 // Pure module (no Node/Electron imports). All timestamps are Unix seconds.
-import { CHECK_EVERY, CLOCK_SLACK, OFFLINE_GRACE, PAID_GRACE, RENEW_WINDOW, type LicenseClaims } from './license';
+import { CHECK_EVERY, CLOCK_SLACK, MAX_DEVICES, OFFLINE_GRACE, PAID_GRACE, RENEW_WINDOW, type LicenseClaims } from './license';
 
 export type AddonEntitlementStatus = 'active' | 'trial' | 'grace' | 'expired' | 'revoked';
 
@@ -91,7 +91,7 @@ export function mapLegacyV1ToV2(v1: LicenseClaims): EntitlementClaimsV2 {
     v: 2,
     sub: `legacy:${v1.email}`,
     deviceId: v1.deviceId,
-    maxDevices: 2,
+    maxDevices: MAX_DEVICES,
     checkedAt: v1.checkedAt,
     kid: v1.kid,
     entitlements: {

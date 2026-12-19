@@ -1,5 +1,5 @@
 // The wording of the Settings → Licence section. Pure: no DOM, no window.idx.
-import { isProState, type LicenseResult, type LicenseView } from '../../shared/license';
+import { isProState, MAX_DEVICES, type LicenseResult, type LicenseView } from '../../shared/license';
 
 const WIB_OFFSET = 7 * 3600;
 
@@ -45,7 +45,7 @@ export function errorLine(r: Extract<LicenseResult, { ok: false }>): string {
     case 'revoked':
       return 'This licence has been cancelled. Contact support.';
     case 'device_limit':
-      return 'This licence is active on 2 PCs. Release one to use it here.';
+      return `This licence is active on ${MAX_DEVICES} PCs. Release one to use it here.`;
     case 'swap_limit':
       return r.retryAt === undefined ? 'Swap limit reached. Try again later.' : `Swap limit reached. Try again on ${unixToIso(r.retryAt)}.`;
     case 'unknown_device':

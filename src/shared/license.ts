@@ -47,7 +47,7 @@ export const PAID_GRACE = 7 * DAY;
 export const RENEW_WINDOW = 3 * DAY;
 /** How far behind the last seen time the clock may be before it counts as set back. */
 export const CLOCK_SLACK = DAY;
-export const MAX_DEVICES = 2;
+export const MAX_DEVICES = 3;
 /** Devices a customer may release per `RELEASE_WINDOW`. */
 export const MAX_RELEASES = 3;
 export const RELEASE_WINDOW = 30 * DAY;

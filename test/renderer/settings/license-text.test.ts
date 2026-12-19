@@ -69,7 +69,7 @@ describe('errorLine', () => {
       "No paid order matches that email and order ID. Copy both from your Lynk receipt; if you've just paid, wait a minute and try again.",
     );
     expect(errorLine(failure('revoked'))).toBe('This licence has been cancelled. Contact support.');
-    expect(errorLine(failure('device_limit'))).toBe('This licence is active on 2 PCs. Release one to use it here.');
+    expect(errorLine(failure('device_limit'))).toBe('This licence is active on 3 PCs. Release one to use it here.');
     expect(errorLine(failure('unknown_device'))).toBe('This device is no longer on the licence. Activate this PC again.');
     expect(errorLine(failure('rate_limited'))).toBe('Too many attempts. Wait a few minutes and try again.');
     expect(errorLine(failure('bad_request'))).toBe('Enter the email and order ID from your Lynk receipt, or a licence key.');
