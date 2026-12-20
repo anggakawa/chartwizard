@@ -75,6 +75,7 @@ import { AUTO_SYNC_CHECK_MS } from './sync-trigger';
 import { createUpdateService, type UpdaterLike } from './update/service';
 import { readAutoUpdate, writeAutoUpdate } from './update/setting';
 import { createWorkerClient } from './worker-client';
+import { priceProvider } from './providers/from-addons';
 import { HEADLESS_USAGE, isHeadless, parseRunMode, type RunMode } from './headless/args';
 import { readStdinLine, runCommand } from './headless/commands';
 import { ensurePrivateFolder } from './headless/data-folder';
@@ -594,14 +595,12 @@ async function main(paths: AppPaths): Promise<void> {
     journal: journalDb,
     log: logger,
     safe: safeStorage,
-    makeProvider: (id, _t) => {
-      const addonId = id === 'yahoo' ? ADDON_IDS.yahoo : ADDON_IDS.eodhd;
-      const inst = addonRegistry.getInstance(addonId);
-      if (!inst?.createPriceProvider) {
-        throw new Error(`Provider "${id}" is not available in the ${ACTIVE_BUILD_FLAVOR} build.`);
-      }
-      return inst.createPriceProvider({ rateLimitPerMinute: 840, timeoutMs: REQUEST_TIMEOUT_MS });
-    },
+    makeProvider: id => priceProvider(id, {
+      instance: addonId => addonRegistry.getInstance(addonId),
+      fetch: (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) }),
+      timeoutMs: REQUEST_TIMEOUT_MS,
+      flavor: ACTIVE_BUILD_FLAVOR,
+    }),
     makeFlow: () => {
       const inst = addonRegistry.getInstance(ADDON_IDS.idxFlow);
       if (!inst?.createFlowSource) {

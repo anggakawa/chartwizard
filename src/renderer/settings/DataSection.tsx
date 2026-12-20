@@ -181,7 +181,7 @@ function CryptoPricesRow({ settings, onSettings }: Props) {
           <option value="crypto">{providerInfo('crypto').name}</option>
         </select>
       </div>
-      <p className="settings-note">Daily bars and live quotes for the crypto pairs on their own, from public market-data endpoints: no key needed.</p>
+      <p className="settings-note">Daily bars for the crypto pairs on their own, from public market-data endpoints: no key needed. Some internet providers block these exchanges.</p>
       {error !== null && <p className="settings-error">{error}</p>}
       {asking && <DataNoticeDialog title={DATA_NOTICE_TITLE} paragraphs={dataNoticeParagraphs('crypto')} onAgree={agree} onCancel={() => setAsking(false)} />}
     </div>

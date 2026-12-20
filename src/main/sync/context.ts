@@ -1,4 +1,5 @@
 import type { FlowSource } from '../../shared/foreign-flow';
+import type { ForeignMarket } from '../../shared/markets';
 import type { DbWorkerClient } from '../db-worker-client';
 import type { Db } from '../db/open';
 import { getSyncState, markDormant, setSyncError } from '../db/sync-state';
@@ -73,6 +74,13 @@ export const listsMarkets = (p: DataProvider): boolean => p.companySnapshot !== 
 export function callsUsed(ctx: Pick<SyncDeps, 'provider' | 'ccProvider'>): number {
   return ctx.provider.callsUsed + (ctx.ccProvider?.callsUsed ?? 0);
 }
+
+/**
+ * Whether `e` is a provider error from the crypto market's own provider. Nothing else downloads from it, so even an `auth`,
+ * `network` or `quota` error (an ISP that blocks the exchanges) says nothing about the rest of the run, which goes on.
+ */
+export const isOwnCryptoError = (ctx: Pick<SyncDeps, 'ccProvider'>, market: ForeignMarket, e: unknown): e is ProviderError =>
+  market === 'CC' && ctx.ccProvider !== undefined && e instanceof ProviderError;
 
 export function createCtx(deps: SyncDeps, opts: SyncOptions = {}): SyncCtx {
   return {

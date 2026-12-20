@@ -151,7 +151,8 @@ export type Controller = {
   requestBacktest(): Promise<void>;
   /**
    * Brings a US or crypto code's bars up to date before its chart is drawn; returns the notice to show, or null. Never throws and
-   * never touches an IDX code. Needs EODHD as the active provider, with its token stored and its data notice agreed to.
+   * never touches an IDX code. Needs EODHD as the active provider, with its token stored and its data notice agreed to; crypto may have
+   * a provider of its own instead (`provider.CC`), once that one's notice is agreed to.
    */
   ensureFresh(code: string): Promise<string | null>;
   /**
@@ -1271,12 +1272,13 @@ export function createController(d: ControllerDeps): Controller {
   async function syncOnce(id: ProviderId, token: string, live: boolean): Promise<SyncOutcome> {
     sync = { running: true, phase: null, done: 0, total: 0, apiCalls: 0 };
     push();
-    runInFlight = true;
     const provider = d.makeProvider(id, token);
     // Crypto may download from a provider of its own: only once its data notice is agreed to; until then the active provider serves CC.
     const ccId = cryptoProviderId();
     const ccProvider = ccId !== id && isNoticeAccepted(db, ccId) ? d.makeProvider(ccId, tokenFor(ccId) ?? '') : undefined;
     let r: SyncResult;
+    // Only now: a provider this build lacks throws above, which must not leave the run marked as going.
+    runInFlight = true;
     try {
       r = await runSync({ db, dbWorker: d.dbWorker, provider, ...(ccProvider === undefined ? {} : { ccProvider }), now: d.now, log: d.log, onProgress: onSyncProgress, flow: d.makeFlow() }, { live });
     } finally {

@@ -116,7 +116,7 @@ describe('createCryptoProvider', () => {
     ]);
     expect(urls.map((u) => u.pathname)).toEqual(['/api/v3/klines', '/api/v5/market/history-candles']);
     const q = urls[1].searchParams;
-    expect([q.get('instId'), q.get('bar'), q.get('limit')]).toEqual(['ABC-USDT', '1D', '100']);
+    expect([q.get('instId'), q.get('bar'), q.get('limit')]).toEqual(['ABC-USDT', '1Dutc', '100']);
   });
 
   it('reads EODHD\'s numbered aliases (TON11419, UNI7083) as their coin', async () => {
@@ -125,6 +125,13 @@ describe('createCryptoProvider', () => {
     expect(urls[0].searchParams.get('symbol')).toBe('TONUSDT');
     await p.liveQuotes!(['UNI7083-USD.CC']);
     expect(JSON.parse(urls.at(-1)!.searchParams.get('symbols')!)).toEqual(['UNIUSDT']);
+  });
+
+  it('keeps the digits that are part of a coin\'s own name (C98, API3)', async () => {
+    const { p, urls } = make(() => Response.json([]));
+    await p.history('C98-USD.CC');
+    await p.history('API3-USD.CC');
+    expect(urls.map((u) => u.searchParams.get('symbol'))).toEqual(['C98USDT', 'API3USDT']);
   });
 
   it('maps Binance 24h tickers: quote volume as volume, timestamp from closeTime, unknown rows dropped', async () => {

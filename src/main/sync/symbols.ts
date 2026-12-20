@@ -6,6 +6,7 @@ import { ensureIndexTicker, universeCodes, upsertSymbols } from '../db/tickers';
 import { ProviderError } from '../providers/types';
 import type { DataProvider } from '../providers/types';
 import { MARKET_SYMBOLS_DAYS } from './config';
+import { isOwnCryptoError } from './context';
 import type { SyncCtx } from './context';
 
 const DAY_MS = 86_400_000;
@@ -39,7 +40,7 @@ export async function refreshSymbols(ctx: SyncCtx): Promise<string[]> {
 /**
  * Refreshes the US and crypto symbol lists (so chart search finds them; their bars are fetched on demand) when the stored one
  * is a week old or missing. A provider without market lists is skipped. An `http` or `format` failure of one list is recorded
- * and the other still refreshes; anything else ends the run. An empty list is a refresh: `upsertSymbols` keeps the rows of a
+ * and the other still refreshes, as is any failure of crypto's own provider; anything else ends the run. An empty list is a refresh: `upsertSymbols` keeps the rows of a
  * list that looks truncated. A deactivated row's cached scans are dropped, as `refreshSymbols` does for IDX.
  */
 export async function refreshMarketSymbols(ctx: SyncCtx): Promise<void> {
@@ -66,7 +67,8 @@ export async function refreshMarketSymbols(ctx: SyncCtx): Promise<void> {
         setSetting(db, key, atIso);
       }).immediate();
     } catch (e) {
-      if (!(e instanceof ProviderError) || (e.kind !== 'http' && e.kind !== 'format')) throw e;
+      const itemError = isOwnCryptoError(ctx, market, e) || (e instanceof ProviderError && (e.kind === 'http' || e.kind === 'format'));
+      if (!itemError) throw e;
       ctx.failures.push(`symbols ${market}: ${e.message}`);
       ctx.log.warn(`symbols ${market}: ${e.message}`);
     }

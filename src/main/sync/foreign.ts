@@ -5,7 +5,7 @@ import { lastSessionDate, marketProvisionalDate } from '../ondemand/sessions';
 import { fullFetch } from './backfill';
 import { catchUpOne } from './catchup';
 import { CONCURRENCY } from './config';
-import { handleItemError, listsMarkets, report } from './context';
+import { handleItemError, isOwnCryptoError, listsMarkets, report } from './context';
 import type { SyncCtx } from './context';
 import type { DataProvider } from '../providers/types';
 import { runPool } from './pool';
@@ -74,7 +74,7 @@ async function syncMarket(ctx: SyncCtx, market: ForeignMarket): Promise<void> {
   const total = lead.length + todo.length;
   let done = 0;
   if (lead.length > 0) report(ctx, 'foreign', ++done, total);
-  await runPool(todo, ctx.provider.concurrency ?? CONCURRENCY, async (code) => {
+  await runPool(todo, view.provider.concurrency ?? CONCURRENCY, async (code) => {
     await syncOne(ctx, view, code);
     report(ctx, 'foreign', ++done, total);
   });
@@ -83,8 +83,17 @@ async function syncMarket(ctx: SyncCtx, market: ForeignMarket): Promise<void> {
 /**
  * Gives the US and crypto universes their daily bars, each market on its own session clock and led by its benchmark
  * (`GSPC.INDX`, `BTC-USD.CC`). A per-code `http` or `format` failure is recorded and the rest continue; an `auth`, `network` or
- * `quota` error ends the run.
+ * `quota` error ends the run, unless it is the crypto provider's own: that ends only the crypto step, as one failed item.
  */
 export async function syncForeignUniverses(ctx: SyncCtx): Promise<void> {
-  for (const market of FOREIGN_MARKETS) if (canSync(ctx, market)) await syncMarket(ctx, market);
+  for (const market of FOREIGN_MARKETS) {
+    if (!canSync(ctx, market)) continue;
+    try {
+      await syncMarket(ctx, market);
+    } catch (e) {
+      if (!isOwnCryptoError(ctx, market, e)) throw e;
+      ctx.failures.push(`crypto: ${e.message}`);
+      ctx.log.warn(`crypto: ${e.message}`);
+    }
+  }
 }

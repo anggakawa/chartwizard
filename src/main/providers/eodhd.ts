@@ -6,6 +6,7 @@ import type { ForeignMarket } from '../../shared/markets';
 import type { CompanySnapshot } from '../../shared/screener';
 import { fromYmd, toYmd } from '../sync/dates';
 import { createHttp } from './http';
+import { pacedFetch } from './pace';
 import { ProviderError } from './types';
 import type { DataProvider, FetchFn, LiveQuote } from './types';
 
@@ -107,7 +108,6 @@ function toBar(row: Row, code: string): RawBar | null {
 
 /** Sliding-window request cap safely below EODHD's 1,000 req/min limit. */
 const EODHD_MAX_PER_MIN = 840;
-const EODHD_WINDOW_MS = 60_000;
 const EODHD_CONCURRENCY = 8;
 
 export function createEodhdProvider(o: EodhdOptions): DataProvider {
@@ -116,24 +116,7 @@ export function createEodhdProvider(o: EodhdOptions): DataProvider {
   const rawFetch: FetchFn = o.fetch ?? ((url) => globalThis.fetch(url));
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const maxPerMin = o.rateLimitPerMinute ?? (o.fetch === undefined ? EODHD_MAX_PER_MIN : 0);
-  // Sliding-window timestamps: enforces safe cap below EODHD's 1,000 req/min limit on real network calls.
-  const recentStarts: number[] = [];
-  const pacedFetch: FetchFn = maxPerMin <= 0
-    ? rawFetch
-    : async (u, init) => {
-      for (;;) {
-        const now = Date.now();
-        while (recentStarts.length > 0 && now - recentStarts[0] >= EODHD_WINDOW_MS) recentStarts.shift();
-        if (recentStarts.length < maxPerMin) {
-          recentStarts.push(now);
-          break;
-        }
-        const wait = EODHD_WINDOW_MS - (now - recentStarts[0]) + 25;
-        if (wait > 0) await sleep(wait);
-      }
-      return rawFetch(u, init);
-    };
-  const http = createHttp({ name: 'EODHD', fetch: pacedFetch, sleep: o.sleep, secrets: [o.token] });
+  const http = createHttp({ name: 'EODHD', fetch: pacedFetch(rawFetch, maxPerMin, sleep), sleep: o.sleep, secrets: [o.token] });
 
   function url(path: string, params: Record<string, string> = {}): string {
     const u = new URL(`${baseUrl}/${path}`);

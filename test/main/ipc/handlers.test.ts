@@ -157,6 +157,11 @@ it('listTickers ends with the active US then crypto tickers, by code, only while
   expect(all[0]).toMatchObject({ code: 'JKSE.INDX', market: 'IDX' });
   env.ctrl.setProvider('yahoo');
   expect((await h.listTickers()).map(t => t.code)).toEqual(['JKSE.INDX', 'REGB', 'TLKM']);
+  // Crypto's own provider serves CC whatever the active one is, once its data notice is agreed to.
+  await h.setCryptoProvider('crypto');
+  expect((await h.listTickers()).map(t => t.code)).toEqual(['JKSE.INDX', 'REGB', 'TLKM']);
+  await h.acceptDataNotice('crypto');
+  expect((await h.listTickers()).map(t => t.code)).toEqual(['JKSE.INDX', 'REGB', 'TLKM', 'BTC-USD.CC']);
 });
 it('loadChart refreshes a US code once before reading its bars and returns the notice; an IDX code never refreshes', async () => {
   const h = setup();

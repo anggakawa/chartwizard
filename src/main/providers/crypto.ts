@@ -6,6 +6,7 @@ import { isCode } from '../../shared/codes';
 import type { ForeignMarket } from '../../shared/markets';
 import { fromYmd, toYmd } from '../sync/dates';
 import { createHttp } from './http';
+import { pacedFetch } from './pace';
 import { ProviderError } from './types';
 import type { DataProvider, FetchFn, LiveQuote } from './types';
 
@@ -15,9 +16,10 @@ export const OKX_BASE = 'https://www.okx.com';
 const KLINE_LIMIT = 1000;
 /** The most candles one OKX history request returns. */
 const OKX_LIMIT = 100;
+/** OKX's UTC day. Its plain `1D` opens at 00:00 in Hong Kong (16:00 UTC the day before), so its bars would be another day's. */
+const OKX_DAY = '1Dutc';
 /** Sliding-window request cap: well under Binance's weight budget and OKX's per-second limit. */
-const CRYPTO_MAX_PER_MIN = 120;
-const WINDOW_MS = 60_000;
+export const CRYPTO_MAX_PER_MIN = 120;
 const CRYPTO_CONCURRENCY = 2;
 const CRYPTO_LIVE_BATCH = 50;
 /** Every pair is the USDT market, which the app quotes as its USD. */
@@ -47,10 +49,13 @@ function num(v: unknown): number {
   return Number.NaN;
 }
 
-/** The coin of a CC code: `BTC-USD.CC` → `BTC`. EODHD's aliases carry digits (`TON11419`, `UNI7083`) the exchanges never do. */
+/**
+ * The coin of a CC code: `BTC-USD.CC` → `BTC`. EODHD tells coins that share a ticker apart by a number of four digits or more
+ * (`TON11419`, `UNI7083`), which is dropped; a shorter one is the coin's own name (`C98`, `API3`), and `C` is another coin.
+ */
 function baseOf(code: string): string {
   if (!code.endsWith('.CC')) throw new ProviderError('format', `Crypto prices have no ${code}: only CC pairs`);
-  const base = code.split('-')[0].replace(/\d+$/, '');
+  const base = code.split('-')[0].replace(/(?<=[A-Z])\d{4,}$/, '');
   if (base === '' || !isCode(`${base}-USD.CC`)) throw new ProviderError('format', `Crypto prices have no ${code}`);
   return base;
 }
@@ -78,7 +83,7 @@ function okxCandle(row: readonly unknown[], code: string): RawBar | null {
   const ts = num(row[0]);
   const open = num(row[1]), high = num(row[2]), low = num(row[3]), close = num(row[4]);
   if (![ts, open, high, low, close].every(Number.isFinite)) return null;
-  // OKX stamps a candle with its open: 00:00 UTC of the day it belongs to.
+  // OKX stamps a candle with its open: 00:00 UTC of the day it belongs to, for the `OKX_DAY` bar.
   const date = toYmd(new Date(ts).toISOString().slice(0, 10));
   const quoteVol = row.length > 6 ? num(row[6]) : Number.NaN;
   const volume = Number.isFinite(quoteVol) ? quoteVol : num(row[5]);
@@ -93,40 +98,18 @@ function okxRows(body: unknown, label: string): unknown[] {
 }
 
 export function createCryptoProvider(o: CryptoOptions = {}): DataProvider {
-  const binanceBase = o.binanceBaseUrl ?? BINANCE_BASE;
-  const okxBase = o.okxBaseUrl ?? OKX_BASE;
   const rawFetch: FetchFn = o.fetch ?? ((url) => globalThis.fetch(url));
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const maxPerMin = o.rateLimitPerMinute ?? (o.fetch === undefined ? CRYPTO_MAX_PER_MIN : 0);
-  // Sliding-window timestamps, the same shape as EODHD's limiter: the exchanges refuse a burst long before they ban an IP.
-  const recentStarts: number[] = [];
-  const pacedFetch: FetchFn = maxPerMin <= 0
-    ? rawFetch
-    : async (u, init) => {
-      for (;;) {
-        const now = Date.now();
-        while (recentStarts.length > 0 && now - recentStarts[0] >= WINDOW_MS) recentStarts.shift();
-        if (recentStarts.length < maxPerMin) {
-          recentStarts.push(now);
-          break;
-        }
-        const wait = WINDOW_MS - (now - recentStarts[0]) + 25;
-        if (wait > 0) await sleep(wait);
-      }
-      return rawFetch(u, init);
-    };
-  const http = createHttp({ name: 'Crypto', fetch: pacedFetch, sleep: o.sleep, secrets: [] });
+  const http = createHttp({ name: 'Crypto', fetch: pacedFetch(rawFetch, maxPerMin, sleep), sleep: o.sleep, secrets: [] });
 
-  const binance = (path: string, params: Record<string, string> = {}): string => {
-    const u = new URL(`${binanceBase}${path}`);
+  const urlOn = (base: string) => (path: string, params: Record<string, string> = {}): string => {
+    const u = new URL(`${base}${path}`);
     for (const [key, value] of Object.entries(params)) u.searchParams.set(key, value);
     return u.toString();
   };
-  const okx = (path: string, params: Record<string, string> = {}): string => {
-    const u = new URL(`${okxBase}${path}`);
-    for (const [key, value] of Object.entries(params)) u.searchParams.set(key, value);
-    return u.toString();
-  };
+  const binance = urlOn(o.binanceBaseUrl ?? BINANCE_BASE);
+  const okx = urlOn(o.okxBaseUrl ?? OKX_BASE);
 
   /** Binance's daily klines: one call of the newest 1000 bars, or pages from `from` with `startTime`. */
   async function binanceHistory(code: string, from?: number): Promise<RawBar[]> {
@@ -161,7 +144,7 @@ export function createCryptoProvider(o: CryptoOptions = {}): DataProvider {
     const bars = new Map<number, RawBar>();
     let after: number | undefined;
     for (let pages = 0; pages < 20; pages++) {
-      const params: Record<string, string> = { instId, bar: '1D', limit: String(OKX_LIMIT) };
+      const params: Record<string, string> = { instId, bar: OKX_DAY, limit: String(OKX_LIMIT) };
       if (after !== undefined) params.after = String(after);
       const rows = okxRows(await http.getJson(okx('/api/v5/market/history-candles', params), `history-candles ${instId}`, 1), 'history-candles').filter(Array.isArray) as unknown[][];
       for (const row of rows) {

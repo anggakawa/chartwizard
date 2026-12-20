@@ -11,6 +11,7 @@ import { openDb } from '../main/db/open';
 import type { SyncStatus } from '../main/db/sync-runs';
 import { createIdxSummary, flowUserAgent } from '../main/flow/idx-summary';
 import { createLogger } from '../main/log';
+import { CRYPTO_MAX_PER_MIN } from '../main/providers/crypto';
 import { createProvider } from '../main/providers/registry';
 import type { FetchFn } from '../main/providers/types';
 import { runSync } from '../main/sync/run';
@@ -58,7 +59,7 @@ async function main(): Promise<void> {
     // A stalled socket becomes an abort, which the provider retries as a network error.
     const fetchWithTimeout: FetchFn = (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
     // The crypto market's own provider when asked for: the pair needs no key, so there is nothing to check.
-    const ccProvider = args.ccProvider === undefined ? undefined : createProvider(args.ccProvider, { token: '', fetch: fetchWithTimeout });
+    const ccProvider = args.ccProvider === undefined ? undefined : createProvider(args.ccProvider, { token: '', fetch: fetchWithTimeout, rateLimitPerMinute: CRYPTO_MAX_PER_MIN });
     const result = await runSync(
       {
         db,

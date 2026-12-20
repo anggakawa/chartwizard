@@ -651,8 +651,12 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
       const active = storedTickers(db).filter(t => t.active);
       // The query orders by code, so the stocks are already in order once the index is moved to the front.
       const idx = active.filter(t => t.market === 'IDX' && (t.type === UNIVERSE_TYPE || t.code === INDEX_CODE));
-      // US and crypto charts are fetched from EODHD when opened, so they are offered only while it is the provider.
-      const foreign = ctrl.provider() === 'eodhd' ? [...active.filter(t => t.market === 'US'), ...active.filter(t => t.market === 'CC')] : [];
+      // US and crypto charts are fetched when opened, so a market is offered only while a provider serves it: EODHD both, and
+      // crypto's own pick (once its notice is agreed to) crypto.
+      const eodhd = ctrl.provider() === 'eodhd';
+      const ccId = getCryptoProvider(db);
+      const crypto = eodhd || (ccId !== '' && ctrl.noticeAccepted(ccId));
+      const foreign = [...(eodhd ? active.filter(t => t.market === 'US') : []), ...(crypto ? active.filter(t => t.market === 'CC') : [])];
       return [...idx.filter(t => t.code === INDEX_CODE), ...idx.filter(t => t.code !== INDEX_CODE), ...foreign]
         .map(t => ({ code: t.code, name: t.name, lastDate: t.lastDate, market: t.market }));
     },

@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { getSyncState } from '../../../src/main/db/sync-state';
 import { ensureTicker, setUniverse, universeCodes } from '../../../src/main/db/tickers';
-import type { DataProvider } from '../../../src/main/providers/types';
+import { ProviderError, type DataProvider } from '../../../src/main/providers/types';
 import { syncForeignUniverses } from '../../../src/main/sync/foreign';
 import { runSync } from '../../../src/main/sync/run';
 import { CRYPTO_UNIVERSE } from '../../../src/shared/markets';
@@ -35,6 +35,37 @@ it('downloads the crypto universe from the ccProvider, never from the main provi
   expect(asked).toEqual(['BTC-USD.CC']);
   expect(env.eod('BTC-USD.CC')).toHaveLength(0);
   expect(getSyncState(env.db, 'BTC-USD.CC')?.lastDate).toBe(20261009);
+});
+
+it('paces the crypto universe by the ccProvider\'s own concurrency', async () => {
+  const env = makeEnv();
+  const at = NOW.toISOString();
+  const codes = ['BTC-USD.CC', 'ETH-USD.CC', 'SOL-USD.CC', 'XRP-USD.CC', 'ADA-USD.CC', 'DOT-USD.CC'];
+  for (const code of codes) ensureTicker(env.db, { code, name: code, type: 'Currency', market: 'CC' }, at);
+  setUniverse(env.db, 'CC', codes, at);
+  let running = 0;
+  let most = 0;
+  const base = cryptoProvider([]);
+  const ccProvider: DataProvider = {
+    ...base,
+    history: async (code, from) => {
+      most = Math.max(most, ++running);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      running--;
+      return base.history(code, from);
+    },
+  };
+  await syncForeignUniverses({ ...env.ctx(), ccProvider });
+  expect(most).toBe(2);
+});
+
+it('an unreachable ccProvider is a failed item, not a failed run', async () => {
+  const env = makeEnv();
+  const down = async (): Promise<never> => { throw new ProviderError('network', 'Crypto network error'); };
+  const r = await runSync({ ...env.deps, ccProvider: { ...cryptoProvider([]), listMarketSymbols: down, history: down } });
+  expect(r.status).toBe('partial');
+  expect(r.failures).toEqual(['symbols CC: Crypto network error', 'crypto: Crypto network error']);
+  expect(r.latestDate).toBe(20261009);
 });
 
 it('runs the crypto universe on a full run whose main provider cannot list markets, when a ccProvider is given', async () => {
