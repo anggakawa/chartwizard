@@ -120,7 +120,6 @@ function invalidationFor(kind: 'impulse' | 'zigzag', stage: WaveStage, pts: read
 function checkLiveInvalidation(
   bars: readonly Bar[],
   atr: readonly number[],
-  kind: 'impulse' | 'zigzag',
   dir: 1 | -1,
   stage: WaveStage,
   pts: readonly Pivot[],
@@ -128,8 +127,10 @@ function checkLiveInvalidation(
   tolAtr: number,
 ): number | undefined {
   const lastIdx = pts[pts.length - 1].idx;
-  // For complete_impulse or complete_zigzag, a subsequent move past the terminal extreme is an extension/failure checked by close.
-  const checkAgainstDir = stage === 'complete_impulse' ? -dir : dir;
+  // A completed count expects price to turn back from its terminal extreme, so a close past that extreme, on in `dir`, fails it;
+  // a forming count still runs in `dir` and fails the other way.
+  const complete = stage === 'complete_impulse' || stage === 'complete_zigzag';
+  const checkAgainstDir = complete ? -dir : dir;
   for (let i = lastIdx + 1; i < bars.length; i++) {
     const a = atr[i] > 0 ? atr[i] : 0;
     const tol = tolAtr * a;
@@ -201,7 +202,7 @@ export function analyzeElliott(bars: readonly Bar[], opts: AnalyzeElliottOptions
         if (breakdown.total < visualMinScore) continue;
         const stage = impulseStage(pts);
         const invalidation = invalidationFor('impulse', stage, pts);
-        const invalidatedAt = checkLiveInvalidation(bars, atrArr, 'impulse', chk.dir, stage, pts, invalidation, cfg.wickOverlapTolAtr);
+        const invalidatedAt = checkLiveInvalidation(bars, atrArr, chk.dir, stage, pts, invalidation, cfg.wickOverlapTolAtr);
         const count: WaveCount = {
           kind: 'impulse',
           dir: chk.dir,
@@ -231,7 +232,7 @@ export function analyzeElliott(bars: readonly Bar[], opts: AnalyzeElliottOptions
           if (breakdown.total < visualMinScore) continue;
           const stage = zigzagStage(pts);
           const invalidation = invalidationFor('zigzag', stage, pts);
-          const invalidatedAt = checkLiveInvalidation(bars, atrArr, 'zigzag', chk.dir, stage, pts, invalidation, cfg.wickOverlapTolAtr);
+          const invalidatedAt = checkLiveInvalidation(bars, atrArr, chk.dir, stage, pts, invalidation, cfg.wickOverlapTolAtr);
           const count: WaveCount = {
             kind: 'zigzag',
             dir: chk.dir,

@@ -232,6 +232,23 @@ describe('analyzeElliott & Pattern Engine end-to-end', () => {
     expect(hits.some(h => h.name === 'elliott_zigzag_bull')).toBe(true);
   });
 
+  it('keeps a completed zigzag valid while price resumes, and invalidates it once price closes past Wave C', () => {
+    const zigzagOf = (bars: Bar[]) => {
+      const { primary, alternate } = analyzeElliott(bars, { scales: [2] });
+      return [primary, alternate].find(c => c?.stage === 'complete_zigzag' && c.dir === -1) ?? null;
+    };
+    // The bounce has just confirmed Wave C: the completed count is still the freshest one.
+    const bounced = BEAR_ZIGZAG.slice(0, 103);
+    const held = zigzagOf(bounced);
+    expect(held).not.toBeNull();
+    expect(held!.invalidated).toBe(false);
+
+    // Out-ranked once it has failed, so it may be gone altogether; what it must not do is stand as valid.
+    const last = bounced[bounced.length - 1];
+    const broken = zigzagOf([...bounced, { ...last, t: last.t + 1, l: held!.invalidation - 1, c: held!.invalidation - 0.5 }]);
+    expect(broken === null || broken.invalidated).toBe(true);
+  });
+
   it('wires autoElliott and ewo chart indicators cleanly with LevelsPrimitive & layer order', () => {
     const ewDef = indicatorDef('autoElliott')!;
     const ewoDef = indicatorDef('ewo')!;
