@@ -35,7 +35,7 @@ it('only the updater adapter imports electron-updater', () => {
 });
 
 it('the renderer imports only its own files, shared types, the engine API and its UI libraries', () => {
-  const BARE = ['react', 'react-dom/client', 'lightweight-charts'];
+  const BARE = ['react', 'react-dom', 'react-dom/client', 'lightweight-charts'];
   for (const f of filesIn('renderer')) for (const s of specifiers(f)) {
     if (!s.startsWith('.')) { expect(BARE, `${rel(f)} imports ${s}`).toContain(s); continue; }
     const target = rel(resolve(dirname(f), s));
