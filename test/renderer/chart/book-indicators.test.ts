@@ -74,6 +74,10 @@ describe('Book OFI', () => {
     expect(out.levels).toEqual([0]);
     expect(out.lines[0].colors![0]).not.toBe(out.lines[0].colors![2]);
   });
+  it('adds up the minutes of a bar, however long each was seen', () => {
+    const out = run('bookOfi', ok({ minutes: [{ t: 202612150900, p: 0, s: 60, ofi: 120 }, { t: 202612150901, p: 0, s: 6, ofi: 80 }, { t: 202612150902, p: 0, s: 60 }] }));
+    expect(out.lines[0].values[0]).toBe(200);
+  });
   it('says why it is empty when no minute has an OFI sample', () => {
     expect(run('bookOfi', ok({ minutes: [{ t: 202612150901, p: 40, s: 60 }] })).note).toBe(BOOK_NOTES.noMinutes);
   });

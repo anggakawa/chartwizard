@@ -1,6 +1,6 @@
 // What the order book indicators draw from a chart's `ChartBook`, and the live book laid over a loaded chart. Pure.
 import { ADDON_ATTRIBUTION } from '../../shared/arthara-addon';
-import { barAverage, bookWalls, mergeMinutes, priceForNotional, WALLS_PER_SIDE, type BookEntry, type BookMinute, type ChartBook } from '../../shared/book-pressure';
+import { barAverage, barSum, bookWalls, mergeMinutes, priceForNotional, WALLS_PER_SIDE, type BookEntry, type BarFold, type BookMinute, type ChartBook } from '../../shared/book-pressure';
 import type { ChartPayload } from '../../shared/ipc';
 import type { LiveOrderbook } from '../../shared/live-feed';
 
@@ -19,12 +19,12 @@ type Said = { note?: string; info?: string };
 const credit = (book: ChartBook | undefined): Said => (book?.state === 'ok' && book.arthara ? { info: ADDON_ATTRIBUTION } : {});
 
 /** One minute field drawn a bar at a time, or why there is none. */
-function fieldValues(bars: readonly { t: number }[], book: ChartBook | undefined, pick: (m: BookMinute) => number | undefined): Said & { values: number[] } {
+function fieldValues(bars: readonly { t: number }[], book: ChartBook | undefined, pick: (m: BookMinute) => number | undefined, fold: BarFold = barAverage): Said & { values: number[] } {
   const none = (note: string) => ({ values: bars.map(() => NaN), note });
   if (book === undefined) return none(BOOK_NOTES.noData);
   if (book.state !== 'ok') return none(BOOK_NOTES.notIdx);
   if (book.barSec === null) return none(BOOK_NOTES.notIntraday);
-  const values = barAverage(bars, book.minutes, book.barSec, pick);
+  const values = fold(bars, book.minutes, book.barSec, pick);
   return values.every(Number.isNaN) ? none(BOOK_NOTES.noMinutes) : { values, ...credit(book) };
 }
 
@@ -37,9 +37,9 @@ export function microValues(bars: readonly { t: number }[], book: ChartBook | un
   return fieldValues(bars, book, m => m.micro);
 }
 
-/** The passive order-flow imbalance per bar, in lots. */
+/** The passive order-flow imbalance per bar, in lots: a flow, so its minutes add up. */
 export function ofiValues(bars: readonly { t: number }[], book: ChartBook | undefined): Said & { values: number[] } {
-  return fieldValues(bars, book, m => m.ofi);
+  return fieldValues(bars, book, m => m.ofi, barSum);
 }
 
 /** A wall's place in the list, filled or not: the places are fixed, so each keeps the style the user gave it. */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  barAverage, barPressure, bookOfi, bookPressure, bookWalls, continuousTrading, mergeMinutes, microprice, micropriceBps, priceForNotional,
+  barAverage, bookOfi, bookPressure, bookWalls, continuousTrading, mergeMinutes, microprice, micropriceBps, priceForNotional,
   top3BidShare, type BookMinute, type BookSides,
 } from '../../src/shared/book-pressure';
 
@@ -55,7 +55,8 @@ it('continuousTrading leaves out the pre-opening, the midday break, the closing 
   for (const t of shut) expect(continuousTrading(wib(`${t}:00`)), t).toBe(false);
 });
 
-describe('barPressure', () => {
+describe('barAverage of the pressure', () => {
+  const barPressure = (bars: readonly { t: number }[], minutes: readonly BookMinute[], barSec: number) => barAverage(bars, minutes, barSec, x => x.p);
   const m = (t: number, p: number, s = 60) => ({ t: 202612150000 + t, p, s });
   it('averages the minutes inside each bar by how long they were seen, and leaves a gap where none were', () => {
     const bars = [900, 905, 910].map(x => ({ t: 202612150000 + x }));

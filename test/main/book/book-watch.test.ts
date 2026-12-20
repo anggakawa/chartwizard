@@ -91,7 +91,7 @@ describe('the reading', () => {
 });
 
 describe('the microprice premium and OFI of a minute', () => {
-  it('averages each over the minute by the time its books stood, skipping the books that cannot give one', () => {
+  it('averages the premium by the time its books stood, and adds up the flow', () => {
     // A 145/146 book is a one-rupiah tick: its best levels sit ~69 bps from the mid, but the OFI band is taken from the best
     // levels themselves, so they count.
     w.books([book(300, 100)]);
@@ -99,6 +99,39 @@ describe('the microprice premium and OFI of a minute', () => {
     w.books([book(400, 100)]);
     pass(30);
     expect(saved).toEqual([{ code: 'BUAT', t: 202612150910, p: 55, s: 60, addon: true, micro: 18.9, ofi: 100 }]);
+  });
+
+  it('adds up every change of a burst, however briefly each book stood', () => {
+    w.books([book(1000, 100)]);
+    for (let i = 1; i <= 10; i++) { now += 100; w.books([book(1000 + 100 * i, 100)]); }
+    now += 100;
+    w.books([book(1950, 100)]);
+    pass(60);
+    expect(saved[0]).toMatchObject({ t: 202612150910, ofi: 950 });
+  });
+
+  it('puts a change on the turn of the minute in the new minute, and shows no minute before it has lasted', () => {
+    w.books([book(300, 100)]);
+    pass(60);
+    w.books([book(340, 100)]);
+    expect(w.readings()[0].minutes.every(m => Number.isFinite(m.p))).toBe(true);
+    pass(60);
+    expect(saved.map(r => [r.t, r.ofi])).toEqual([[202612150910, undefined], [202612150911, 40]]);
+  });
+
+  it('does not count what changed over the midday break or while the computer slept', () => {
+    now = wib('2026-12-15T11:59:50');
+    w.books([book(300, 100)]);
+    while (now < wib('2026-12-15T13:30:05')) pass(1);
+    w.books([book(9000, 100)]);
+    pass(5);
+    w.books([book(9020, 100)]);
+    pass(5);
+    now += 600_000;
+    w.books([book(100, 100)]);
+    pass(5);
+    w.stop();
+    expect(saved.map(r => [r.t, r.ofi])).toEqual([[202612151159, undefined], [202612151330, 20], [202612151340, undefined]]);
   });
 
   it('has no OFI for the first book, and none again after the book was dropped', () => {

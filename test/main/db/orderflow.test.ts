@@ -156,6 +156,19 @@ describe('order flow from the Arthara stream', () => {
     db.close();
   });
 
+  it('drops the averaged OFI of the minutes stored before it became a sum, and nothing else of them', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'of-')), 'orderflow.sqlite');
+    const old = new Database(file);
+    const before = ORDERFLOW_MIGRATIONS.findIndex(m => m.includes('SET ofi = NULL'));
+    for (let i = 0; i < before; i++) old.exec(ORDERFLOW_MIGRATIONS[i]);
+    old.pragma(`user_version = ${before}`);
+    old.prepare("INSERT INTO book_minutes (code, minute, pressure, seconds, arthara, micro, ofi) VALUES ('BUAT', 202612150910, 20, 60, 1, 3.5, 12.5)").run();
+    old.close();
+    const db = openOrderflowDb(file);
+    expect(db.prepare('SELECT pressure, seconds, micro, ofi FROM book_minutes').all()).toEqual([{ pressure: 20, seconds: 60, micro: 3.5, ofi: null }]);
+    db.close();
+  });
+
   it('stores a snapshot as arthara and counts it, with the trade rows left empty', () => {
     expect(storeStreamSession(of, stream())).toBe(true);
     expect(storedDays(of, 'BBCA')).toEqual([{ date: D, state: 'snapshot', minimum: null, buyVol: 500, sellVol: 900, cut: false }]);

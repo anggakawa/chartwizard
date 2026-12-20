@@ -1137,7 +1137,8 @@ export const INDICATORS: readonly IndicatorDef[] = [
   {
     id: 'bookOfi', name: 'Book OFI', short: 'Book OFI', category: 'Volume', placement: 'pane', format: 'number',
     description: 'Passive order-flow imbalance near the touch, in lots: the bid lots added less the offer lots added within 15 bps of the '
-      + 'best bid and the best offer since the book before, averaged per bar. Positive: buyers are stacking; negative: sellers. Intraday IDX charts.',
+      + 'best bid and the best offer, every change of the bar added up. Positive: buyers are stacking; negative: sellers. Counts only while the app '
+      + 'follows the stock. Intraday IDX charts.',
     params: [],
     compute: (bars, _p, data) => {
       const { values, note, info } = ofiValues(bars, data?.book);

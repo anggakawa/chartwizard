@@ -13,18 +13,21 @@ it('a minute stored in two parts is their average, by how long each saw', () => 
   expect(bookMinutes(of, 'BUAT', 0, 999999999999)).toEqual([{ t: 202612150910, p: 5, s: 40, addon: true }, { t: 202612150911, p: 5, s: 60, addon: true }]);
 });
 
-it("keeps a minute's microprice premium and OFI: parts average by their seconds, and a part without a sample keeps the other", () => {
+it("keeps a minute's microprice premium and OFI: the premium's parts average by their seconds, the flow's add up, and a part without a sample keeps the other", () => {
   storeBookMinutes(of, [
     { code: 'BUAT', t: 202612150910, p: 50, s: 10, addon: false, micro: 10, ofi: 100 },
     { code: 'BUAT', t: 202612150911, p: 5, s: 60, addon: true },
   ]);
   storeBookMinutes(of, [
     { code: 'BUAT', t: 202612150910, p: 30, s: 30, addon: true, micro: 20 },
+    { code: 'BUAT', t: 202612150912, p: 5, s: 20, addon: true, ofi: 50 },
+    { code: 'BUAT', t: 202612150912, p: 5, s: 40, addon: true, ofi: -80 },
     { code: 'BUAT', t: 202612150911, p: 5, s: 20, addon: true, micro: 8, ofi: -4 },
   ]);
   expect(bookMinutes(of, 'BUAT', 0, 999999999999)).toEqual([
     { t: 202612150910, p: 35, s: 40, addon: true, micro: 17.5, ofi: 100 },
     { t: 202612150911, p: 5, s: 80, addon: true, micro: 8, ofi: -4 },
+    { t: 202612150912, p: 5, s: 60, addon: true, ofi: -30 },
   ]);
 });
 

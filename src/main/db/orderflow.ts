@@ -85,6 +85,10 @@ CREATE TABLE book_minutes (
 ALTER TABLE book_minutes ADD COLUMN micro REAL;
 ALTER TABLE book_minutes ADD COLUMN ofi REAL;
 `,
+  // `ofi` is now the minute's sum of net lots, as a flow is; the averages stored before cannot be turned into one, so they go.
+  `
+UPDATE book_minutes SET ofi = NULL;
+`,
 ];
 
 /** Opens (creating) `orderflow.sqlite` in WAL mode and applies ORDERFLOW_MIGRATIONS by `user_version`. */
@@ -315,7 +319,7 @@ export function storedStamp(of: Db): number {
 
 /**
  * Stores minutes of order book pressure; a minute stored in two parts (the app restarted in it) becomes their average, each
- * weighted by its seconds. `micro` and `ofi` merge the same way, except that a part without a sample leaves the other's
+ * weighted by its seconds. `micro` merges the same way and `ofi`, a sum, adds up; a part without a sample leaves the other's
  * value standing.
  */
 export function storeBookMinutes(of: Db, rows: readonly (BookMinute & { code: string; addon: boolean })[]): void {
@@ -326,7 +330,7 @@ export function storeBookMinutes(of: Db, rows: readonly (BookMinute & { code: st
        micro = CASE WHEN micro IS NULL THEN excluded.micro WHEN excluded.micro IS NULL THEN micro
                     ELSE (micro * seconds + excluded.micro * excluded.seconds) / (seconds + excluded.seconds) END,
        ofi = CASE WHEN ofi IS NULL THEN excluded.ofi WHEN excluded.ofi IS NULL THEN ofi
-                  ELSE (ofi * seconds + excluded.ofi * excluded.seconds) / (seconds + excluded.seconds) END,
+                  ELSE ofi + excluded.ofi END,
        seconds = seconds + excluded.seconds, arthara = max(arthara, excluded.arthara)`,
   );
   of.transaction(() => {

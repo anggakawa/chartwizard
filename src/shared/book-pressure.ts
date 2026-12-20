@@ -7,7 +7,7 @@ export type BookSides = { bids: readonly Level[]; offers: readonly Level[] };
 
 /**
  * One minute's average pressure: `t` its WIB minute key, `s` how many seconds of it a book was seen. `micro`: the minute's
- * average microprice premium, basis points over the mid; `ofi`: its average passive order-flow imbalance, lots. A field is
+ * average microprice premium, basis points over the mid; `ofi`: its passive order-flow imbalance, the net lots of all its changes added up. A field is
  * left out when the minute had no sample of it (an older row, or a book whose best level held no lots).
  */
 export type BookMinute = { t: number; p: number; s: number; micro?: number; ofi?: number };
@@ -150,34 +150,38 @@ export function continuousTrading(ms: number): boolean {
   return (m >= 9 * 60 && m < (friday ? 11 * 60 + 30 : 12 * 60)) || (m >= (friday ? 14 * 60 : 13 * 60 + 30) && m < 15 * 60 + 50);
 }
 
+/** One number a bar from its book minutes: `barAverage` for what a book is, `barSum` for what flowed into it. */
+export type BarFold = (bars: readonly { t: number }[], minutes: readonly BookMinute[], barSec: number, value: (m: BookMinute) => number | undefined) => number[];
+
 /**
- * One value a bar: the average of `value(minute)` over the minutes inside it, each counted by how long it was seen; NaN
- * without any. A minute `value` answers `undefined` for (a minute with no sample of the field) is left out. A minute between
- * two bars (a thin stock has no bar for a minute without a trade) belongs to neither. Both lists run oldest first.
+ * Folds `value(minute)` over the minutes inside each bar, each counted `weight(minute)` times; `result` gets that sum and the
+ * weights', and a bar without any minute is NaN. A minute `value` answers `undefined` for (a minute with no sample of the field)
+ * is left out. A minute between two bars (a thin stock has no bar for a minute without a trade) belongs to neither. Both lists
+ * run oldest first.
  */
-export function barAverage(bars: readonly { t: number }[], minutes: readonly BookMinute[], barSec: number, value: (m: BookMinute) => number | undefined): number[] {
+const barFold = (weight: (m: BookMinute) => number, result: (sum: number, weights: number) => number): BarFold => (bars, minutes, barSec, value) => {
   let i = 0;
   return bars.map((b, n) => {
     const next = bars[n + 1]?.t ?? Infinity;
     const end = wallSeconds(b.t) + barSec;
-    let sum = 0, sec = 0;
+    let sum = 0, weights = 0;
     while (i < minutes.length && minutes[i].t < b.t) i++;
     for (; i < minutes.length && minutes[i].t < next; i++) {
       const m = minutes[i];
       if (dayOf(m.t) !== dayOf(b.t) || wallSeconds(m.t) >= end) continue;
       const v = value(m);
       if (v === undefined || Number.isNaN(v)) continue;
-      sum += v * m.s;
-      sec += m.s;
+      sum += v * weight(m);
+      weights += weight(m);
     }
-    return sec > 0 ? sum / sec : NaN;
+    return weights > 0 ? result(sum, weights) : NaN;
   });
-}
+};
 
-/** One value a bar: the average pressure of the minutes inside it, each counted by how long it was seen; NaN without any. */
-export function barPressure(bars: readonly { t: number }[], minutes: readonly BookMinute[], barSec: number): number[] {
-  return barAverage(bars, minutes, barSec, m => m.p);
-}
+/** The minutes' average, each counted by how long it was seen. */
+export const barAverage: BarFold = barFold(m => m.s, (sum, seconds) => sum / seconds);
+/** The minutes added up. */
+export const barSum: BarFold = barFold(() => 1, sum => sum);
 
 /** The stored minutes with the window's own over them: of a minute in both, the one that saw more of it. Oldest first. */
 export function mergeMinutes(stored: readonly BookMinute[], live: readonly BookMinute[]): readonly BookMinute[] {
