@@ -36,6 +36,30 @@ export const TRUSTED_REGISTRY_KEYS: TrustedKeys = {
   '11186837': '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEATOWCw1VrY5zJxSpxN8y1vfRJITaqoDLklPEXSW6DFOA=\n-----END PUBLIC KEY-----\n',
 };
 
+/** Default URL for the standalone Chartwizard Community Store catalog (`store/`). */
+export const COMMUNITY_REGISTRY_URL = 'https://store.codewizard.id/v3/catalog.json';
+
+/**
+ * Dedicated public keys trusted to sign the GitHub-based **community** catalog (`schema: 3`). Kept strictly separate
+ * from `TRUSTED_ADDON_KEYS` and `TRUSTED_REGISTRY_KEYS` so a community key can never sign an official or paid add-on.
+ * Populate with your production community registry key once `chartwizard-registry` is created on GitHub.
+ */
+export const TRUSTED_COMMUNITY_REGISTRY_KEYS: TrustedKeys = {};
+
+/** Community catalog keys trusted by this build (supports `IDX_CHART_COMMUNITY_REGISTRY_TEST_KEY` in unpackaged dev/tests). */
+export function communityRegistryTrust(env: NodeJS.ProcessEnv, isPackaged: boolean): TrustedKeys {
+  const testKey = env.IDX_CHART_COMMUNITY_REGISTRY_TEST_KEY;
+  return !isPackaged && testKey
+    ? { ...TRUSTED_COMMUNITY_REGISTRY_KEYS, test: testKey }
+    : { ...TRUSTED_COMMUNITY_REGISTRY_KEYS };
+}
+
+/** Community catalog URL, overridable via `IDX_CHART_COMMUNITY_REGISTRY_URL` for local dev or forks. */
+export function communityRegistryUrl(env: NodeJS.ProcessEnv): string {
+  const override = env.IDX_CHART_COMMUNITY_REGISTRY_URL?.trim();
+  return override ? override : COMMUNITY_REGISTRY_URL;
+}
+
 /**
  * The add-on and registry keys this build trusts. An unpackaged build also trusts `IDX_CHART_ADDON_TEST_KEY` and
  * `IDX_CHART_REGISTRY_TEST_KEY` under kid `test` (only when set), so add-on install can be tried locally, exactly as

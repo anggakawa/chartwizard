@@ -4,7 +4,7 @@
 // token the renderer sent.
 import Database from 'better-sqlite3';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { basename } from 'node:path';
+import { basename, resolve, sep } from 'node:path';
 import { aggregate, resolveConfig } from '../../engine';
 import { ARTHARA_BATCH, BROKER_DESKS, BROKER_WINDOWS, type ArtharaAccount, type BrokerSummaryPayload } from '../../shared/arthara';
 import { ADDON_IDS } from '../../shared/addon-sdk';
@@ -120,6 +120,7 @@ export type FileFilter = { name: string; extensions: string[] };
 export type Dialogs = {
   saveFile(defaultName: string, filters: FileFilter[]): Promise<string | null>;
   openFile(filters: FileFilter[]): Promise<string | null>;
+  openDirectory?(): Promise<string | null>;
   confirm(message: string, detail: string): Promise<boolean>;
   /** Opens `url` in the user's browser. */
   openExternal(url: string): Promise<void>;
@@ -704,7 +705,10 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
       const book = chartBook(null, code, tf, bars);
       if (bars.length === 0) return { ...payload, bars, hits: [], detectorErrors: [], flow, orderflow, book };
       const { hits, detectorErrors } = await d.worker.chart(bars, overrides, `${code} ${tf}`);
-      return { ...payload, bars, hits, detectorErrors, flow, orderflow, book };
+      const customHits = typeof d.addons?.runCustomDetectors === 'function' ? await d.addons.runCustomDetectors(bars) : [];
+      const allHits = customHits.length > 0 ? [...hits, ...customHits] : hits;
+      void d.addons?.emitEvent?.({ kind: 'ticker:focus', timestamp: d.now().getTime(), payload: { code, tf, bars: bars.length, hits: allHits.length } });
+      return { ...payload, bars, hits: allHits, detectorErrors, flow, orderflow, book };
     },
 
     async getChartOrderflow(req) {
@@ -1583,6 +1587,73 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
     async setAddonAutoUpdate(on) {
       if (typeof on !== 'boolean') throw new Error('Auto-update must be on or off');
       setSetting(db, KEYS.addonAutoUpdate, on ? 'on' : 'off');
+      return on;
+    },
+
+    async getAddonContributions() {
+      return d.addons?.activeContributions() ?? {
+        themes: [], indicators: [], detectors: [], screenerMetrics: [], screenerPresets: [], panels: [], commands: [], mcpTools: [],
+      };
+    },
+
+    async computeAddonIndicator(addonId, indicatorId, bars, params) {
+      if (!d.addons) return null;
+      if (typeof addonId !== 'string' || typeof indicatorId !== 'string' || !Array.isArray(bars)) {
+        throw new Error('Invalid custom indicator request.');
+      }
+      return d.addons.computeIndicator(addonId, indicatorId, bars, params ?? {});
+    },
+
+    async readAddonPanelHtml(addonId, panelId) {
+      if (!d.addons) throw new Error('Add-on registry is not initialized.');
+      if (typeof addonId !== 'string' || typeof panelId !== 'string') throw new Error('Invalid panel request.');
+      const panel = d.addons.activeContributions().panels.find(p => p.addonId === addonId && p.id === panelId);
+      if (!panel || !panel.rootDir) throw new Error(`Panel "${panelId}" not found for active add-on "${addonId}".`);
+      const root = resolve(panel.rootDir);
+      const file = resolve(root, panel.entry);
+      if (!file.startsWith(root + sep)) throw new Error('Panel entry escapes add-on package directory.');
+      return { html: readFileSync(file, 'utf8'), title: panel.title };
+    },
+
+    async fetchCommunityCatalog() {
+      if (!d.addonInstaller) throw new Error('Add-on installer is not initialized.');
+      return d.addonInstaller.fetchCommunityCatalog();
+    },
+
+    async installCommunityAddon(id, version) {
+      if (!d.addonInstaller) throw new Error('Add-on installer is not initialized.');
+      if (typeof id !== 'string' || id.trim() === '') throw new Error('Invalid add-on ID.');
+      return d.addonInstaller.installFromCommunityRegistry(id, version);
+    },
+
+    async installGitHubAddon(repoSpec) {
+      if (!d.addonInstaller) throw new Error('Add-on installer is not initialized.');
+      if (typeof repoSpec !== 'string' || repoSpec.trim() === '') throw new Error('Invalid GitHub repository.');
+      return d.addonInstaller.installFromGitHub(repoSpec);
+    },
+
+    async installLocalAddon(dirPath) {
+      if (!d.addonInstaller) throw new Error('Add-on installer is not initialized.');
+      const chosen = typeof dirPath === 'string' && dirPath.trim() !== ''
+        ? dirPath.trim()
+        : await d.dialogs.openDirectory?.() ?? null;
+      if (!chosen) return null;
+      return d.addonInstaller.installFromLocalDir(chosen);
+    },
+
+    async reloadAddon(id) {
+      if (!d.addonInstaller) throw new Error('Add-on installer is not initialized.');
+      if (typeof id !== 'string' || id.trim() === '') throw new Error('Invalid add-on ID.');
+      return d.addonInstaller.reloadAddon(id);
+    },
+
+    async getAddonDevMode() {
+      return getSetting(db, KEYS.addonDevMode) === 'on';
+    },
+
+    async setAddonDevMode(on) {
+      if (typeof on !== 'boolean') throw new Error('Developer Mode must be on or off');
+      setSetting(db, KEYS.addonDevMode, on ? 'on' : 'off');
       return on;
     },
 

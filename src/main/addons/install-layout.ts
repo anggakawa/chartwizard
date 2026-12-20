@@ -4,7 +4,18 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
-import type { AddonManifest } from '../../shared/addon-sdk';
+import type { AddonInstallSource, AddonManifest, AddonPermission, AddonTrustLevel } from '../../shared/addon-sdk';
+
+/** Metadata stored beside `current.json` recording trust level, origin, and verified digest of an installed add-on. */
+export interface AddonInstallMeta {
+  readonly trustLevel: AddonTrustLevel;
+  readonly installSource: AddonInstallSource;
+  readonly sourceUrl?: string;
+  /** Package-files digest (`packageDigest(files)`) verified at install time for `community-verified` add-ons. */
+  readonly packageDigest?: string;
+  readonly grantedPermissions?: readonly AddonPermission[];
+  readonly installedAt: number;
+}
 
 /** A folder or file name that cannot leave its parent: everything but letters, digits, dot, dash and underscore becomes `_`. */
 export function safeSegment(name: string): string {
@@ -107,4 +118,39 @@ export function pruneVersions(addonRoot: string): void {
     if (!dirent.isDirectory() || keep.has(dirent.name)) continue;
     rmSync(join(versionsRoot, dirent.name), { recursive: true, force: true });
   }
+}
+
+const META_FILE = 'meta.json';
+
+/** Reads `<addonRoot>/meta.json`, or returns null if absent/unreadable. */
+export function readInstallMeta(addonRoot: string): AddonInstallMeta | null {
+  const file = join(addonRoot, META_FILE);
+  if (!existsSync(file)) return null;
+  try {
+    const raw = JSON.parse(readFileSync(file, 'utf8')) as Partial<AddonInstallMeta> | null;
+    if (!raw || typeof raw !== 'object') return null;
+    const tl = raw.trustLevel;
+    const src = raw.installSource;
+    if (tl !== 'official' && tl !== 'community-verified' && tl !== 'local-dev') return null;
+    if (src !== 'official' && src !== 'community-registry' && src !== 'local' && src !== 'github' && src !== 'builtin') return null;
+    return {
+      trustLevel: tl,
+      installSource: src,
+      ...(typeof raw.sourceUrl === 'string' ? { sourceUrl: raw.sourceUrl } : {}),
+      ...(typeof raw.packageDigest === 'string' ? { packageDigest: raw.packageDigest } : {}),
+      ...(Array.isArray(raw.grantedPermissions) ? { grantedPermissions: raw.grantedPermissions as AddonPermission[] } : {}),
+      installedAt: typeof raw.installedAt === 'number' ? raw.installedAt : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Atomically writes `<addonRoot>/meta.json`. */
+export function writeInstallMeta(addonRoot: string, meta: AddonInstallMeta): void {
+  mkdirSync(addonRoot, { recursive: true });
+  const file = join(addonRoot, META_FILE);
+  const tmp = `${file}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(meta, null, 2)}\n`, 'utf8');
+  renameSync(tmp, file);
 }

@@ -5,6 +5,7 @@
     "scripts/audit-flavor.mjs",
     "scripts/audit-open-core-boundary.mjs",
     "scripts/check-doc-paths.mjs",
+    "scripts/cw-addon.mjs",
     "scripts/render-icon.mjs",
     "scripts/fixtures/**",
     "scripts/export/**",

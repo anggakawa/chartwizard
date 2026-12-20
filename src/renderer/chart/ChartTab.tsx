@@ -22,6 +22,8 @@ import { BACKTEST_HIT_GONE, HIT_CHANGED, INTRADAY_LOCKED_TITLE, INTRADAY_PROVIDE
 import { recordFor, recordLine, recordTitle } from '../backtest/record';
 import { top3BidShare } from '../../shared/book-pressure';
 import { api } from '../api';
+import { useAddonContributions } from '../addons-store';
+import { AddonPanelHost } from '../AddonPanelHost';
 import { useBookReadings } from '../book-feed';
 import { useOrderflowLive } from '../status-store';
 import { readStorage, writeStorage } from '../storage';
@@ -56,7 +58,7 @@ import { TOOLS, drawnOn, parseSavedDrawings, type Drawing, type ToolId } from '.
 import { IndicatorSettings } from './IndicatorSettings';
 import { FLOW_ENSURE_DEBOUNCE_MS, flowCodes } from './flow-ensure';
 import { IndicatorsDialog } from './IndicatorsDialog';
-import { INDICATORS, defaultParams, distinctStyles, indicatorDef, type LineStyles, type ParamValues } from './indicators';
+import { INDICATORS, defaultParams, distinctStyles, indicatorDef, searchIndicators, type LineStyles, type ParamValues } from './indicators';
 import { LAYER_ORDER_KEY, moveLayer, parseLayerOrder, resolveLayerOrder } from './layers';
 import { SHORTCUTS, matchShortcut, type CommandItem } from './keymap';
 import { ObjectTreePanel } from './ObjectTreePanel';
@@ -218,6 +220,8 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
   const [compareOpen, setCompareOpen] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const addonContribs = useAddonContributions();
+  const [activeAddonSidebar, setActiveAddonSidebar] = useState<{ addonId: string; id: string; title: string } | null>(null);
   const [compareQuery, setCompareQuery] = useState('');
   const [chartType, setChartType] = useState<ChartType>(() => {
     const s = readStorage(CHART_TYPE_KEY);
@@ -798,11 +802,34 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
         run: () => pickTool(t.id),
       });
     }
-    for (const d of INDICATORS) {
+    for (const d of searchIndicators('', null)) {
       out.push({
         id: `ind:${d.id}`, group: 'Indicators', label: d.name, detail: d.category,
         keywords: `${d.short} ${d.description}`,
         run: () => { addIndicator(d.id); },
+      });
+    }
+    for (const cmd of addonContribs.commands) {
+      out.push({
+        id: `addon-cmd:${cmd.addonId}:${cmd.id}`,
+        group: 'Add-ons',
+        label: cmd.label,
+        detail: cmd.detail ?? cmd.addonId,
+        shortcut: cmd.shortcut,
+        keywords: `${cmd.addonId} ${cmd.id} addon extension`,
+        run: () => {
+          void api.invokeAddonAction(cmd.addonId, cmd.action, { ticker: code, tf }).catch(() => {});
+        },
+      });
+    }
+    for (const panel of addonContribs.panels.filter(p => p.placement === 'chart-sidebar')) {
+      out.push({
+        id: `addon-panel:${panel.addonId}:${panel.id}`,
+        group: 'Add-ons',
+        label: `Toggle Panel: ${panel.title}`,
+        detail: panel.addonId,
+        keywords: `${panel.addonId} panel widget sidebar`,
+        run: () => setActiveAddonSidebar(prev => (prev?.addonId === panel.addonId && prev?.id === panel.id ? null : { addonId: panel.addonId, id: panel.id, title: panel.title })),
       });
     }
     for (const t of tickers) {
@@ -813,7 +840,7 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
       });
     }
     return out;
-  }, [paletteOpen, magnet, patternMode, patternOn, adjusted, chartType, access.locked, access.off, replay.phase, tickers, syncOpts.symbol, syncOpts.timeframe]);
+  }, [paletteOpen, magnet, patternMode, patternOn, adjusted, chartType, access.locked, access.off, replay.phase, tickers, syncOpts.symbol, syncOpts.timeframe, addonContribs, code, tf]);
 
   function onSearchKey(e: KeyboardEvent<HTMLInputElement>) {
     if (e.key === 'Escape') {
@@ -1549,7 +1576,40 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
             <OrderbookIcon size={17} />
             {liveBookCodes.length > 0 && <span className="rail-badge">{liveBookCodes.length}</span>}
           </button>
+          {addonContribs.panels.filter(p => p.placement === 'chart-sidebar').map(p => {
+            const isOpen = activeAddonSidebar?.addonId === p.addonId && activeAddonSidebar?.id === p.id;
+            return (
+              <button
+                key={`${p.addonId}:${p.id}`}
+                type="button"
+                className="rail-btn"
+                data-testid={`rail-addon-${p.addonId}-${p.id}`}
+                aria-pressed={isOpen}
+                title={`${p.title} (${p.addonId})`}
+                aria-label={p.title}
+                onClick={() => setActiveAddonSidebar(prev => (prev?.addonId === p.addonId && prev?.id === p.id ? null : { addonId: p.addonId, id: p.id, title: p.title }))}
+              >
+                <span style={{ fontSize: 11, fontWeight: 700 }}>{p.title.slice(0, 2).toUpperCase()}</span>
+              </button>
+            );
+          })}
         </nav>
+        {activeAddonSidebar !== null && (
+          <aside className="addon-sidebar-panel" style={{ width: 320, borderLeft: '1px solid var(--border)', display: 'flex', flexDirection: 'column', background: 'var(--panel)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 10px', borderBottom: '1px solid var(--border)' }}>
+              <strong style={{ fontSize: 12 }}>{activeAddonSidebar.title}</strong>
+              <button type="button" className="icon-btn" aria-label="Close panel" onClick={() => setActiveAddonSidebar(null)}>×</button>
+            </div>
+            <div style={{ flex: 1, minHeight: 0 }}>
+              <AddonPanelHost
+                addonId={activeAddonSidebar.addonId}
+                panelId={activeAddonSidebar.id}
+                activeTicker={code}
+                onOpenTicker={(c, t) => open(c, t)}
+              />
+            </div>
+          </aside>
+        )}
       </div>
       {replay.phase !== 'off' && (
         <ReplayBar

@@ -1,8 +1,8 @@
 // The Indicators dialog, as on TradingView: search, categories on the left, the catalogue on the right. A click adds the
 // indicator to the chart and leaves the dialog open, so several can be added in a row.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { CloseIcon, PlusIcon, SearchIcon } from '../icons';
-import { CATEGORIES, searchIndicators, type IndicatorCategory, type Placement } from './indicators';
+import { addonIndicatorsVersion, CATEGORIES, searchIndicators, subscribeAddonIndicators, type IndicatorCategory, type Placement } from './indicators';
 
 type Props = { counts: ReadonlyMap<string, number>; onAdd(id: string): void; onClose(): void };
 
@@ -12,7 +12,8 @@ export function IndicatorsDialog({ counts, onAdd, onClose }: Props) {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<IndicatorCategory | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  const list = useMemo(() => searchIndicators(query, category), [query, category]);
+  const addonRev = useSyncExternalStore(subscribeAddonIndicators, addonIndicatorsVersion);
+  const list = useMemo(() => searchIndicators(query, category), [query, category, addonRev]);
 
   useEffect(() => {
     searchRef.current?.focus();

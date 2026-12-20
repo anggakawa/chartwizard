@@ -7,7 +7,9 @@ import type { CatalogAddonV2 } from '../../../src/shared/addon-registry-v2';
 
 // The renderer's api module reads the preload bridge (window.idx) when it loads, and there is no window under Node.
 vi.mock('../../../src/renderer/api', () => ({ api: {} }));
-const { AutoUpdateToggle, CatalogCard, InstalledAddonCard } = await import('../../../src/renderer/settings/AddonsSection');
+const {
+  AutoUpdateToggle, CatalogCard, CommunityCatalogCard, InstalledAddonCard, PermissionConsentDialog,
+} = await import('../../../src/renderer/settings/AddonsSection');
 
 /** The opening tag of the element with this test id. */
 const tag = (html: string, id: string): string => new RegExp(`<[^>]*data-testid="${id}"[^>]*>`).exec(html)?.[0] ?? '';
@@ -72,4 +74,56 @@ it('a free catalog row carries no monthly price', () => {
   const html = renderToStaticMarkup(createElement(CatalogCard, { item: catalogItem({ priceIdrMonthly: undefined }), busy: false, onInstall: () => {} }));
   expect(html).not.toContain('/month');
   expect(html).toContain('Free');
+});
+
+it('renders community store cards, permission consent dialogs, and trust/reload controls on installed add-ons', () => {
+  const communityItem = {
+    id: 'acme.vwap-pro',
+    name: 'VWAP Pro',
+    publisher: 'acme',
+    description: 'Anchored VWAP bands.',
+    repo: 'https://github.com/acme/cw-vwap-pro',
+    categories: ['indicators'] as const,
+    tags: ['vwap'],
+    capabilities: ['chart.indicator'] as const,
+    markets: ['IDX'] as const,
+    permissions: ['data:read:bars', 'network:outbound'] as const,
+    allowedHosts: ['api.example.com'],
+    releases: [{
+      version: '1.2.0',
+      sdkVersion: 3 as const,
+      minAppVersion: '0.10.0',
+      tag: 'v1.2.0',
+      assetUrl: 'https://github.com/acme/cw-vwap-pro/releases/download/v1.2.0/acme.vwap-pro-1.2.0.cwaddon.json',
+      sha256: 'c'.repeat(64),
+      size: 2048,
+      publishedAt: 100,
+      channel: 'stable' as const,
+    }],
+  };
+
+  const cardHtml = renderToStaticMarkup(createElement(CommunityCatalogCard, {
+    item: communityItem, busy: false, onRequestInstall: () => {},
+  }));
+  expect(cardHtml).toContain('data-testid="community-item-acme.vwap-pro"');
+  expect(cardHtml).toContain('VWAP Pro');
+  expect(cardHtml).toContain('v1.2.0');
+  expect(cardHtml).toContain('Community · Free');
+
+  const modalHtml = renderToStaticMarkup(createElement(PermissionConsentDialog, {
+    item: communityItem, busy: false, onConfirm: () => {}, onCancel: () => {},
+  }));
+  expect(modalHtml).toContain('data-testid="community-permission-dialog"');
+  expect(modalHtml).toContain('data:read:bars');
+  expect(modalHtml).toContain('api.example.com');
+  expect(modalHtml).toContain('Allow &amp; Install');
+
+  expect(modalHtml).toContain('own responsibility');
+
+  const installedHtml = renderToStaticMarkup(createElement(InstalledAddonCard, {
+    addon: addon({ external: true, trustLevel: 'community-verified' }),
+    busy: false, onToggle: () => {}, onNotice: () => {}, onReload: () => {}, onUninstall: () => {},
+  }));
+  expect(installedHtml).toContain('data-testid="addon-trust-badge">Community<');
+  expect(installedHtml).toContain('>Reload<');
 });

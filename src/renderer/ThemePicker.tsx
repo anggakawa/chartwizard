@@ -1,7 +1,7 @@
 // Picking the colour theme: a menu in the header, and the same list in Settings → Appearance.
 import { useEffect, useRef, useState } from 'react';
-import { CANDLE_OUTLINES, THEMES, setCandleOutline, setClearLines, setTheme, type Theme } from './chart/theme';
-import { useCandleOutline, useClearLines, useThemeId } from './chart/useTheme';
+import { CANDLE_OUTLINES, setCandleOutline, setClearLines, setTheme, type Theme } from './chart/theme';
+import { useCandleOutline, useClearLines, useThemeId, useThemes } from './chart/useTheme';
 import { PaletteIcon } from './icons';
 
 /** A tiny chart in the theme's colours: its background, two up candles and a down one. */
@@ -23,9 +23,10 @@ function ThemeSwatch({ theme }: { theme: Theme }) {
 /** Every theme as a choice; picking one applies it at once and keeps it for the next start. */
 export function ThemeChoices({ onPick }: { onPick?(): void }) {
   const current = useThemeId();
+  const themes = useThemes();
   return (
     <div className="theme-choices" role="radiogroup" aria-label="Colour theme">
-      {THEMES.map(t => (
+      {themes.map(t => (
         <button key={t.id} type="button" role="radio" aria-checked={t.id === current} className="theme-choice" data-testid={`theme-${t.id}`}
           onClick={() => { setTheme(t.id); onPick?.(); }}>
           <ThemeSwatch theme={t} />

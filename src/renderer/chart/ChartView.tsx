@@ -1,6 +1,6 @@
 // The chart itself: candles and volume panes, candle markers, the unusual-volume dots, the pattern overlay, the user's
 // indicators (RSI among them) and drawings, and the OHLC legend.
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import {
   AreaSeries, BaselineSeries, CandlestickSeries, HistogramSeries, LineSeries, LineStyle, PriceScaleMode, createChart, createSeriesMarkers,
 } from 'lightweight-charts';
@@ -11,6 +11,7 @@ import { chartTime } from '../../shared/bar-time';
 import { isIntradayTf } from '../../shared/intraday';
 import type { ChartPayload, ChartTf } from '../../shared/ipc';
 import type { OrderSide, PaperOrder, PaperPosition, PaperTrade, PendingOrderType, SizeUnit } from '../../shared/paper';
+import { api } from '../api';
 import { fmtAxisPrice, fmtRp, fmtVolume, priceMinMove } from '../format';
 import { ResetIcon } from '../icons';
 import { PaperOverlay } from '../paper/PaperOverlay';
@@ -24,7 +25,9 @@ import { axisTagText, MaTagsPrimitive } from './MaTagsPrimitive';
 import { PaperTradePrimitive, type PaperLineItem, type PaperZone } from './PaperTradePrimitive';
 import { createSpotlightStore } from './spotlight-store';
 import {
-  applyStyles, divergenceRsiUid, indicatorDef, indicatorPoint, toIndicatorPoints, type IndicatorDef, type IndicatorInstance, type IndicatorLine, type IndicatorOutput,
+  addonIndicatorCacheKey, addonIndicatorsVersion, applyStyles, divergenceRsiUid, hasCachedAddonIndicator, indicatorDef,
+  indicatorPoint, parseAddonIndicatorId, setCachedAddonIndicator, subscribeAddonIndicators, toIndicatorPoints,
+  type IndicatorDef, type IndicatorInstance, type IndicatorLine, type IndicatorOutput,
   type LineDash, type LineWidth, type ValueFormat,
 } from './indicators';
 import type { Drawing, ToolId } from './drawings';
@@ -746,6 +749,25 @@ export const ChartView = memo(function ChartView(props: Props) {
   }, [payload, signals]);
 
   const clearLines = useClearLines();
+  const addonIndRev = useSyncExternalStore(subscribeAddonIndicators, addonIndicatorsVersion);
+
+  // Asynchronously evaluate any active community indicators in Main's compute sandbox and populate the cache.
+  useEffect(() => {
+    if (!payload || payload.bars.length === 0 || typeof api.computeAddonIndicator !== 'function') return;
+    let alive = true;
+    for (const inst of indicators) {
+      const parsed = parseAddonIndicatorId(inst.id);
+      if (!parsed) continue;
+      const key = addonIndicatorCacheKey(parsed.addonId, parsed.indicatorId, payload.bars, inst.params);
+      if (hasCachedAddonIndicator(key)) continue;
+      void api.computeAddonIndicator(parsed.addonId, parsed.indicatorId, payload.bars, inst.params).then(
+        res => { if (alive) setCachedAddonIndicator(key, res); },
+        () => { if (alive) setCachedAddonIndicator(key, { lines: [], note: 'Indicator failed' }); },
+      );
+    }
+    return () => { alive = false; };
+  }, [payload, indicators, addonIndRev]);
+
   const computed = useMemo<Computed[]>(() => {
     const cache = indCache.current;
     const aliveUids = new Set<string>();
@@ -756,10 +778,11 @@ export const ChartView = memo(function ChartView(props: Props) {
       // A hidden indicator is computed too: its series stay on the chart, invisible, so its pane keeps its place and height.
       let out: IndicatorOutput | null = null;
       if (payload) {
+        const isCommunity = parseAddonIndicatorId(inst.id) !== null;
         const prev = cache.get(inst.uid);
         // Only what this indicator reads: a book frame or a new payload with the same bars keeps the others' outputs.
         const inputs = indicatorInputs(inst.id, payload);
-        if (prev && sameInputs(prev.inputs, inputs) && prev.id === inst.id && prev.params === inst.params
+        if (!isCommunity && prev && sameInputs(prev.inputs, inputs) && prev.id === inst.id && prev.params === inst.params
           && prev.styles === inst.styles && prev.themeId === themeId) {
           out = prev.out;
         } else {
@@ -774,7 +797,7 @@ export const ChartView = memo(function ChartView(props: Props) {
     });
     for (const uid of cache.keys()) if (!aliveUids.has(uid)) cache.delete(uid);
     return clearLines ? applyClearLines(rows, COLORS.maRamp) : rows;
-  }, [payload, indicators, themeId, clearLines]);
+  }, [payload, indicators, themeId, clearLines, addonIndRev]);
 
   // Indicators on the price or volume pane share that pane's scale; one with a pane of its own gets a new pane at the
   // bottom, and lightweight-charts drops a pane when its last series is removed. Only the indicators that changed are touched.

@@ -1,8 +1,17 @@
-// Settings → Add-ons: unified Add-on Manager displaying the active build flavor, installed/bundled add-ons,
-// legal classification badges, capabilities, consent notices, enable/disable toggles, and Marketplace catalog install/uninstall.
-import { useEffect, useState } from 'react';
-import type { AddonSummary, BuildFlavor, LegalClassification } from '../../shared/addon-sdk';
-import type { CatalogAddonV2, CatalogV2 } from '../../shared/addon-registry-v2';
+// Settings → Add-ons: unified Add-on Manager & Community Store displaying the active build flavor, official catalog,
+// searchable GitHub-based Community Store with permission consent dialogs, Developer Mode sideloading + hot-reload,
+// and installed/built-in add-on controls.
+import { useEffect, useMemo, useState } from 'react';
+import {
+  ADDON_CATEGORIES,
+  type AddonCategory,
+  type AddonPermission,
+  type AddonSummary,
+  type AddonTrustLevel,
+  type BuildFlavor,
+  type LegalClassification,
+} from '../../shared/addon-sdk';
+import type { CatalogAddonV2, CatalogV2, CommunityAddonV3, CommunityCatalogV3 } from '../../shared/addon-registry-v2';
 import type { AppStatus } from '../../shared/ipc';
 import { api } from '../api';
 import { DataNoticeDialog } from '../DataNoticeDialog';
@@ -19,6 +28,40 @@ const CLASSIFICATION_LABEL: Record<LegalClassification, string> = {
   'byok-official': 'Official BYOK',
   'unofficial-experimental': 'Community · Experimental',
   'local-user-data': 'Local Only',
+};
+
+const TRUST_LABEL: Record<AddonTrustLevel, string> = {
+  official: 'Official',
+  'community-verified': 'Community',
+  'local-dev': 'Community · Local',
+};
+
+const CATEGORY_LABEL: Record<AddonCategory, string> = {
+  indicators: 'Indicators',
+  patterns: 'Patterns',
+  screener: 'Screener',
+  themes: 'Themes',
+  panels: 'Panels',
+  data: 'Data',
+  mcp: 'MCP Tools',
+  workflows: 'Workflows',
+};
+
+const PERMISSION_LABEL: Partial<Record<AddonPermission, string>> = {
+  'network:outbound': 'Make outbound HTTP requests to declared hosts',
+  'network:loopback': 'Connect to local services (127.0.0.1 / localhost)',
+  'secrets:own': 'Store its own encrypted credentials',
+  'storage:own': 'Read and write files in its own private data folder',
+  'data:read:bars': 'Read local OHLCV price bars and ticker list',
+  'data:read:scanner': 'Read pattern scanner results',
+  'data:read:screener': 'Read screener rows and metrics',
+  'data:read:journal': 'Read paper trading journal summaries',
+  'ui:panel': 'Render sandboxed custom UI tabs or chart sidebar panels',
+  'ui:command': 'Register commands in the Ctrl+K Command Palette',
+  'events:subscribe': 'Listen to app lifecycle events (sync, focus, trades)',
+  'mcp:expose': 'Expose custom tools to local AI agents via MCP',
+  'browser:open-url': 'Open HTTPS links in your default browser',
+  'stream:ingest': 'Push live ticks into the local price stream',
 };
 
 const stateBadgeClass = (state: AddonSummary['state']): string => {
@@ -48,7 +91,7 @@ export function AutoUpdateToggle({ on, busy, onChange }: { on: boolean; busy: bo
   );
 }
 
-/** One catalog entry not yet installed: its name, newest release and price, with the install button. */
+/** One official catalog entry not yet installed: its name, newest release and price, with the install button. */
 export function CatalogCard({ item, busy, onInstall }: { item: CatalogAddonV2; busy: boolean; onInstall(): void }) {
   const newest = item.releases[0];
   return (
@@ -73,9 +116,80 @@ export function CatalogCard({ item, busy, onInstall }: { item: CatalogAddonV2; b
   );
 }
 
-/** One installed add-on: its state, the enable/notice/uninstall actions and what its install left to report. */
-export function InstalledAddonCard({ addon: a, busy, onToggle, onNotice, onUninstall }: {
-  addon: AddonSummary; busy: boolean; onToggle(): void; onNotice(): void; onUninstall(): void;
+/** One free community store entry from the GitHub-based registry. */
+export function CommunityCatalogCard({ item, busy, onRequestInstall }: { item: CommunityAddonV3; busy: boolean; onRequestInstall(): void }) {
+  const newest = item.releases[0];
+  return (
+    <div className="addon-card addon-card--catalog" data-testid={`community-item-${item.id}`}>
+      <div className="addon-card-top">
+        <div className="addon-card-title">
+          <strong>{item.name}</strong>
+          <span className="settings-note">{newest === undefined ? '—' : `v${newest.version}`}</span>
+          <span className="settings-note">by {item.publisher}</span>
+          <span className="settings-badge settings-badge--ok">Community · Free</span>
+        </div>
+        <button type="button" className="btn btn-primary" disabled={busy} onClick={onRequestInstall}>
+          {busy ? 'Installing…' : 'Install'}
+        </button>
+      </div>
+      <p className="settings-note">{item.description}</p>
+      <div className="addon-card-meta">
+        <span>{item.categories.map(c => CATEGORY_LABEL[c] ?? c).join(' · ')}</span>
+        {item.capabilities.length > 0 && <span>{item.capabilities.join(' · ')}</span>}
+        {item.tags.length > 0 && <span>#{item.tags.join(' #')}</span>}
+      </div>
+    </div>
+  );
+}
+
+/** Explicit permissions & outbound-hosts review modal shown before installing a community add-on. */
+export function PermissionConsentDialog({
+  item, busy, onConfirm, onCancel,
+}: { item: CommunityAddonV3; busy: boolean; onConfirm(): void; onCancel(): void }) {
+  const newest = item.releases[0];
+  return (
+    <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget && !busy) onCancel(); }}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={`Install ${item.name}`} data-testid="community-permission-dialog">
+        <div className="modal-head">
+          <h2>Install {item.name} {newest ? `v${newest.version}` : ''}</h2>
+        </div>
+        <div style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <p className="settings-note">
+            Published by <strong>{item.publisher}</strong> via GitHub ({item.repo}). Community add-ons are created by third-party authors and are not verified by Chartwizard — installing and running them is your own responsibility. They run isolated from your account token and official licences.
+          </p>
+          <div>
+            <strong style={{ fontSize: 12 }}>Requested permissions</strong>
+            {item.permissions.length === 0 ? (
+              <p className="settings-note">No special host permissions requested (pure declarative / sandboxed compute).</p>
+            ) : (
+              <ul style={{ margin: '6px 0 0', paddingLeft: 18, fontSize: 12 }}>
+                {item.permissions.map(p => (
+                  <li key={p}>{PERMISSION_LABEL[p] ?? p} (<code>{p}</code>)</li>
+                ))}
+              </ul>
+            )}
+          </div>
+          {item.allowedHosts && item.allowedHosts.length > 0 && (
+            <div>
+              <strong style={{ fontSize: 12 }}>Allowed network hosts</strong>
+              <p className="settings-note"><code>{item.allowedHosts.join(', ')}</code></p>
+            </div>
+          )}
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 8 }}>
+            <button type="button" disabled={busy} onClick={onCancel}>Cancel</button>
+            <button type="button" className="btn btn-primary" disabled={busy} onClick={onConfirm}>
+              {busy ? 'Installing…' : 'Allow & Install'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** One installed add-on: its state, trust badge, enable/notice/reload/uninstall actions and install note. */
+export function InstalledAddonCard({ addon: a, busy, onToggle, onNotice, onReload, onUninstall }: {
+  addon: AddonSummary; busy: boolean; onToggle(): void; onNotice(): void; onReload?(): void; onUninstall(): void;
 }) {
   const { manifest } = a;
   const badge = manifest.legalNotice ? CLASSIFICATION_LABEL[manifest.legalNotice.classification] : manifest.tier;
@@ -87,6 +201,11 @@ export function InstalledAddonCard({ addon: a, busy, onToggle, onNotice, onUnins
           <span className="settings-note">v{manifest.version}</span>
           <span className={stateBadgeClass(a.state)}>{stateLabel(a.state)}</span>
           <span className="settings-badge settings-badge--muted">{badge}</span>
+          {a.external && a.trustLevel && (
+            <span className="settings-badge settings-badge--muted" data-testid="addon-trust-badge">
+              {TRUST_LABEL[a.trustLevel]}
+            </span>
+          )}
         </div>
         <div className="addon-card-actions">
           <button type="button" disabled={busy} onClick={onToggle}>
@@ -95,6 +214,11 @@ export function InstalledAddonCard({ addon: a, busy, onToggle, onNotice, onUnins
           {manifest.legalNotice && (
             <button type="button" className="link-button" disabled={busy} onClick={onNotice}>
               {a.noticeAccepted ? 'Notice' : 'Accept notice'}
+            </button>
+          )}
+          {a.external && onReload && (
+            <button type="button" disabled={busy} onClick={onReload} title="Hot-reload this add-on without restarting">
+              Reload
             </button>
           )}
           {a.external && (
@@ -121,8 +245,14 @@ export function AddonsSection({ status, syncTick = 0 }: { status?: AppStatus | n
   const [addons, setAddons] = useState<AddonSummary[] | null>(null);
   const [catalog, setCatalog] = useState<CatalogV2 | null>(null);
   const [catalogLoaded, setCatalogLoaded] = useState(false);
+  const [communityCatalog, setCommunityCatalog] = useState<CommunityCatalogV3 | null>(null);
+  const [communityLoaded, setCommunityLoaded] = useState(false);
+  const [storeQuery, setStoreQuery] = useState('');
+  const [storeCategory, setStoreCategory] = useState<AddonCategory | null>(null);
+  const [consentItem, setConsentItem] = useState<CommunityAddonV3 | null>(null);
   const [autoUpdate, setAutoUpdate] = useState<boolean | null>(null);
   const [autoUpdateBusy, setAutoUpdateBusy] = useState(false);
+  const [githubSpec, setGithubSpec] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -149,30 +279,46 @@ export function AddonsSection({ status, syncTick = 0 }: { status?: AppStatus | n
           setCatalog(items);
           setCatalogLoaded(true);
         },
-        () => {
-          // Silent on automatic mount load so offline users do not see an unsolicited error.
+        () => {},
+      );
+    }
+    if (typeof api.fetchCommunityCatalog === 'function') {
+      api.fetchCommunityCatalog().then(
+        items => {
+          if (!live) return;
+          setCommunityCatalog(items);
+          setCommunityLoaded(true);
         },
+        () => {},
       );
     }
     return () => { live = false; };
   }, [syncKey]);
 
   useEffect(() => {
-    if (typeof api.getAddonAutoUpdate !== 'function') return;
     let live = true;
-    api.getAddonAutoUpdate().then(
-      on => { if (live) setAutoUpdate(on); },
-      () => {
-        // Silent like the catalog read: a failed load leaves the switch off the page.
-      },
-    );
+    if (typeof api.getAddonAutoUpdate === 'function') {
+      api.getAddonAutoUpdate().then(on => { if (live) setAutoUpdate(on); }, () => {});
+    }
     return () => { live = false; };
   }, []);
 
-  if (addons === null) return null;
+  const installedIds = useMemo(() => new Set((addons ?? []).map(a => a.manifest.id)), [addons]);
+  const availableCatalog = useMemo(
+    () => (catalog?.addons ?? []).filter(c => !installedIds.has(c.id)),
+    [catalog, installedIds],
+  );
+  const filteredCommunity = useMemo(() => {
+    const q = storeQuery.trim().toLowerCase();
+    return (communityCatalog?.addons ?? []).filter(item => {
+      if (installedIds.has(item.id)) return false;
+      if (storeCategory !== null && !item.categories.includes(storeCategory)) return false;
+      if (q === '') return true;
+      return [item.name, item.id, item.publisher, item.description, ...item.tags].some(s => s.toLowerCase().includes(q));
+    });
+  }, [communityCatalog, installedIds, storeCategory, storeQuery]);
 
-  const installedIds = new Set(addons.map(a => a.manifest.id));
-  const availableCatalog = (catalog?.addons ?? []).filter(c => !installedIds.has(c.id));
+  if (addons === null) return null;
 
   function updateOne(updated: AddonSummary) {
     setAddons(prev => {
@@ -233,6 +379,20 @@ export function AddonsSection({ status, syncTick = 0 }: { status?: AppStatus | n
     }
   }
 
+  async function browseCommunity() {
+    if (typeof api.fetchCommunityCatalog !== 'function') return;
+    setBusyId('__community__');
+    setError(null);
+    try {
+      setCommunityCatalog(await api.fetchCommunityCatalog());
+      setCommunityLoaded(true);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   async function install(item: CatalogAddonV2) {
     setBusyId(item.id);
     setError(null);
@@ -245,6 +405,73 @@ export function AddonsSection({ status, syncTick = 0 }: { status?: AppStatus | n
           ? `Installed ${installed.manifest.name} v${installed.manifest.version} — ready to use.`
           : `Installed ${installed.manifest.name} v${installed.manifest.version} (${installed.state}).`,
       );
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function installCommunity(item: CommunityAddonV3) {
+    setBusyId(item.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const installed = await api.installCommunityAddon(item.id);
+      updateOne(installed);
+      setConsentItem(null);
+      setNotice(`Installed community add-on ${installed.manifest.name} v${installed.manifest.version}.`);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function installLocal() {
+    if (typeof api.installLocalAddon !== 'function') return;
+    setBusyId('__local__');
+    setError(null);
+    setNotice(null);
+    try {
+      const installed = await api.installLocalAddon();
+      if (installed) {
+        updateOne(installed);
+        setNotice(`Loaded local add-on ${installed.manifest.name} v${installed.manifest.version}.`);
+      }
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function installFromGitHub() {
+    if (typeof api.installGitHubAddon !== 'function' || !githubSpec.trim()) return;
+    setBusyId('__github__');
+    setError(null);
+    setNotice(null);
+    try {
+      const installed = await api.installGitHubAddon(githubSpec.trim());
+      updateOne(installed);
+      setGithubSpec('');
+      setNotice(`Installed ${installed.manifest.name} v${installed.manifest.version} from GitHub.`);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function reload(a: AddonSummary) {
+    if (typeof api.reloadAddon !== 'function') return;
+    setBusyId(a.manifest.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const reloaded = await api.reloadAddon(a.manifest.id);
+      updateOne(reloaded);
+      setNotice(`Reloaded ${reloaded.manifest.name} v${reloaded.manifest.version}.`);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -267,14 +494,16 @@ export function AddonsSection({ status, syncTick = 0 }: { status?: AppStatus | n
     }
   }
 
+  const showCommunity = flavor !== 'arthara';
+
   return (
     <section className="settings-section" data-testid="addons-section">
       <div className="settings-section-head">
-        <h2>Add-ons & Marketplace</h2>
+        <h2>Add-ons & Community Store</h2>
         {flavor !== null && <span className="settings-badge settings-badge--accent">{FLAVOR_LABEL[flavor]}</span>}
       </div>
       <p className="settings-note">
-        Install paid research add-ons or manage data providers registered in this build. Community scrapers run strictly on this PC.
+        Install official add-ons or free community extensions (indicators, pattern detectors, themes, panels, screener presets, MCP tools) from the Community Store.
       </p>
 
       {typeof api.getAddonAutoUpdate === 'function' && autoUpdate !== null && (
@@ -287,13 +516,13 @@ export function AddonsSection({ status, syncTick = 0 }: { status?: AppStatus | n
       {typeof api.fetchAddonCatalog === 'function' && (
         <div className="addon-subsection" data-testid="addon-catalog">
           <div className="addon-subsection-head">
-            <h3>Available in Catalog</h3>
+            <h3>Official Catalog</h3>
             <button type="button" disabled={busyId === '__catalog__'} onClick={() => void browseCatalog()}>
               {busyId === '__catalog__' ? 'Checking…' : catalogLoaded ? 'Refresh catalog' : 'Browse official catalog'}
             </button>
           </div>
           {catalogLoaded && availableCatalog.length === 0 && (
-            <p className="settings-note">All catalog add-ons are already installed in this build.</p>
+            <p className="settings-note">All official catalog add-ons are already installed in this build.</p>
           )}
           {availableCatalog.length > 0 && (
             <div className="addon-grid">
@@ -302,6 +531,85 @@ export function AddonsSection({ status, syncTick = 0 }: { status?: AppStatus | n
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {showCommunity && typeof api.fetchCommunityCatalog === 'function' && (
+        <div className="addon-subsection" data-testid="community-store">
+          <div className="addon-subsection-head">
+            <h3>Community Store</h3>
+            <button type="button" disabled={busyId === '__community__'} onClick={() => void browseCommunity()}>
+              {busyId === '__community__' ? 'Refreshing…' : communityLoaded ? 'Refresh store' : 'Browse community store'}
+            </button>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, margin: '8px 0' }}>
+            <input
+              type="search"
+              placeholder="Search indicators, patterns, themes, panels, MCP…"
+              value={storeQuery}
+              onChange={e => setStoreQuery(e.target.value)}
+              style={{ flex: '1 1 220px', minWidth: 180 }}
+              data-testid="community-store-search"
+            />
+            <button type="button" aria-pressed={storeCategory === null} onClick={() => setStoreCategory(null)}>All</button>
+            {ADDON_CATEGORIES.map(c => (
+              <button key={c} type="button" aria-pressed={storeCategory === c} onClick={() => setStoreCategory(c)}>
+                {CATEGORY_LABEL[c]}
+              </button>
+            ))}
+          </div>
+          {communityLoaded && filteredCommunity.length === 0 && (
+            <p className="settings-note">No matching community add-ons found.</p>
+          )}
+          {filteredCommunity.length > 0 && (
+            <div className="addon-grid">
+              {filteredCommunity.map(item => (
+                <CommunityCatalogCard
+                  key={item.id}
+                  item={item}
+                  busy={busyId === item.id}
+                  onRequestInstall={() => setConsentItem(item)}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {showCommunity && (
+        <div className="addon-subsection" data-testid="addon-self-install">
+          <div className="addon-subsection-head">
+            <h3>Add Your Own (GitHub or Local Folder)</h3>
+          </div>
+          <p className="settings-note">
+            Install any community add-on directly from GitHub or your computer — no verification required. Third-party add-ons are installed at your own responsibility.
+          </p>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8, alignItems: 'center' }}>
+            {typeof api.installLocalAddon === 'function' && (
+              <button type="button" disabled={busyId === '__local__'} onClick={() => void installLocal()}>
+                {busyId === '__local__' ? 'Loading…' : 'Install from Local Folder…'}
+              </button>
+            )}
+            {typeof api.installGitHubAddon === 'function' && (
+              <>
+                <input
+                  type="text"
+                  placeholder="owner/repo or owner/repo@v1.0.0"
+                  value={githubSpec}
+                  onChange={e => setGithubSpec(e.target.value)}
+                  style={{ flex: '1 1 220px' }}
+                  data-testid="github-install-input"
+                />
+                <button
+                  type="button"
+                  disabled={busyId === '__github__' || githubSpec.trim() === ''}
+                  onClick={() => void installFromGitHub()}
+                >
+                  {busyId === '__github__' ? 'Installing…' : 'Install from GitHub'}
+                </button>
+              </>
+            )}
+          </div>
         </div>
       )}
 
@@ -314,8 +622,15 @@ export function AddonsSection({ status, syncTick = 0 }: { status?: AppStatus | n
             {addons.map(a => {
               const busy = busyId === a.manifest.id;
               return (
-                <InstalledAddonCard key={a.manifest.id} addon={a} busy={busy}
-                  onToggle={() => void toggleEnabled(a)} onNotice={() => setAsking(a)} onUninstall={() => void uninstall(a)} />
+                <InstalledAddonCard
+                  key={a.manifest.id}
+                  addon={a}
+                  busy={busy}
+                  onToggle={() => void toggleEnabled(a)}
+                  onNotice={() => setAsking(a)}
+                  onReload={a.external && typeof api.reloadAddon === 'function' ? () => void reload(a) : undefined}
+                  onUninstall={() => void uninstall(a)}
+                />
               );
             })}
           </div>
@@ -328,6 +643,15 @@ export function AddonsSection({ status, syncTick = 0 }: { status?: AppStatus | n
           paragraphs={[...asking.manifest.legalNotice.paragraphs]}
           onAgree={() => acceptNotice(asking)}
           onCancel={() => setAsking(null)}
+        />
+      )}
+
+      {consentItem !== null && (
+        <PermissionConsentDialog
+          item={consentItem}
+          busy={busyId === consentItem.id}
+          onConfirm={() => void installCommunity(consentItem)}
+          onCancel={() => setConsentItem(null)}
         />
       )}
     </section>

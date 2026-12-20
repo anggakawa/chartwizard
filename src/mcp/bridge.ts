@@ -8,7 +8,10 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { parseArgs, TOOLS, type ToolName } from './tools';
-import { lineReader, MESSAGES, pipeAddress, PROTOCOL, tokenFile, writeLine, type Hello, type WireRequest, type WireResult } from './wire';
+import {
+  LIST_DYNAMIC_TOOLS_WIRE, lineReader, MESSAGES, pipeAddress, PROTOCOL, tokenFile, writeLine,
+  type DynamicToolDef, type Hello, type WireRequest, type WireResult,
+} from './wire';
 
 /** What the bridge needs: the app's user-data folder (where the pipe and token are) and its own version. */
 export type BridgeDeps = { userData: string; version: string };
@@ -107,7 +110,7 @@ export function createBridge(d: BridgeDeps): Server {
     return connecting;
   }
 
-  async function forward(tool: ToolName, args: unknown): Promise<WireResult> {
+  async function forward(tool: ToolName | string, args: unknown): Promise<WireResult> {
     const conn = await ready();
     const id = ++nextId;
     return new Promise<WireResult>((resolve, reject) => {
@@ -119,21 +122,44 @@ export function createBridge(d: BridgeDeps): Server {
 
   const toolError = (text: string): CallToolResult => ({ isError: true, content: [{ type: 'text', text }] });
 
-  server.setRequestHandler(ListToolsRequestSchema, () => ({
-    tools: TOOLS.map(t => {
+  async function fetchDynamicTools(): Promise<DynamicToolDef[]> {
+    try {
+      const res = await forward(LIST_DYNAMIC_TOOLS_WIRE, {});
+      const parsed = JSON.parse(res.text) as unknown;
+      return Array.isArray(parsed) ? (parsed as DynamicToolDef[]) : [];
+    } catch {
+      // App is closed or MCP pipe is off: still return all 20 built-in tools cleanly.
+      return [];
+    }
+  }
+
+  server.setRequestHandler(ListToolsRequestSchema, async () => {
+    const builtin = TOOLS.map(t => {
       // `io: 'input'` so a defaulted field is optional: the agent may leave it out.
       const { $schema: _unused, ...inputSchema } = z.toJSONSchema(t.input, { io: 'input' });
       return { name: t.name, description: t.description, inputSchema: { ...inputSchema, type: 'object' as const }, annotations: { readOnlyHint: true } };
-    }),
-  }));
+    });
+    const dynamic = (await fetchDynamicTools()).map(t => ({
+      name: t.name,
+      description: t.description,
+      inputSchema: { type: 'object' as const, ...t.inputSchema },
+      annotations: { readOnlyHint: t.readOnly !== false },
+    }));
+    return { tools: [...builtin, ...dynamic] };
+  });
 
   server.setRequestHandler(CallToolRequestSchema, async (req): Promise<CallToolResult> => {
-    const tool = TOOLS.find(t => t.name === req.params.name)?.name;
-    if (!tool) return toolError(`Unknown tool ${req.params.name}.`);
-    const parsed = parseArgs(tool, req.params.arguments);
-    if (!parsed.ok) return toolError(parsed.message);
+    const builtin = TOOLS.find(t => t.name === req.params.name)?.name;
+    let args: unknown = req.params.arguments ?? {};
+    if (builtin) {
+      const parsed = parseArgs(builtin, req.params.arguments);
+      if (!parsed.ok) return toolError(parsed.message);
+      args = parsed.value;
+    } else if (!/^[a-z0-9_]+__[a-z][a-z0-9_]{1,47}$/i.test(req.params.name)) {
+      return toolError(`Unknown tool ${req.params.name}.`);
+    }
     try {
-      const result = await forward(tool, parsed.value);
+      const result = await forward(builtin ?? req.params.name, args);
       return {
         content: result.png === undefined
           ? [{ type: 'text', text: result.text }]

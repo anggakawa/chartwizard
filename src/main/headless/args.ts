@@ -11,7 +11,11 @@ export type HeadlessCommand =
   | { cmd: 'arthara-key'; acceptNotice: boolean }
   | { cmd: 'invezgo-key'; acceptNotice: boolean } | { cmd: 'extra-source'; source: string }
   | { cmd: 'mcp'; on: boolean } | { cmd: 'sign-out' } | { cmd: 'arthara-link' }
-  | { cmd: 'login' } | { cmd: 'logout' } | { cmd: 'whoami' } | { cmd: 'addons' };
+  | { cmd: 'login' } | { cmd: 'logout' } | { cmd: 'whoami' } | { cmd: 'addons' }
+  | { cmd: 'addon-search'; query?: string }
+  | { cmd: 'addon-install'; target: string }
+  | { cmd: 'addon-uninstall'; id: string }
+  | { cmd: 'addon-reload'; id: string };
 
 export type RunMode =
   | { kind: 'desktop' } | { kind: 'service' }
@@ -37,6 +41,10 @@ export const HEADLESS_USAGE = [
   '  whoami                          show the signed-in Chartwizard account and active add-on entitlements',
   '  logout                          sign out of your Chartwizard account on this machine',
   '  addons                          list installed/bundled add-ons, capabilities and status',
+  '  addon-search [query]            search the GitHub-based community add-on catalog',
+  '  addon-install <target>          install an add-on (<id>, git:owner/repo[@tag], or local:/path)',
+  '  addon-uninstall <id>            uninstall an external add-on',
+  '  addon-reload <id>               hot-reload an installed external add-on',
 ].join('\n');
 
 const ACCEPT_NOTICE = '--accept-notice';
@@ -89,6 +97,14 @@ export function parseRunMode(argv: readonly string[]): RunMode {
       return args.length === 1 && isExtraSource(args[0]) ? command({ cmd: 'extra-source', source: args[0] }) : usage('extra-source needs arthara, invezgo or artharaAddon');
     case 'mcp':
       return args.length === 1 && (args[0] === 'on' || args[0] === 'off') ? command({ cmd: 'mcp', on: args[0] === 'on' }) : usage('mcp needs on or off');
+    case 'addon-search':
+      return args.length <= 1 ? command({ cmd: 'addon-search', ...(args[0] ? { query: args[0] } : {}) }) : usage('addon-search takes at most one query');
+    case 'addon-install':
+      return args.length === 1 ? command({ cmd: 'addon-install', target: args[0] }) : usage('addon-install needs an add-on id, git:owner/repo, or local:/path');
+    case 'addon-uninstall':
+      return args.length === 1 ? command({ cmd: 'addon-uninstall', id: args[0] }) : usage('addon-uninstall needs one add-on id');
+    case 'addon-reload':
+      return args.length === 1 ? command({ cmd: 'addon-reload', id: args[0] }) : usage('addon-reload needs one add-on id');
     default:
       return usage(`unknown command "${name}"`);
   }

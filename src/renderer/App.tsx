@@ -2,6 +2,8 @@ import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNod
 import type { AppStatus, TickerItem } from '../shared/ipc';
 import { isProState } from '../shared/license';
 import { api } from './api';
+import { AddonPanelHost } from './AddonPanelHost';
+import { useAddonContributions } from './addons-store';
 import { ChartTab, type OpenRequest } from './chart/ChartTab';
 import { DATA_NOTICE_TITLE, dataNoticeParagraphs } from '../shared/data-notice';
 import { DataNoticeDialog } from './DataNoticeDialog';
@@ -29,8 +31,9 @@ const RotationTab = lazy(() => import('./rotation/RotationTab').then(m => ({ def
 const BacktestTab = lazy(() => import('./backtest/BacktestTab').then(m => ({ default: m.BacktestTab })));
 const SettingsTab = lazy(() => import('./settings/SettingsTab').then(m => ({ default: m.SettingsTab })));
 
-type Tab = 'chart' | 'journal' | 'scanner' | 'screener' | 'sectors' | 'rotation' | 'backtest' | 'settings';
-const TABS: { id: Tab; label: string; icon: typeof ChartIcon; pro?: boolean }[] = [
+type BuiltinTab = 'chart' | 'journal' | 'scanner' | 'screener' | 'sectors' | 'rotation' | 'backtest' | 'settings';
+type Tab = BuiltinTab | `addon:${string}`;
+const TABS: { id: BuiltinTab; label: string; icon: typeof ChartIcon; pro?: boolean }[] = [
   { id: 'chart', label: 'Chart', icon: ChartIcon }, { id: 'journal', label: 'Journal', icon: JournalIcon },
   { id: 'scanner', label: 'Scanner', icon: ScanIcon },
   { id: 'screener', label: 'Screener', icon: FunnelIcon }, { id: 'sectors', label: 'Sectors', icon: SectorsIcon },
@@ -54,6 +57,8 @@ function AppShell() {
   const status = useShellStatus();
   const tabStatus = useTabStatus();
   const statusError = useStatusError();
+  const addonContribs = useAddonContributions();
+  const addonTabs = addonContribs.panels.filter(p => p.placement === 'tab');
   const [tickers, setTickers] = useState<TickerItem[]>([]);
   const [tickersError, setTickersError] = useState<string | null>(null);
   const [openRequest, setOpenRequest] = useState<OpenRequest | null>(null);
@@ -126,6 +131,15 @@ function AppShell() {
             <button key={t.id} type="button" role="tab" id={`tab-${t.id}`} aria-controls={`panel-${t.id}`} aria-selected={tab === t.id}
               className="tab" onClick={() => openTab(t.id)}><t.icon size={15} /><span>{t.label}</span>{t.pro && !pro && <LockIcon size={12} />}</button>
           ))}
+          {addonTabs.map(p => {
+            const tabId: Tab = `addon:${p.addonId}:${p.id}`;
+            return (
+              <button key={tabId} type="button" role="tab" id={`tab-${tabId}`} aria-controls={`panel-${tabId}`} aria-selected={tab === tabId}
+                className="tab" data-testid={`addon-tab-${p.addonId}-${p.id}`} onClick={() => openTab(tabId)}>
+                <ChartIcon size={15} /><span>{p.title}</span>
+              </button>
+            );
+          })}
         </nav>
         <div className="header-right">
           {status?.addonServes && (
@@ -190,6 +204,16 @@ function AppShell() {
               </WithLiveStatus>
             )}
           </section>
+          {addonTabs.map(p => {
+            const tabId: Tab = `addon:${p.addonId}:${p.id}`;
+            return (
+              <section key={tabId} className="tab-panel" role="tabpanel" id={`panel-${tabId}`} aria-labelledby={`tab-${tabId}`} hidden={tab !== tabId}>
+                {visited.has(tabId) && (
+                  <AddonPanelHost addonId={p.addonId} panelId={p.id} onOpenTicker={(code, tf) => openFromScanner({ code, tf: tf ?? 'D' })} />
+                )}
+              </section>
+            );
+          })}
         </Suspense>
       </main>
       <StatusBar status={status} />

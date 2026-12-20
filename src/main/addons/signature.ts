@@ -2,7 +2,7 @@
 // Uses only `node:crypto` so both the Electron main process and the platform server share it.
 import { createHash, createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
 import type { AddonManifest, AddonSignature } from '../../shared/addon-sdk';
-import { canonicalJson, isSafePackagePath, type CatalogV2, type PackageV2 } from '../../shared/addon-registry-v2';
+import { canonicalJson, isSafePackagePath, type CatalogV2, type CommunityCatalogV3, type PackageV2 } from '../../shared/addon-registry-v2';
 import type { EntitlementClaimsV2, AddonEntitlementClaim } from '../../shared/entitlements';
 import type { Signer, TrustedKeys } from '../license/token';
 import { verifyToken as verifyLegacyV1Token } from '../license/token';
@@ -113,6 +113,59 @@ export function verifyCatalog(doc: unknown, trusted: TrustedKeys, nowSec: number
     const { sig: _sig, ...unsigned } = raw;
     const ok = verify(null, Buffer.from(canonicalJson(unsigned)), createPublicKey(trusted[raw.kid]), Buffer.from(raw.sig, 'base64url'));
     return ok ? (raw as unknown as CatalogV2) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Signs a v3 GitHub-based community catalog with the dedicated community registry key. */
+export function signCommunityCatalog(doc: Omit<CommunityCatalogV3, 'kid' | 'sig'>, signer: Signer): CommunityCatalogV3 {
+  const signed = { ...doc, kid: signer.kid };
+  const sig = sign(null, Buffer.from(canonicalJson(signed)), createPrivateKey(signer.privateKeyPem)).toString('base64url');
+  return { ...signed, sig };
+}
+
+/**
+ * Parses a v3 GitHub-based community catalog. When `trusted` contains keys, enforces Ed25519 signature and expiry via
+ * `verifyCommunityCatalog`; when `trusted` is empty/omitted (open self-serve community mode), validates the JSON shape
+ * directly without requiring verification.
+ */
+export function parseCommunityCatalog(doc: unknown, trusted?: TrustedKeys, nowSec?: number): CommunityCatalogV3 | null {
+  if (trusted && Object.keys(trusted).length > 0) {
+    return verifyCommunityCatalog(doc, trusted, nowSec ?? Math.floor(Date.now() / 1000));
+  }
+  if (typeof doc !== 'object' || doc === null || Array.isArray(doc)) return null;
+  const raw = doc as Record<string, unknown>;
+  if (raw.schema !== 3 || !Array.isArray(raw.addons)) return null;
+  const revoked = Array.isArray(raw.revoked) ? raw.revoked : [];
+  return {
+    schema: 3,
+    addons: raw.addons as CommunityCatalogV3['addons'],
+    revoked: revoked as CommunityCatalogV3['revoked'],
+    ...(isNum(raw.issuedAt) ? { issuedAt: raw.issuedAt } : {}),
+    ...(isNum(raw.expiresAt) ? { expiresAt: raw.expiresAt } : {}),
+    ...(typeof raw.kid === 'string' ? { kid: raw.kid } : {}),
+    ...(typeof raw.sig === 'string' ? { sig: raw.sig } : {}),
+  };
+}
+
+/**
+ * Verifies a v3 community catalog against trusted community registry keys and expiry. Never accepts official/licence
+ * keys unless explicitly passed in `trusted`. Returns null on bad shape, bad signature, unknown kid, or expiry.
+ */
+export function verifyCommunityCatalog(doc: unknown, trusted: TrustedKeys, nowSec: number): CommunityCatalogV3 | null {
+  try {
+    if (typeof doc !== 'object' || doc === null || Array.isArray(doc)) return null;
+    const raw = doc as Record<string, unknown>;
+    if (raw.schema !== 3) return null;
+    if (!Array.isArray(raw.addons) || !Array.isArray(raw.revoked)) return null;
+    if (typeof raw.kid !== 'string' || typeof raw.sig !== 'string') return null;
+    if (!isNum(raw.issuedAt) || !isNum(raw.expiresAt)) return null;
+    if (nowSec > raw.expiresAt) return null;
+    if (!Object.hasOwn(trusted, raw.kid)) return null;
+    const { sig: _sig, ...unsigned } = raw;
+    const ok = verify(null, Buffer.from(canonicalJson(unsigned)), createPublicKey(trusted[raw.kid]), Buffer.from(raw.sig, 'base64url'));
+    return ok ? (raw as unknown as CommunityCatalogV3) : null;
   } catch {
     return null;
   }

@@ -1,23 +1,28 @@
 // External add-on installer v2: verifies the registry-signed catalog, downloads a format-2 package through a short-lived
 // entitlement-checked grant, and installs it under `<installRoot>/<id>/versions/<version>/` with an atomic `current.json`
 // switch and a rollback to the previous version. Imports no `electron`.
+import { randomBytes } from 'node:crypto';
 import { existsSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import {
-  SUPPORTED_SDK_VERSIONS, type AddonId, type AddonManifest, type AddonSummary, type BuildFlavor,
+  ADDON_IDS, isReservedAddonId, SUPPORTED_SDK_VERSIONS, type AddonId, type AddonManifest, type AddonSummary, type BuildFlavor,
 } from '../../shared/addon-sdk';
 import {
-  MAX_PACKAGE_BYTES, compareVersions, type CatalogV2, type DownloadGrant, type PackageV2,
+  MAX_PACKAGE_BYTES, compareVersions, isTrustedCommunityAssetUrl, isTrustedGitHubReleaseUrl,
+  type CatalogV2, type CommunityAddonV3, type CommunityCatalogV3, type CommunityReleaseV3, type DownloadGrant, type PackageV2,
 } from '../../shared/addon-registry-v2';
 import type { TrustedKeys } from '../license/token';
 import type { Log } from '../log';
 import type { FetchFn } from '../providers/types';
 import {
-  previousVersion, pruneVersions, readCurrent, safeSegment, stageVersion, switchCurrent, versionDir,
+  previousVersion, pruneVersions, readCurrent, readInstallMeta, safeSegment, stageVersion, switchCurrent, versionDir, writeInstallMeta,
+  type AddonInstallMeta,
 } from './install-layout';
 import { loadExternalAddonDir, readAddonFiles, verifyExternalAddonDir } from './loader';
 import type { AddonRegistry } from './registry';
-import { decodePackageFiles, hashBufferSha256, verifyAddonPackage, verifyCatalog } from './signature';
+import {
+  decodePackageFiles, hashBufferSha256, packageDigest, parseCommunityCatalog, verifyAddonPackage, verifyCatalog, verifyCommunityCatalog,
+} from './signature';
 
 export type AddonInstallerDeps = {
   registry: AddonRegistry;
@@ -27,6 +32,14 @@ export type AddonInstallerDeps = {
   addonKeys: TrustedKeys;
   /** The keys trusted to sign the catalog (and the package links it hands out). */
   registryKeys: TrustedKeys;
+  /** Optional GitHub Pages URL for the community catalog (`catalog.v3.json`). */
+  communityCatalogUrl?: string;
+  /** Dedicated public keys trusted to sign `CommunityCatalogV3` (kept strictly apart from `addonKeys` / `registryKeys`). */
+  communityRegistryKeys?: TrustedKeys;
+  /** Whether this build allows installing verified community add-ons from the GitHub catalog (true for community & commercial, false for arthara). */
+  allowCommunityVerified?: boolean;
+  /** Dynamic Developer Mode check (allows local folder & direct GitHub repo sideloading). */
+  isDevMode?: () => boolean;
   appVersion: string;
   flavor: BuildFlavor;
   /** `process.platform`: the grant asks for a package built for this OS. */
@@ -41,9 +54,13 @@ export type AddonInstallerDeps = {
 
 export interface AddonInstaller {
   fetchCatalog(): Promise<CatalogV2>;
+  fetchCommunityCatalog(): Promise<CommunityCatalogV3>;
   installFromRegistry(id: AddonId, version?: string): Promise<AddonSummary>;
+  installFromCommunityRegistry(id: AddonId, version?: string): Promise<AddonSummary>;
+  installFromGitHub(repoSpec: string): Promise<AddonSummary>;
   rollback(id: AddonId): Promise<AddonSummary | null>;
   installFromLocalDir(sourceDir: string): Promise<AddonSummary>;
+  reloadAddon(id: AddonId): Promise<AddonSummary>;
   uninstall(id: AddonId): Promise<void>;
 }
 
@@ -51,16 +68,22 @@ type GrantBody = Partial<DownloadGrant> & { error?: string; minAppVersion?: stri
 
 export function createAddonInstaller(d: AddonInstallerDeps): AddonInstaller {
   const base = d.platformBaseUrl.replace(/\/+$/, '');
-  const loaderOpts = {
+  const allowCommunityVerified = d.allowCommunityVerified ?? (d.flavor !== 'arthara');
+  const devModeActive = (): boolean => d.allowUnsignedCommunity || allowCommunityVerified || (d.isDevMode?.() ?? false);
+  const loaderOptsFor = (addonRoot?: string, reloadNonce?: string) => ({
     trustedKeys: d.addonKeys,
     allowUnsignedCommunity: d.allowUnsignedCommunity,
+    allowCommunityVerified,
+    installMeta: addonRoot ? readInstallMeta(addonRoot) : null,
+    ...(reloadNonce !== undefined ? { reloadNonce } : {}),
     log: d.log,
-  };
+  });
   const addonRootOf = (id: AddonId): string => join(d.installRoot, safeSegment(id));
 
   /** Loads the version directory, registers it, and treats a summary in `error` as a failed start. */
-  async function activateVersion(id: AddonId, version: string): Promise<AddonSummary> {
-    const addon = await loadExternalAddonDir(versionDir(addonRootOf(id), version), loaderOpts);
+  async function activateVersion(id: AddonId, version: string, reloadNonce?: string): Promise<AddonSummary> {
+    const addonRoot = addonRootOf(id);
+    const addon = await loadExternalAddonDir(versionDir(addonRoot, version), loaderOptsFor(addonRoot, reloadNonce));
     if (d.registry.has(id)) await d.registry.unregister(id);
     d.registry.register(addon, { external: true });
     await d.registry.reconcileEntitlements();
@@ -259,8 +282,15 @@ export function createAddonInstaller(d: AddonInstallerDeps): AddonInstaller {
       const current = readCurrent(addonRoot);
       const previous = current === pkg.manifest.version ? null : current;
       stageVersion(addonRoot, pkg.manifest.version, files, pkg.manifest);
+      const meta: AddonInstallMeta = {
+        trustLevel: 'official',
+        installSource: 'official',
+        grantedPermissions: [...pkg.manifest.permissions],
+        installedAt: d.now(),
+      };
+      writeInstallMeta(addonRoot, meta);
       try {
-        verifyExternalAddonDir(versionDir(addonRoot, pkg.manifest.version), loaderOpts);
+        verifyExternalAddonDir(versionDir(addonRoot, pkg.manifest.version), loaderOptsFor(addonRoot));
       } catch (e) {
         pruneVersions(addonRoot);
         throw e;
@@ -273,11 +303,208 @@ export function createAddonInstaller(d: AddonInstallerDeps): AddonInstaller {
       } catch (cause) {
         d.log?.warn(`add-on "${id}" ${pkg.manifest.version} failed to start; switching back to ${String(previous)}`, cause);
         await keepPrevious(addonRoot, id, previous);
-        // Pro Research is the only add-on installed from the registry: the Settings card reads this message as is.
+        const label = id === ADDON_IDS.proResearch ? 'Pro Research' : pkg.manifest.name;
         throw new Error(previous === null
-          ? `Pro Research ${pkg.manifest.version} failed to start`
-          : `Pro Research ${pkg.manifest.version} failed to start; kept ${previous}`);
+          ? `${label} ${pkg.manifest.version} failed to start`
+          : `${label} ${pkg.manifest.version} failed to start; kept ${previous}`);
       }
+    },
+
+    async fetchCommunityCatalog() {
+      if (!allowCommunityVerified) {
+        throw new Error('Community add-on catalog is disabled in this build flavor.');
+      }
+      if (!d.communityCatalogUrl) {
+        throw new Error('Community add-on catalog URL is not configured.');
+      }
+      const keys = d.communityRegistryKeys ?? {};
+      let res: Response;
+      try {
+        res = await d.fetch(d.communityCatalogUrl, { headers: { accept: 'application/json' } });
+      } catch {
+        throw new Error('Could not reach the community add-on catalog. Check your connection and try again.');
+      }
+      if (!res.ok) throw new Error(`Community add-on catalog request failed (${res.status})`);
+      const body = (await res.json().catch(() => null)) as unknown;
+      const now = d.now();
+      const catalog = parseCommunityCatalog(body, keys, now);
+      if (catalog !== null) return catalog;
+      const expiresAt = (body as { expiresAt?: unknown } | null)?.expiresAt;
+      if (Object.keys(keys).length > 0 && typeof expiresAt === 'number' && expiresAt < now && verifyCommunityCatalog(body, keys, 0) !== null) {
+        throw new Error('Community add-on catalog has expired');
+      }
+      throw new Error(Object.keys(keys).length > 0 ? 'Community add-on catalog signature is not valid' : 'Community add-on catalog is unreadable');
+    },
+
+    async installFromCommunityRegistry(id, version) {
+      if (!allowCommunityVerified) {
+        throw new Error('Community add-ons are disabled in this build flavor.');
+      }
+      if (isReservedAddonId(id)) {
+        throw new Error(`Add-on "${id}" uses a reserved Chartwizard id and cannot come from the community store.`);
+      }
+      const catalog = await this.fetchCommunityCatalog();
+      const listing: CommunityAddonV3 | undefined = catalog.addons.find(a => a.id === id);
+      if (!listing) throw new Error(`Community add-on "${id}" was not found in the catalog.`);
+      const revoked = new Set((catalog.revoked ?? []).filter(r => r.id === id).map(r => r.version));
+      const pickRelease = (): CommunityReleaseV3 | undefined => {
+        if (version !== undefined) {
+          if (revoked.has(version)) throw new Error('That version was withdrawn.');
+          return listing.releases.find(r => r.version === version);
+        }
+        return listing.releases
+          .filter(r => !revoked.has(r.version)
+            && SUPPORTED_SDK_VERSIONS.includes(r.sdkVersion)
+            && compareVersions(r.minAppVersion, d.appVersion) <= 0)
+          .slice()
+          .sort((a, b) => compareVersions(b.version, a.version))[0];
+      };
+      const rel = pickRelease();
+      if (!rel) throw new Error(`No compatible release of "${id}" is available for Chartwizard ${d.appVersion}.`);
+      if (!isTrustedCommunityAssetUrl(rel.assetUrl, d.communityCatalogUrl)) {
+        throw new Error(`Community add-on "${id}" has an untrusted download URL.`);
+      }
+      if (rel.size !== undefined && rel.size > MAX_PACKAGE_BYTES) throw new Error('Add-on package is too large');
+
+      let bytes: Buffer;
+      if (rel.sha256 && rel.size !== undefined) {
+        const grant: DownloadGrant = {
+          id,
+          version: rel.version,
+          url: rel.assetUrl,
+          sha256: rel.sha256,
+          size: rel.size,
+          expiresAt: catalog.expiresAt ?? 0,
+        };
+        bytes = await downloadPackage(grant);
+      } else {
+        let res: Response;
+        try {
+          res = await d.fetch(rel.assetUrl, { headers: { accept: 'application/json' } });
+        } catch {
+          throw new Error('Could not download the community add-on package. Check your connection and try again.');
+        }
+        if (!res.ok) throw new Error(`Downloading community add-on package failed (${res.status}).`);
+        bytes = Buffer.from(await res.arrayBuffer());
+        if (bytes.byteLength > MAX_PACKAGE_BYTES) throw new Error('Add-on package is too large');
+        if (rel.sha256 && hashBufferSha256(bytes) !== rel.sha256.toLowerCase()) {
+          throw new Error(`Add-on package "${id}" SHA-256 does not match the catalog`);
+        }
+      }
+      const pkg = parsePackage(bytes, id, {
+        id,
+        version: rel.version,
+        url: rel.assetUrl,
+        sha256: rel.sha256 ?? hashBufferSha256(bytes),
+        size: bytes.byteLength,
+        expiresAt: catalog.expiresAt ?? 0,
+      });
+      if (pkg.manifest.tier !== 'community' || pkg.manifest.entitlementId !== undefined || isReservedAddonId(pkg.manifest.id)) {
+        throw new Error(`Community package "${id}" declares an invalid tier, entitlement, or reserved id.`);
+      }
+      assertInstallable(pkg.manifest, id);
+      const files = decodePackageFiles(pkg);
+      const digest = packageDigest(files);
+
+      const addonRoot = addonRootOf(id);
+      const current = readCurrent(addonRoot);
+      const previous = current === pkg.manifest.version ? null : current;
+      stageVersion(addonRoot, pkg.manifest.version, files, pkg.manifest);
+      const meta: AddonInstallMeta = {
+        trustLevel: 'community-verified',
+        installSource: 'community-registry',
+        sourceUrl: listing.repo,
+        packageDigest: digest,
+        grantedPermissions: [...pkg.manifest.permissions],
+        installedAt: d.now(),
+      };
+      writeInstallMeta(addonRoot, meta);
+      try {
+        verifyExternalAddonDir(versionDir(addonRoot, pkg.manifest.version), loaderOptsFor(addonRoot));
+      } catch (e) {
+        pruneVersions(addonRoot);
+        throw e;
+      }
+      switchCurrent(addonRoot, pkg.manifest.version);
+      try {
+        const summary = await activateVersion(id, pkg.manifest.version);
+        pruneVersions(addonRoot);
+        return summary;
+      } catch (cause) {
+        d.log?.warn(`community add-on "${id}" ${pkg.manifest.version} failed to start; switching back to ${String(previous)}`, cause);
+        await keepPrevious(addonRoot, id, previous);
+        throw new Error(previous === null
+          ? `${pkg.manifest.name} ${pkg.manifest.version} failed to start`
+          : `${pkg.manifest.name} ${pkg.manifest.version} failed to start; kept ${previous}`);
+      }
+    },
+
+    async installFromGitHub(repoSpec) {
+      if (!devModeActive()) {
+        throw new Error('Community add-ons are disabled in this build flavor.');
+      }
+      // Accept `owner/repo`, `owner/repo@tag`, `git:github.com/owner/repo`, or `https://github.com/owner/repo`.
+      const cleaned = repoSpec.trim().replace(/^git:/, '').replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, '').replace(/\/+$/, '');
+      const [repoPart, tagPart] = cleaned.split('@');
+      const m = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/.exec(repoPart ?? '');
+      if (!m) throw new Error('Invalid GitHub repository specifier. Use "owner/repo" or "https://github.com/owner/repo".');
+      const [, owner, repo] = m;
+      const apiUrl = tagPart
+        ? `https://api.github.com/repos/${owner}/${repo}/releases/tags/${encodeURIComponent(tagPart)}`
+        : `https://api.github.com/repos/${owner}/${repo}/releases/latest`;
+      let relRes: Response;
+      try {
+        relRes = await d.fetch(apiUrl, { headers: { accept: 'application/vnd.github+json', 'user-agent': 'Chartwizard' } });
+      } catch {
+        throw new Error('Could not reach GitHub. Check your connection and try again.');
+      }
+      if (!relRes.ok) throw new Error(`GitHub release lookup failed (${relRes.status}).`);
+      const relJson = (await relRes.json().catch(() => null)) as {
+        assets?: { name?: string; browser_download_url?: string; size?: number }[];
+      } | null;
+      const asset = relJson?.assets?.find(a =>
+        typeof a.name === 'string' && a.name.endsWith('.cwaddon.json') && typeof a.browser_download_url === 'string');
+      if (!asset?.browser_download_url) {
+        throw new Error(`No .cwaddon.json package asset found on GitHub release for ${owner}/${repo}.`);
+      }
+      if (!isTrustedGitHubReleaseUrl(asset.browser_download_url)) {
+        throw new Error('GitHub release asset URL is not a trusted GitHub download link.');
+      }
+      if (typeof asset.size === 'number' && asset.size > MAX_PACKAGE_BYTES) {
+        throw new Error('Add-on package is too large');
+      }
+      let pkgRes: Response;
+      try {
+        pkgRes = await d.fetch(asset.browser_download_url, { headers: { accept: 'application/json' } });
+      } catch {
+        throw new Error('Could not download the GitHub release package.');
+      }
+      if (!pkgRes.ok) throw new Error(`Downloading GitHub release package failed (${pkgRes.status}).`);
+      const bytes = Buffer.from(await pkgRes.arrayBuffer());
+      if (bytes.byteLength > MAX_PACKAGE_BYTES) throw new Error('Add-on package is too large');
+      const raw = JSON.parse(bytes.toString('utf8')) as Partial<PackageV2>;
+      if (raw?.format !== 2 || !raw.manifest || typeof raw.manifest.id !== 'string' || typeof raw.manifest.version !== 'string') {
+        throw new Error('Downloaded GitHub asset is not a valid Format-2 Chartwizard add-on package.');
+      }
+      if (raw.manifest.tier !== 'community' || raw.manifest.entitlementId !== undefined || isReservedAddonId(raw.manifest.id)) {
+        throw new Error('Direct GitHub installs are restricted to free community add-ons with non-reserved IDs.');
+      }
+      const id = raw.manifest.id;
+      assertInstallable(raw.manifest, id);
+      const files = decodePackageFiles(raw as PackageV2);
+      const addonRoot = addonRootOf(id);
+      stageVersion(addonRoot, raw.manifest.version, files, raw.manifest);
+      writeInstallMeta(addonRoot, {
+        trustLevel: 'local-dev',
+        installSource: 'github',
+        sourceUrl: `https://github.com/${owner}/${repo}`,
+        grantedPermissions: [...raw.manifest.permissions],
+        installedAt: d.now(),
+      });
+      switchCurrent(addonRoot, raw.manifest.version);
+      const summary = await activateVersion(id, raw.manifest.version, randomBytes(4).toString('hex'));
+      pruneVersions(addonRoot);
+      return summary;
     },
 
     async rollback(id) {
@@ -295,13 +522,49 @@ export function createAddonInstaller(d: AddonInstallerDeps): AddonInstaller {
     },
 
     async installFromLocalDir(sourceDir) {
-      const { manifest } = verifyExternalAddonDir(sourceDir, loaderOpts);
+      const resolvedSrc = resolve(sourceDir);
+      const { manifest } = verifyExternalAddonDir(resolvedSrc, loaderOptsFor());
       const addonRoot = addonRootOf(manifest.id);
-      stageVersion(addonRoot, manifest.version, readAddonFiles(sourceDir, manifest.id), manifest);
+      stageVersion(addonRoot, manifest.version, readAddonFiles(resolvedSrc, manifest.id), manifest);
+      writeInstallMeta(addonRoot, {
+        trustLevel: manifest.signature ? 'official' : 'local-dev',
+        installSource: 'local',
+        sourceUrl: resolvedSrc,
+        grantedPermissions: [...manifest.permissions],
+        installedAt: d.now(),
+      });
       switchCurrent(addonRoot, manifest.version);
-      const summary = await activateVersion(manifest.id, manifest.version);
+      const summary = await activateVersion(manifest.id, manifest.version, randomBytes(4).toString('hex'));
       pruneVersions(addonRoot);
       return summary;
+    },
+
+    async reloadAddon(id) {
+      const addonRoot = addonRootOf(id);
+      const meta = readInstallMeta(addonRoot);
+      const nonce = randomBytes(4).toString('hex');
+      // If installed from a local dev directory that still exists, re-stage fresh files from it!
+      if (meta?.installSource === 'local' && meta.sourceUrl && existsSync(join(meta.sourceUrl, 'manifest.json'))) {
+        const { manifest } = verifyExternalAddonDir(meta.sourceUrl, loaderOptsFor());
+        if (manifest.id !== id) {
+          throw new Error(`Source folder manifest id "${manifest.id}" does not match "${id}"`);
+        }
+        stageVersion(addonRoot, manifest.version, readAddonFiles(meta.sourceUrl, manifest.id), manifest);
+        writeInstallMeta(addonRoot, {
+          ...meta,
+          grantedPermissions: [...manifest.permissions],
+          installedAt: d.now(),
+        });
+        switchCurrent(addonRoot, manifest.version);
+        const reloaded = await loadExternalAddonDir(versionDir(addonRoot, manifest.version), loaderOptsFor(addonRoot, nonce));
+        const summary = await d.registry.replaceExternal(reloaded);
+        pruneVersions(addonRoot);
+        return summary;
+      }
+      const current = readCurrent(addonRoot);
+      const targetDir = current !== null ? versionDir(addonRoot, current) : addonRoot;
+      const reloaded = await loadExternalAddonDir(targetDir, loaderOptsFor(addonRoot, nonce));
+      return d.registry.replaceExternal(reloaded);
     },
 
     async uninstall(id) {

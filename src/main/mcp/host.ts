@@ -4,7 +4,10 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { chmodSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
 import { TOOLS, type ToolName } from '../../mcp/tools';
-import { lineReader, MAX_IN_FLIGHT, PROTOCOL, pipeAddress, tokenFile, writeLine, type ErrorCode, type WireAnswer, type WireRequest, type WireResult } from '../../mcp/wire';
+import {
+  LIST_DYNAMIC_TOOLS_WIRE, lineReader, MAX_IN_FLIGHT, PROTOCOL, pipeAddress, tokenFile, writeLine,
+  type DynamicToolDef, type ErrorCode, type WireAnswer, type WireRequest, type WireResult,
+} from '../../mcp/wire';
 import type { Log } from '../log';
 import { McpError } from './errors';
 
@@ -13,8 +16,12 @@ export type McpHostDeps = {
   userData: string;
   log: Log;
   now: () => Date;
-  /** Answers one tool call; throws `McpError` for a failure with a code, anything else is reported as `internal`. */
+  /** Answers one built-in tool call; throws `McpError` for a failure with a code, anything else is reported as `internal`. */
   call: (tool: ToolName, args: unknown) => Promise<WireResult>;
+  /** Optional list of active dynamic MCP tools contributed by installed add-ons (SDK v3). */
+  listDynamicTools?: () => DynamicToolDef[];
+  /** Optional dispatcher for dynamic add-on MCP tools. */
+  callDynamicTool?: (tool: string, args: unknown) => Promise<WireResult>;
 };
 
 /** The pipe host: `open` starts listening with a fresh token, `close` drops every connection. */
@@ -70,7 +77,15 @@ export function createMcpHost(d: McpHostDeps): McpHost {
     let answer: WireAnswer;
     let outcome: string;
     try {
-      answer = { id: req.id, result: await d.call(req.tool, req.args) };
+      if (req.tool === LIST_DYNAMIC_TOOLS_WIRE) {
+        answer = { id: req.id, result: { text: JSON.stringify(d.listDynamicTools?.() ?? []) } };
+      } else if (TOOL_NAMES.has(req.tool)) {
+        answer = { id: req.id, result: await d.call(req.tool as ToolName, req.args) };
+      } else if (d.callDynamicTool) {
+        answer = { id: req.id, result: await d.callDynamicTool(req.tool, req.args) };
+      } else {
+        throw new McpError('internal', BAD_REQUEST);
+      }
       outcome = 'ok';
     } catch (e) {
       if (e instanceof McpError) {
@@ -109,11 +124,15 @@ export function createMcpHost(d: McpHostDeps): McpHost {
       }
       const id = isObject(v) ? v.id : undefined;
       if (typeof id !== 'number') return;
-      if (!isObject(v) || typeof v.tool !== 'string' || !TOOL_NAMES.has(v.tool)) return fail(id, 'internal', BAD_REQUEST);
+      const isDynamic = isObject(v) && typeof v.tool === 'string'
+        && (v.tool === LIST_DYNAMIC_TOOLS_WIRE || (d.listDynamicTools?.().some(t => t.name === v.tool) ?? false));
+      if (!isObject(v) || typeof v.tool !== 'string' || (!TOOL_NAMES.has(v.tool) && !isDynamic)) {
+        return fail(id, 'internal', BAD_REQUEST);
+      }
       if (inFlight >= MAX_IN_FLIGHT) return fail(id, 'busy', BUSY);
       used = d.now();
       inFlight++;
-      void run(socket, { id, tool: v.tool as ToolName, args: v.args }).finally(() => { inFlight--; });
+      void run(socket, { id, tool: v.tool, args: v.args }).finally(() => { inFlight--; });
     };
     socket.on('data', lineReader(onLine, () => socket.destroy()));
   }

@@ -18,7 +18,7 @@ const [[name, api]] = electron.exposeInMainWorld.mock.calls as [[string, IdxApi]
 
 it('the bridge is exposed as window.idx with every IdxApi method and nothing else', () => {
   expect(name).toBe('idx');
-  expect(Object.keys(api).sort()).toEqual([...Object.keys(INVOKE_CHANNELS), 'onBook', 'onLiveBridge', 'onPaper', 'onStatus'].sort());
+  expect(Object.keys(api).sort()).toEqual([...Object.keys(INVOKE_CHANNELS), 'onAddonsChanged', 'onBook', 'onLiveBridge', 'onPaper', 'onStatus'].sort());
 });
 it('each method invokes its own channel with the caller\'s arguments and returns the answer', async () => {
   for (const [method, channel] of Object.entries(INVOKE_CHANNELS)) {

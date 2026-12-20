@@ -30,6 +30,8 @@ export const KEYS = {
   autoUpdate: 'update.auto',
   /** 'off' when the user turned automatic add-on updates off; any other value, or none, is on. */
   addonAutoUpdate: 'addons.autoUpdate',
+  /** 'on' when Developer Mode is enabled (local folder & direct GitHub sideloading + hot-reload); off by default. */
+  addonDevMode: 'addons.devMode',
   /** 'on' when AI agents may read the app's data over MCP (Pro only to turn on); any other value, or none, is off. */
   mcpEnabled: 'mcp.enabled',
   /** 'on' when foreign flow is turned on; any other value, or none, is off. */

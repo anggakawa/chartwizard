@@ -57,8 +57,8 @@ describe('Add-on SDK manifest & legacy key compatibility', () => {
     if (!res.ok) expect(res.errors.some(e => e.includes('entitlementId'))).toBe(true);
   });
 
-  it('accepts SDK versions 1 and 2, and a semver minAppVersion only', () => {
-    expect(SUPPORTED_SDK_VERSIONS).toEqual([1, 2]);
+  it('accepts SDK versions 1, 2 and 3, and a semver minAppVersion only', () => {
+    expect(SUPPORTED_SDK_VERSIONS).toEqual([1, 2, 3]);
     const base = {
       sdkVersion: 2,
       id: 'acme.v2-pack',
@@ -77,7 +77,8 @@ describe('Add-on SDK manifest & legacy key compatibility', () => {
     expect(validateManifest({ ...base, minAppVersion: '0.10.0' }).ok).toBe(true);
     expect(validateManifest({ ...base, minAppVersion: '1.0' }).ok).toBe(false);
     expect(validateManifest({ ...base, minAppVersion: 2 }).ok).toBe(false);
-    expect(validateManifest({ ...base, sdkVersion: 3 }).ok).toBe(false);
+    expect(validateManifest({ ...base, sdkVersion: 3 }).ok).toBe(true);
+    expect(validateManifest({ ...base, sdkVersion: 4 }).ok).toBe(false);
     expect(validateManifest({ ...base, sdkVersion: 1 }).ok).toBe(true);
   });
 

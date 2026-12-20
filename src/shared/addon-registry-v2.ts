@@ -2,14 +2,14 @@
 // download grant and package format 2. Pure: no Node or Electron imports, and only types from the SDK, so `addon-sdk.ts`
 // can import `compareVersions` from here without a runtime import cycle.
 import type {
-  AddonCapabilityKind, AddonId, AddonManifest, AddonTier, BuildFlavor, LegalClassification,
+  AddonCapabilityKind, AddonCategory, AddonId, AddonManifest, AddonPermission, AddonTier, BuildFlavor, LegalClassification,
 } from './addon-sdk';
 import type { Market } from './markets';
 
 /** One published package of an add-on, as the catalog lists it. */
 export interface CatalogRelease {
   readonly version: string;
-  readonly sdkVersion: 1 | 2;
+  readonly sdkVersion: 1 | 2 | 3;
   /** The oldest app version that may install it. */
   readonly minAppVersion: string;
   readonly flavors: readonly BuildFlavor[];
@@ -62,7 +62,7 @@ export interface CatalogV2 {
 export interface DownloadGrantRequest {
   readonly version?: string;
   readonly appVersion: string;
-  readonly sdkVersion: 1 | 2;
+  readonly sdkVersion: 1 | 2 | 3;
   readonly flavor: BuildFlavor;
   readonly platform: string;
 }
@@ -100,12 +100,99 @@ export interface PackageV2 {
   readonly files: Record<string, PackageV2File>;
 }
 
+/** One release of a free community add-on hosted on GitHub Releases and indexed by `chartwizard-registry`. */
+export interface CommunityReleaseV3 {
+  readonly version: string;
+  readonly sdkVersion: 1 | 2 | 3;
+  readonly minAppVersion: string;
+  readonly tag: string;
+  /** Direct HTTPS URL to the Format-2 `.cwaddon.json` release asset on GitHub. */
+  readonly assetUrl: string;
+  /** Optional hex SHA-256 of the package bytes served by `assetUrl` (checked when provided). */
+  readonly sha256?: string;
+  readonly size?: number;
+  readonly publishedAt: number;
+  readonly channel: 'stable' | 'beta';
+}
+
+/** One free community add-on listed in the GitHub-based community store catalog. */
+export interface CommunityAddonV3 {
+  readonly id: AddonId;
+  readonly name: string;
+  readonly publisher: string;
+  readonly description: string;
+  readonly repo: string;
+  readonly homepage?: string;
+  readonly readmeUrl?: string;
+  readonly categories: readonly AddonCategory[];
+  readonly tags: readonly string[];
+  readonly capabilities: readonly AddonCapabilityKind[];
+  readonly markets: readonly Market[];
+  readonly permissions: readonly AddonPermission[];
+  readonly allowedHosts?: readonly string[];
+  readonly releases: readonly CommunityReleaseV3[];
+}
+
+/**
+ * Open GitHub-based community catalog (`catalog.v3.json`). Signing (`kid`/`sig`) is optional: by default community
+ * add-ons are self-published and installed at the user's own responsibility, while official/paid add-ons stay strictly
+ * Ed25519-signed under `CatalogV2`.
+ */
+export interface CommunityCatalogV3 {
+  readonly schema: 3;
+  readonly issuedAt?: number;
+  readonly expiresAt?: number;
+  readonly addons: readonly CommunityAddonV3[];
+  readonly revoked?: readonly RevokedRelease[];
+  readonly kid?: string;
+  readonly sig?: string;
+}
+
 /** The biggest package the app downloads, in bytes. */
 export const MAX_PACKAGE_BYTES = 20 * 1024 * 1024;
 /** How long a download link stays usable, in seconds. */
 export const GRANT_TTL_SEC = 300;
 /** How long a catalog stays usable, in seconds (7 days). */
 export const CATALOG_TTL_SEC = 7 * 24 * 3600;
+/** How long a GitHub Pages community catalog stays usable, in seconds (14 days). */
+export const COMMUNITY_CATALOG_TTL_SEC = 14 * 24 * 3600;
+
+/** True when `url` is a safe HTTPS GitHub release asset download URL. */
+export function isTrustedGitHubReleaseUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'github.com') {
+      return /^\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/releases\/download\/[^/]+\/[^/]+$/.test(parsed.pathname);
+    }
+    if (host === 'objects.githubusercontent.com' || host === 'release-assets.githubusercontent.com') {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * True when `assetUrl` is either a trusted GitHub Release asset URL OR shares the exact origin of the configured
+ * standalone Community Store catalog URL (`https:` in production, or `http://127.0.0.1` / `http://localhost` locally).
+ */
+export function isTrustedCommunityAssetUrl(assetUrl: string, catalogUrl?: string): boolean {
+  if (isTrustedGitHubReleaseUrl(assetUrl)) return true;
+  if (!catalogUrl) return false;
+  try {
+    const asset = new URL(assetUrl);
+    const cat = new URL(catalogUrl);
+    if (asset.origin !== cat.origin) return false;
+    if (asset.protocol === 'https:') return true;
+    const h = asset.hostname.toLowerCase();
+    return asset.protocol === 'http:' && (h === '127.0.0.1' || h === 'localhost' || h === '::1');
+  } catch {
+    return false;
+  }
+}
 
 const VERSION_RE = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/;
 const NUMERIC_IDENTIFIER_RE = /^\d+$/;

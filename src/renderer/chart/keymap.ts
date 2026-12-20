@@ -72,7 +72,7 @@ export function matchShortcut(e: KeyEventLike): ShortcutId | null {
   return null;
 }
 
-export type CommandGroup = 'Actions' | 'Symbols' | 'Timeframes' | 'Chart Type' | 'Indicators' | 'Drawing Tools';
+export type CommandGroup = 'Actions' | 'Add-ons' | 'Symbols' | 'Timeframes' | 'Chart Type' | 'Indicators' | 'Drawing Tools';
 
 export type CommandItem = {
   id: string;

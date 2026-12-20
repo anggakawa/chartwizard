@@ -1,6 +1,6 @@
 import type { CryptoVenue } from './crypto-live';
-import type { AddonCapabilityKind, AddonId, AddonSummary, BuildFlavor, CapabilityBindings } from './addon-sdk';
-import type { CatalogV2 } from './addon-registry-v2';
+import type { ActiveAddonContributions, AddonCapabilityKind, AddonId, AddonIndicatorOutputData, AddonSummary, BuildFlavor, CapabilityBindings } from './addon-sdk';
+import type { CatalogV2, CommunityCatalogV3 } from './addon-registry-v2';
 import type { AccountView, PaymentOrderView } from './entitlements';
 import type { ExtraSource, InvezgoAttempt, InvezgoSettings, InvezgoView } from './invezgo';
 import type { BookReading, ChartBook } from './book-pressure';
@@ -401,6 +401,17 @@ export interface IdxApi {
   /** Whether the app installs add-on updates by itself; on unless the user turned it off. */
   getAddonAutoUpdate(): Promise<boolean>;
   setAddonAutoUpdate(on: boolean): Promise<boolean>;
+  /** SDK v3 Community Store, Developer Mode, live contributions, sandboxed indicators & panels. */
+  getAddonContributions(): Promise<ActiveAddonContributions>;
+  computeAddonIndicator(addonId: AddonId, indicatorId: string, bars: Bar[], params: Record<string, number | string>): Promise<AddonIndicatorOutputData | null>;
+  readAddonPanelHtml(addonId: AddonId, panelId: string): Promise<{ html: string; title: string }>;
+  fetchCommunityCatalog(): Promise<CommunityCatalogV3>;
+  installCommunityAddon(id: AddonId, version?: string): Promise<AddonSummary>;
+  installGitHubAddon(repoSpec: string): Promise<AddonSummary>;
+  installLocalAddon(dirPath?: string): Promise<AddonSummary | null>;
+  reloadAddon(id: AddonId): Promise<AddonSummary>;
+  getAddonDevMode(): Promise<boolean>;
+  setAddonDevMode(on: boolean): Promise<boolean>;
   /** v2 Chartwizard Account (Email OTP sign-in, multi-addon entitlements & UU PDP data-subject rights). */
   getAccount(): Promise<AccountView>;
   startAccountOtp(email: string): Promise<{ ok: true; challengeId: string; expiresAt: number } | { ok: false; error: string }>;
@@ -421,10 +432,12 @@ export interface IdxApi {
   onPaper(cb: (r: PaperEvalResponse) => void): () => void;
   /** The order book pressure of the stocks whose reading changed, at most once a second. */
   onBook(cb: (r: BookReading[]) => void): () => void;
+  /** Fired whenever add-on state or active contributions change (install, toggle, reload, uninstall). */
+  onAddonsChanged(cb: (c: ActiveAddonContributions) => void): () => void;
 }
 
-/** The request/response half of `IdxApi`; `onStatus`, `onLiveBridge`, `onPaper` and `onBook` are push subscriptions and have no invoke channel. */
-export type IdxInvoke = Omit<IdxApi, 'onStatus' | 'onLiveBridge' | 'onPaper' | 'onBook'>;
+/** The request/response half of `IdxApi`; push subscriptions have no invoke channel. */
+export type IdxInvoke = Omit<IdxApi, 'onStatus' | 'onLiveBridge' | 'onPaper' | 'onBook' | 'onAddonsChanged'>;
 
 /** One `ipcMain.handle` channel per `IdxInvoke` method; the `satisfies` clause fails typecheck when a method has none. */
 export const INVOKE_CHANNELS = {
@@ -472,6 +485,11 @@ export const INVOKE_CHANNELS = {
   setCapabilityBinding: 'addons:bindings-set',
   fetchAddonCatalog: 'addons:catalog', installAddon: 'addons:install', uninstallAddon: 'addons:uninstall',
   getAddonAutoUpdate: 'addons:auto-update-get', setAddonAutoUpdate: 'addons:auto-update-set',
+  getAddonContributions: 'addons:contributions', computeAddonIndicator: 'addons:compute-indicator',
+  readAddonPanelHtml: 'addons:panel-html', fetchCommunityCatalog: 'addons:community-catalog',
+  installCommunityAddon: 'addons:community-install', installGitHubAddon: 'addons:github-install',
+  installLocalAddon: 'addons:local-install', reloadAddon: 'addons:reload',
+  getAddonDevMode: 'addons:dev-mode-get', setAddonDevMode: 'addons:dev-mode-set',
   getAccount: 'account:get', startAccountOtp: 'account:otp-start', verifyAccountOtp: 'account:otp-verify',
   refreshAccount: 'account:refresh', signOutAccount: 'account:sign-out',
   exportAccountData: 'account:export', deleteAccount: 'account:delete',
@@ -487,3 +505,5 @@ export const LIVE_BRIDGE_EVENT = 'bridge:update';
 export const PAPER_EVENT = 'paper:fills';
 /** Main-to-renderer push channel carrying `BookReading[]`. */
 export const BOOK_EVENT = 'book:pressure';
+/** Main-to-renderer push channel carrying updated `ActiveAddonContributions`. */
+export const ADDONS_EVENT = 'addons:changed';

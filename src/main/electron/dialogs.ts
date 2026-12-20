@@ -20,6 +20,12 @@ export function electronDialogs(getWindow: () => BrowserWindow | null): Dialogs 
       const r = await (w ? dialog.showOpenDialog(w, o) : dialog.showOpenDialog(o));
       return r.canceled || r.filePaths.length === 0 ? null : r.filePaths[0];
     },
+    async openDirectory() {
+      const o: OpenDialogOptions = { properties: ['openDirectory'] };
+      const w = parent();
+      const r = await (w ? dialog.showOpenDialog(w, o) : dialog.showOpenDialog(o));
+      return r.canceled || r.filePaths.length === 0 ? null : r.filePaths[0];
+    },
     async confirm(message, detail) {
       const o: MessageBoxOptions = { type: 'question', message, detail, buttons: ['Continue', 'Cancel'], defaultId: 1, cancelId: 1 };
       const w = parent();

@@ -431,7 +431,7 @@ describe('add-on installer v2', () => {
     const h = harness();
     await installBaseline(h);
 
-    h.server.servePackage(buildPackage({ version: '2.0.1', sdkVersion: 3 }));
+    h.server.servePackage(buildPackage({ version: '2.0.1', sdkVersion: 4 }));
     await expectRefused(h, () => h.installer.installFromRegistry(ADDON_ID), /SDK/i);
 
     h.server.servePackage(buildPackage({ version: '2.0.1', minAppVersion: '99.0.0' }));

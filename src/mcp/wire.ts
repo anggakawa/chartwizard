@@ -24,10 +24,21 @@ export function tokenFile(userData: string): string {
   return join(userData, 'mcp-token');
 }
 
+/** Reserved internal wire command used by `mcp/bridge.ts` to discover dynamic add-on MCP tools from the running app. */
+export const LIST_DYNAMIC_TOOLS_WIRE = '__list_addon_tools__';
+
+/** Metadata for one dynamic MCP tool contributed by an active SDK v3 add-on. */
+export type DynamicToolDef = {
+  readonly name: string;
+  readonly description: string;
+  readonly inputSchema: Record<string, unknown>;
+  readonly readOnly?: boolean;
+};
+
 /** The first line the bridge sends, to prove it may talk to the app and to state which protocol it speaks. */
 export type Hello = { hello: { token: string; protocol: number } };
-/** One tool call, sent by the bridge. */
-export type WireRequest = { id: number; tool: ToolName; args: unknown };
+/** One tool call, sent by the bridge (built-in `ToolName`, dynamic add-on tool name, or `LIST_DYNAMIC_TOOLS_WIRE`). */
+export type WireRequest = { id: number; tool: ToolName | (string & {}); args: unknown };
 /** A tool's answer: the text for the agent, and a base64 PNG when the tool draws a chart. */
 export type WireResult = { text: string; png?: string };
 /** Why a call failed, as the app tells the bridge. */

@@ -2,7 +2,7 @@
 // screen can be edited (rules, columns, sort) and saved as the user's own. Clicking a row opens its chart.
 // With US or crypto tickers stored it also switches between the IDX, US and crypto universes, each with its own presets,
 // saved screens, benchmark and money unit.
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { AppStatus, ChartTf } from '../../shared/ipc';
 import { wibHhMm } from '../../shared/live';
 import { isMarket, MARKET_LABEL, MARKETS, type Market } from '../../shared/markets';
@@ -18,7 +18,7 @@ import {
 import { readStorage, writeStorage } from '../storage';
 import { fmtMetric, METRIC_META, metricMeta, metricOptions } from './metrics-meta';
 import { RuleList } from './RuleList';
-import { DEFAULT_COLUMNS_BY_MARKET, PRESETS_BY_MARKET, presetsFor, type PresetCategory } from './presets';
+import { DEFAULT_COLUMNS_BY_MARKET, presetCategoriesFor, presetsFor, presetsVersion, subscribePresets, type PresetCategory } from './presets';
 import {
   brokersFootnote, flowFootnote, runScreen, sameScreen, screenCsv, screenerVersion, usesBrokers, usesFlow, usesFundamentals,
 } from './screen';
@@ -74,7 +74,8 @@ export const ScreenerTab = memo(function ScreenerTab({ status, onOpen, multiMark
   const [chosen, setChosen] = useState<Market>(() => { const m = readStorage(MARKET_KEY); return isMarket(m) ? m : 'IDX'; });
   // The tickers load after the tab mounts, so the remembered market applies only once there is more than IDX to choose from.
   const market: Market = multiMarket ? chosen : 'IDX';
-  const categories = PRESETS_BY_MARKET[market];
+  const presetRev = useSyncExternalStore(subscribePresets, presetsVersion);
+  const categories = useMemo(() => presetCategoriesFor(market), [market, presetRev]);
   // The previous market's rows stay until the new ones arrive, but are never screened as the new market's.
   const [loaded, setLoaded] = useState<{ market: Market; payload: ScreenerPayload } | null>(null);
   const payload = loaded?.market === market ? loaded.payload : null;

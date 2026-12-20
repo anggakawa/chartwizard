@@ -1,8 +1,9 @@
 // The built-in screens of each market, grouped the way the sidebar lists them. Every screen uses only data the market has:
 // technicals from the local daily history, and for stocks market cap, EPS and dividend yield from EODHD's screener snapshot.
 // Crypto pairs have no company data, so crypto has only the Popular and Technical screens.
+import type { AddonScreenerPresetContribution } from '../../shared/addon-sdk';
 import type { Market } from '../../shared/markets';
-import type { MetricKey, RuleOp, Screen, ScreenFilter } from '../../shared/screener';
+import { parseRule, type MetricKey, type RuleOp, type Screen, type ScreenFilter } from '../../shared/screener';
 
 export type PresetCategory = { id: string; title: string; subtitle: string; icon: 'flame' | 'trend' | 'tag' | 'coins' | 'building'; screens: Screen[] };
 
@@ -232,8 +233,45 @@ const FLAT: Readonly<Record<Market, Screen[]>> = {
   IDX: PRESET_CATEGORIES.flatMap(c => c.screens), US: US_CATEGORIES.flatMap(c => c.screens), CC: CC_CATEGORIES.flatMap(c => c.screens),
 };
 
-/** A market's screens in sidebar order. */
-export const presetsFor = (market: Market): Screen[] => FLAT[market];
+let communityPresets: Screen[] = [];
+const presetListeners = new Set<() => void>();
+let presetVersion = 0;
+
+export function subscribePresets(fn: () => void): () => void {
+  presetListeners.add(fn);
+  return () => { presetListeners.delete(fn); };
+}
+
+export const presetsVersion = (): number => presetVersion;
+
+/** Registers screener presets contributed by active community add-ons. */
+export function setAddonScreenerPresets(items: readonly (AddonScreenerPresetContribution & { readonly addonId: string })[]): void {
+  communityPresets = items.map(item => ({
+    id: `${item.addonId}:${item.id}`,
+    name: item.name,
+    description: item.description || `Community screen from ${item.addonId}`,
+    filters: item.filters.map(parseRule).filter((r): r is ScreenFilter => r !== null),
+    sort: { key: item.sort.key as MetricKey | 'code', dir: item.sort.dir },
+    columns: item.columns as MetricKey[],
+    ...(item.market !== undefined ? { market: item.market } : {}),
+  }));
+  presetVersion += 1;
+  for (const fn of presetListeners) fn();
+}
+
+/** A market's screens in sidebar order, including active community presets for that market. */
+export const presetsFor = (market: Market): Screen[] => {
+  const extra = communityPresets.filter(p => (p.market ?? 'IDX') === market);
+  return extra.length === 0 ? FLAT[market] : [...FLAT[market], ...extra];
+};
+
+/** Every market's preset categories, appending a Community category when community presets are active. */
+export function presetCategoriesFor(market: Market): PresetCategory[] {
+  const base = PRESETS_BY_MARKET[market];
+  const extra = communityPresets.filter(p => (p.market ?? 'IDX') === market);
+  if (extra.length === 0) return base;
+  return [...base, { id: 'community', title: 'Community', subtitle: 'From installed add-ons', icon: 'flame', screens: extra }];
+}
 
 /** The IDX screens in sidebar order. */
 export const PRESETS: Screen[] = FLAT.IDX;

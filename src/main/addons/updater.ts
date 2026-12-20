@@ -3,7 +3,7 @@
 // catalog read and one install at a time. Imports no `electron`.
 import { ADDON_IDS, type AddonId } from '../../shared/addon-sdk';
 import {
-  compareVersions, type CatalogAddonV2, type CatalogRelease, type CatalogV2,
+  compareVersions, type CatalogAddonV2, type CatalogRelease, type CatalogV2, type CommunityAddonV3, type CommunityCatalogV3, type CommunityReleaseV3,
 } from '../../shared/addon-registry-v2';
 import { ENTITLEMENT_IDS } from '../../shared/entitlements';
 import type { Log } from '../log';
@@ -25,11 +25,16 @@ const KNOWN_PAID_ADDONS: readonly { id: AddonId; entitlementId: string }[] = [
 ];
 
 /** A catalog the app ignores whole: nothing is installed and no revocation from it is acted on. */
-const IGNORED_CATALOG = new Set(['Add-on catalog has expired', 'Add-on catalog signature is not valid']);
+const IGNORED_CATALOG = new Set([
+  'Add-on catalog has expired',
+  'Add-on catalog signature is not valid',
+  'Community add-on catalog has expired',
+  'Community add-on catalog signature is not valid',
+]);
 
 export type AddonUpdaterDeps = {
   /** The installer's catalog read, install and rollback; the two writes are the ones the updater makes. */
-  installer: Pick<AddonInstaller, 'fetchCatalog' | 'installFromRegistry' | 'rollback'>;
+  installer: Pick<AddonInstaller, 'fetchCatalog' | 'installFromRegistry' | 'rollback'> & Partial<Pick<AddonInstaller, 'fetchCommunityCatalog' | 'installFromCommunityRegistry'>>;
   /** What is installed now: `has` and the summary's `manifest.version`, and the writes a revocation needs. */
   registry: Pick<AddonRegistry, 'has' | 'getSummary' | 'setEnabled' | 'setInstallNote'>;
   /** Whether the user is entitled to `entitlementId`: a paid add-on is only installed for one who is. */
@@ -73,18 +78,27 @@ export function createAddonUpdater(d: AddonUpdaterDeps): AddonUpdater {
     d.onState(id, state);
   }
 
+  function labelOf(id: AddonId): string {
+    if (id === ADDON_IDS.proResearch) return 'Pro Research';
+    return d.registry.has(id) ? d.registry.getSummary(id).manifest.name : id;
+  }
+
   /** Installs `version`, reporting `installing` then `idle`; a failure is reported with the copy the tabs show as is. */
-  async function install(id: AddonId, version: string): Promise<boolean> {
+  async function install(id: AddonId, version: string, community = false): Promise<boolean> {
     report(id, { state: 'installing' });
     try {
-      await d.installer.installFromRegistry(id, version);
+      if (community && d.installer.installFromCommunityRegistry) {
+        await d.installer.installFromCommunityRegistry(id, version);
+      } else {
+        await d.installer.installFromRegistry(id, version);
+      }
       report(id, { state: 'idle' });
       return true;
     } catch (e) {
-      // Pro Research is the only add-on installed from the registry: the Settings card reads this message as is.
       const reason = messageOf(e);
+      const label = labelOf(id);
       d.log.warn(`add-on "${id}" ${version} could not be installed`, e);
-      report(id, { state: 'failed', message: `Pro Research could not be installed: ${reason}. It will try again.` });
+      report(id, { state: 'failed', message: `${label} could not be installed: ${reason}. It will try again.` });
       return false;
     }
   }
@@ -115,7 +129,7 @@ export function createAddonUpdater(d: AddonUpdaterDeps): AddonUpdater {
       report(id, { state: 'idle' });
       return;
     }
-    const note = `Pro Research ${version} was withdrawn and could not be replaced.`;
+    const note = `${labelOf(id)} ${version} was withdrawn and could not be replaced.`;
     await d.registry.setEnabled(id, false);
     d.registry.setInstallNote(id, note);
     d.log.warn(`add-on "${id}" ${version} was withdrawn; no version could replace it, so it is disabled`);
@@ -168,22 +182,73 @@ export function createAddonUpdater(d: AddonUpdaterDeps): AddonUpdater {
     }
   }
 
-  async function check(): Promise<void> {
-    const catalog = await readCatalog();
-    if (catalog === null) return;
+  function newestAllowedCommunity(addon: CommunityAddonV3, revoked: ReadonlySet<string>): CommunityReleaseV3 | null {
+    return addon.releases
+      .filter(r => !revoked.has(r.version) && !(d.isBlocked?.(addon.id, r.version) ?? false) && compareVersions(r.minAppVersion, d.appVersion) <= 0)
+      .slice()
+      .sort((a, b) => compareVersions(b.version, a.version))[0] ?? null;
+  }
+
+  async function checkCommunity(): Promise<void> {
+    if (!d.installer.fetchCommunityCatalog || !d.installer.installFromCommunityRegistry) return;
+    let catalog: CommunityCatalogV3;
+    try {
+      catalog = await d.installer.fetchCommunityCatalog();
+    } catch (e) {
+      const message = messageOf(e);
+      if (IGNORED_CATALOG.has(message)) {
+        d.log.warn(`community add-on catalog ignored: ${message}`);
+      } else {
+        d.log.warn(`community add-on catalog could not be read: ${message}`, e);
+      }
+      return;
+    }
     const handled = new Set<AddonId>();
     for (const addon of catalog.addons) {
-      if (addon.tier !== 'paid' || addon.entitlementId === undefined || !d.isEntitled(addon.entitlementId)) continue;
+      if (!d.registry.has(addon.id)) continue;
+      const summary = d.registry.getSummary(addon.id);
+      if (summary.trustLevel !== 'community-verified') continue;
       handled.add(addon.id);
-      await reconcileEntitled(addon, catalog);
+      const installed = summary.manifest.version;
+      const revoked = new Set((catalog.revoked ?? []).filter(r => r.id === addon.id).map(r => r.version));
+      if (revoked.has(installed)) {
+        const target = newestAllowedCommunity(addon, revoked);
+        if (target !== null && (await install(addon.id, target.version, true))) continue;
+        await rollbackOrDisable(addon.id, installed);
+        continue;
+      }
+      const newest = newestAllowedCommunity(addon, revoked);
+      if (newest === null || compareVersions(newest.version, installed) <= 0 || !d.autoUpdate()) continue;
+      await install(addon.id, newest.version, true);
     }
-    // A withdrawal reaches any installed add-on, entitled or not: an entitled one was replaced above.
-    for (const id of new Set(catalog.revoked.map(r => r.id))) {
+    for (const id of new Set((catalog.revoked ?? []).map(r => r.id))) {
       if (handled.has(id) || !d.registry.has(id)) continue;
-      const installed = d.registry.getSummary(id).manifest.version;
-      if (!isRevoked(catalog, id, installed)) continue;
+      const summary = d.registry.getSummary(id);
+      if (summary.trustLevel !== 'community-verified') continue;
+      const installed = summary.manifest.version;
+      if (!(catalog.revoked ?? []).some(r => r.id === id && r.version === installed)) continue;
       await rollbackOrDisable(id, installed);
     }
+  }
+
+  async function check(): Promise<void> {
+    const catalog = await readCatalog();
+    if (catalog !== null) {
+      const handled = new Set<AddonId>();
+      for (const addon of catalog.addons) {
+        if (addon.tier !== 'paid' || addon.entitlementId === undefined || !d.isEntitled(addon.entitlementId)) continue;
+        handled.add(addon.id);
+        await reconcileEntitled(addon, catalog);
+      }
+      // A withdrawal reaches any installed add-on, entitled or not: an entitled one was replaced above.
+      for (const id of new Set(catalog.revoked.map(r => r.id))) {
+        if (handled.has(id) || !d.registry.has(id)) continue;
+        const installed = d.registry.getSummary(id).manifest.version;
+        if (!isRevoked(catalog, id, installed)) continue;
+        await rollbackOrDisable(id, installed);
+      }
+    }
+    await checkCommunity();
   }
 
   /** One check at a time: a caller while one runs gets the running promise. Never rejects. */

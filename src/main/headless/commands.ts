@@ -5,6 +5,7 @@
 // exit would cut off; the service starts it at its next auto-sync check. Secrets come only from `readSecret` (stdin) and are
 // never printed.
 import type { AddonSummary } from '../../shared/addon-sdk';
+import type { CommunityCatalogV3 } from '../../shared/addon-registry-v2';
 import type { Controller } from '../controller';
 import type { AccountService } from '../auth/service';
 import type { AppStatus, IdxInvoke, SettingsView } from '../../shared/ipc';
@@ -28,6 +29,15 @@ export type CommandDeps = {
   account?: Pick<AccountService, 'view' | 'startDeviceLogin' | 'pollDeviceLogin' | 'signOut'>;
   /** Optional add-on listing for `--headless addons`. */
   listAddons?: () => Promise<AddonSummary[]>;
+  /** Optional community store + dev sideloading helpers for `--headless addon-search|addon-install|addon-uninstall|addon-reload`. */
+  addonOps?: {
+    fetchCommunityCatalog(): Promise<CommunityCatalogV3>;
+    installCommunityAddon(id: string): Promise<AddonSummary>;
+    installGitHubAddon(repoSpec: string): Promise<AddonSummary>;
+    installLocalAddon(dirPath: string): Promise<AddonSummary | null>;
+    uninstallAddon(id: string): Promise<void>;
+    reloadAddon(id: string): Promise<AddonSummary>;
+  };
   /** Sleep between device-code polls; tests inject an instant stub. */
   sleep?: (ms: number) => Promise<void>;
 };
@@ -298,6 +308,46 @@ export async function runCommand(c: HeadlessCommand, d: CommandDeps): Promise<Co
       case 'whoami': return whoami(d);
       case 'logout': return logout(d);
       case 'addons': return await listAddonsCmd(d);
+      case 'addon-search': {
+        if (!d.addonOps) { d.err('community store is not available'); return 1; }
+        const cat = await d.addonOps.fetchCommunityCatalog();
+        const q = (c.query ?? '').trim().toLowerCase();
+        const matches = cat.addons.filter(a =>
+          q === '' || [a.id, a.name, a.publisher, a.description, ...a.tags, ...a.categories].some(s => s.toLowerCase().includes(q)));
+        if (matches.length === 0) {
+          d.out('no matching community add-ons');
+          return 0;
+        }
+        for (const a of matches) {
+          const ver = a.releases[0]?.version ?? '—';
+          d.out(`${a.id} v${ver} by ${a.publisher} [${a.categories.join(',')}] — ${a.description}`);
+        }
+        return 0;
+      }
+      case 'addon-install': {
+        if (!d.addonOps) { d.err('add-on installer is not available'); return 1; }
+        const t = c.target;
+        const summary = t.startsWith('local:')
+          ? await d.addonOps.installLocalAddon(t.slice('local:'.length))
+          : (t.startsWith('git:') || t.startsWith('https://github.com/') || t.includes('/'))
+            ? await d.addonOps.installGitHubAddon(t)
+            : await d.addonOps.installCommunityAddon(t);
+        if (!summary) { d.err('install cancelled'); return 1; }
+        d.out(`installed ${summary.manifest.id} v${summary.manifest.version} (${summary.state}, ${summary.trustLevel ?? 'local-dev'})`);
+        return 0;
+      }
+      case 'addon-uninstall': {
+        if (!d.addonOps) { d.err('add-on installer is not available'); return 1; }
+        await d.addonOps.uninstallAddon(c.id);
+        d.out(`uninstalled ${c.id}`);
+        return 0;
+      }
+      case 'addon-reload': {
+        if (!d.addonOps) { d.err('add-on installer is not available'); return 1; }
+        const summary = await d.addonOps.reloadAddon(c.id);
+        d.out(`reloaded ${summary.manifest.id} v${summary.manifest.version} (${summary.state})`);
+        return 0;
+      }
       case 'extra-source': {
         const v = await d.invoke.setExtraSource(c.source as ExtraSource);
         d.out(`extra data source: ${v.extraSource}`);

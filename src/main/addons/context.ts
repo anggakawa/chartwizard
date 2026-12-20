@@ -3,14 +3,18 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type {
+  AddonEventKind,
   AddonId,
+  AddonInstallSource,
   AddonManifest,
   AddonPermission,
   AddonRuntimeStatus,
+  AddonTrustLevel,
 } from '../../shared/addon-sdk';
 import type { FlowSource } from '../../shared/foreign-flow';
 import type { LiveFocus } from '../../shared/ipc';
 import type { LiveBridgeIngest } from '../../shared/live-feed';
+import type { Bar, PatternHit } from '../../shared/types';
 import type { Db } from '../db/open';
 import { deleteSetting, getSetting, setSetting } from '../db/settings';
 import type { InvezgoClient } from '../invezgo/client';
@@ -45,6 +49,20 @@ export interface AddonSinks {
   };
 }
 
+export interface AddonMarketDataReader {
+  getBars?(code: string, tf: 'D' | 'W', limit?: number): Promise<readonly Bar[]>;
+  listTickers?(): Promise<readonly { code: string; name: string; market: string }[]>;
+  listScanner?(): Promise<readonly unknown[]>;
+  listScreener?(market?: string): Promise<readonly unknown[]>;
+  getJournalSummary?(): Promise<unknown>;
+}
+
+export interface AddonEvent {
+  readonly kind: AddonEventKind;
+  readonly timestamp: number;
+  readonly payload: Readonly<Record<string, unknown>>;
+}
+
 export interface AddonContext {
   readonly addonId: AddonId;
   readonly appVersion: string;
@@ -62,9 +80,18 @@ export interface AddonContext {
     clear(key: string): void;
     mask(key: string): string | null;
   };
-  /** Host-enforced HTTP client: blocks outbound calls unless permitted by manifest.permissions and manifest.allowedHosts. */
+  /** Host-enforced HTTP client: blocks outbound calls (and redirects) unless permitted by manifest.permissions and manifest.allowedHosts. */
   readonly fetch: FetchFn;
+  /** Official add-ons receive real entitlement/auth access; community add-ons receive a locked no-op stub. */
   readonly auth: AddonEntitlementProvider;
+  /** Permission-gated read-only access to Chartwizard market, scanner, screener and journal data (SDK v3). */
+  readonly marketData: {
+    getBars(code: string, tf: 'D' | 'W', limit?: number): Promise<readonly Bar[]>;
+    listTickers(): Promise<readonly { code: string; name: string; market: string }[]>;
+    listScanner(): Promise<readonly unknown[]>;
+    listScreener(market?: string): Promise<readonly unknown[]>;
+    getJournalSummary(): Promise<unknown>;
+  };
   readonly sinks: {
     liveFeed?: {
       ingest(payload: LiveBridgeIngest): void;
@@ -88,14 +115,35 @@ export interface AddonInstance {
   proResearch?: ProResearchRuntime;
   /** Realtime focus notification (for `stream.realtime`). */
   setLiveFocus?(focus: LiveFocus): void;
-  /** Named custom actions invoked via `invokeAddonAction(id, action, args)`. */
+  /** Named custom actions invoked via `invokeAddonAction(id, action, args)` (also backs `ui.command` and `ui.panel`). */
   actions?: Record<string, (args: unknown) => Promise<unknown>>;
+  /** Custom MCP tool handlers (for `mcp.tools`, SDK v3). */
+  callMcpTool?(toolName: string, args: unknown): Promise<{ text: string; png?: string }>;
+  /** Lifecycle event handler (for `events.hook`, SDK v3). */
+  onEvent?(event: AddonEvent): Promise<void> | void;
+  /** Custom chart indicator evaluation (for `chart.indicator`, SDK v3). */
+  computeIndicator?(indicatorId: string, bars: readonly Bar[], params: Record<string, number | string>): Promise<unknown> | unknown;
+  /** Custom pattern detection (for `engine.detector`, SDK v3). */
+  detectPatterns?(detectorId: string, bars: readonly Bar[]): Promise<readonly PatternHit[]> | readonly PatternHit[];
+  /** Custom screener metric computation (for `screener.metric`, SDK v3). */
+  computeScreenerMetric?(metricKey: string, input: { code: string; bars: readonly Bar[] }): Promise<number | null> | number | null;
+}
+
+export interface AddonExternalMeta {
+  readonly entryPath: string;
+  readonly rootDir: string;
+  readonly computeEntryPath?: string;
+  readonly cacheKey: string;
+  readonly entrySha256: string;
+  readonly trustLevel: AddonTrustLevel;
+  readonly installSource: AddonInstallSource;
+  readonly sourceUrl?: string;
 }
 
 export interface ChartwizardAddon {
   readonly manifest: AddonManifest;
-  /** Populated by `loadExternalAddonDir` for verified on-disk external bundles: the pattern worker loads the engine from it. */
-  readonly externalMeta?: { readonly entryPath: string; readonly cacheKey: string; readonly entrySha256: string };
+  /** Populated by `loadExternalAddonDir` for verified on-disk external bundles: the pattern worker / sandbox loads from it. */
+  readonly externalMeta?: AddonExternalMeta;
   activate(ctx: AddonContext): Promise<AddonInstance> | AddonInstance;
 }
 
@@ -103,6 +151,19 @@ const safeDirSegment = (id: AddonId): string => id.replace(/[^a-z0-9._-]/gi, '_'
 
 function hasPermission(manifest: AddonManifest, perm: AddonPermission): boolean {
   return manifest.permissions.includes(perm);
+}
+
+/** True for loopback and RFC1918/link-local addresses blocked unless `network:loopback` is declared. */
+export function isPrivateOrLoopbackHost(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (h === 'localhost' || h === '::1' || h === '0.0.0.0' || h.endsWith('.localhost')) return true;
+  if (/^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h)) return true;
+  const m172 = /^172\.(\d+)\./.exec(h);
+  if (m172) {
+    const second = Number(m172[1]);
+    if (second >= 16 && second <= 31) return true;
+  }
+  return false;
 }
 
 /** Validates that a URL targets an allowed HTTPS/HTTP host declared in `manifest.allowedHosts`. */
@@ -119,13 +180,24 @@ export function assertAllowedHost(manifest: AddonManifest, urlString: string): v
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
     throw new AddonPermissionError(manifest.id, 'network:outbound', `Unsupported protocol: ${parsed.protocol}`);
   }
-  const allowed = manifest.allowedHosts ?? [];
   const host = parsed.hostname.toLowerCase();
+  if (isPrivateOrLoopbackHost(host) && !hasPermission(manifest, 'network:loopback')) {
+    throw new AddonPermissionError(manifest.id, 'network:loopback', `Host "${host}" is loopback/private and network:loopback is not declared`);
+  }
+  const allowed = manifest.allowedHosts ?? [];
   const ok = allowed.some(h => h.toLowerCase() === host);
   if (!ok) {
     throw new AddonPermissionError(manifest.id, 'network:outbound', `Host "${host}" is not in allowedHosts`);
   }
 }
+
+const LOCKED_AUTH: AddonEntitlementProvider = {
+  isEntitled: () => false,
+  hasScope: () => false,
+  getAccessToken: async () => null,
+};
+
+const MAX_REDIRECT_HOPS = 5;
 
 export type CreateAddonContextDeps = {
   manifest: AddonManifest;
@@ -137,6 +209,9 @@ export type CreateAddonContextDeps = {
   log: Log;
   fetch: FetchFn;
   auth: AddonEntitlementProvider;
+  /** Only official/builtin/paid add-ons receive real `ctx.auth`; community add-ons get a locked stub. */
+  isOfficial?: boolean;
+  marketData?: AddonMarketDataReader;
   sinks?: AddonSinks;
   emitStatusChange: () => void;
   openExternal: (url: string) => Promise<void>;
@@ -146,11 +221,30 @@ export function createAddonContext(d: CreateAddonContextDeps): AddonContext {
   const { manifest, db, safe } = d;
   const addonId = manifest.id;
   const dataDir = join(d.userDataDir, 'addons', 'data', safeDirSegment(addonId));
+  const official = d.isOfficial ?? (manifest.tier === 'builtin' || manifest.tier === 'official-free' || manifest.tier === 'paid');
 
   const guardedFetch: FetchFn = async (url, init) => {
-    assertAllowedHost(manifest, url);
-    return d.fetch(url, init);
+    let currentUrl = url;
+    for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
+      assertAllowedHost(manifest, currentUrl);
+      const res = await d.fetch(currentUrl, { ...init, redirect: 'manual' });
+      if (res.status >= 300 && res.status < 400) {
+        const loc = res.headers?.get?.('location');
+        if (!loc) return res;
+        if (hop === MAX_REDIRECT_HOPS) {
+          throw new AddonPermissionError(addonId, 'network:outbound', 'Too many HTTP redirects');
+        }
+        currentUrl = new URL(loc, currentUrl).toString();
+        continue;
+      }
+      return res;
+    }
+    throw new AddonPermissionError(addonId, 'network:outbound', 'Too many HTTP redirects');
   };
+
+  function requirePerm(perm: AddonPermission, detail: string): void {
+    if (!hasPermission(manifest, perm)) throw new AddonPermissionError(addonId, perm, detail);
+  }
 
   return {
     addonId,
@@ -200,7 +294,29 @@ export function createAddonContext(d: CreateAddonContextDeps): AddonContext {
       },
     },
     fetch: guardedFetch,
-    auth: d.auth,
+    auth: official ? d.auth : LOCKED_AUTH,
+    marketData: {
+      async getBars(code, tf, limit) {
+        requirePerm('data:read:bars', 'Reading OHLCV bars requires data:read:bars');
+        return d.marketData?.getBars ? d.marketData.getBars(code, tf, limit) : [];
+      },
+      async listTickers() {
+        requirePerm('data:read:bars', 'Listing tickers requires data:read:bars');
+        return d.marketData?.listTickers ? d.marketData.listTickers() : [];
+      },
+      async listScanner() {
+        requirePerm('data:read:scanner', 'Reading scanner hits requires data:read:scanner');
+        return d.marketData?.listScanner ? d.marketData.listScanner() : [];
+      },
+      async listScreener(market) {
+        requirePerm('data:read:screener', 'Reading screener rows requires data:read:screener');
+        return d.marketData?.listScreener ? d.marketData.listScreener(market) : [];
+      },
+      async getJournalSummary() {
+        requirePerm('data:read:journal', 'Reading journal summary requires data:read:journal');
+        return d.marketData?.getJournalSummary ? d.marketData.getJournalSummary() : null;
+      },
+    },
     sinks: {
       ...(hasPermission(manifest, 'stream:ingest') && d.sinks?.liveFeed
         ? {

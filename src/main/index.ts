@@ -11,7 +11,11 @@ import { app, dialog, ipcMain, safeStorage, shell, type BrowserWindow } from 'el
 import { ACTIVE_BUILD_FLAVOR, createFlavorAddons } from '@flavor-addons';
 import { ADDON_IDS } from '../shared/addon-sdk';
 import { ENTITLEMENT_IDS } from '../shared/entitlements';
-import { BOOK_EVENT, LIVE_BRIDGE_EVENT, PAPER_EVENT, STATUS_EVENT, type LiveFocus } from '../shared/ipc';
+import { ADDONS_EVENT, BOOK_EVENT, LIVE_BRIDGE_EVENT, PAPER_EVENT, STATUS_EVENT, type LiveFocus } from '../shared/ipc';
+import { createAddonHostClient } from '../addon-host/client';
+import { spawnAddonHostPort } from './electron/addon-host-process';
+import { getBars } from './db/bars';
+import { listTickers as storedTickers } from './db/tickers';
 import { createAddonInstaller } from './addons/installer';
 import { scanExternalAddons } from './addons/loader';
 import { createAddonRegistry } from './addons/registry';
@@ -47,7 +51,7 @@ import { createDbWorkerClient } from './db-worker-client';
 import { createHandlers, readWatchlist } from './ipc/handlers';
 import { registerIpc } from './ipc/register';
 import { createLicenseClient } from './license/client';
-import { addonTrust, LICENSE_SERVER_URL, PRODUCTION_KEYS } from './license/config';
+import { addonTrust, communityRegistryTrust, communityRegistryUrl, LICENSE_SERVER_URL, PRODUCTION_KEYS } from './license/config';
 import { ProRequiredError } from './license/gate';
 import { createLicenseService } from './license/service';
 import { createLicenseStore } from './license/store';
@@ -423,6 +427,15 @@ async function main(paths: AppPaths): Promise<void> {
       syncAddonStream();
     },
   });
+  const addonHostClient = createAddonHostClient({
+    spawn: () => spawnAddonHostPort(logger),
+    log: logger,
+  });
+  const pushAddonsChanged = (): void => {
+    if (win && !win.isDestroyed()) {
+      win.webContents.send(ADDONS_EVENT, addonRegistry.activeContributions());
+    }
+  };
   const addonRegistry = createAddonRegistry({
     flavor: ACTIVE_BUILD_FLAVOR,
     db,
@@ -439,9 +452,19 @@ async function main(paths: AppPaths): Promise<void> {
       hasScope: (entitlementId, scope) => account.hasScope(entitlementId, scope),
       getAccessToken: () => account.getAccessToken(),
     },
+    marketData: {
+      getBars: async (code, tf, limit) => {
+        const daily = getBars(db, code, { adjusted: false });
+        const sliced = typeof limit === 'number' && limit > 0 ? daily.slice(-limit) : daily;
+        return tf === 'W' ? sliced : sliced;
+      },
+      listTickers: async () => storedTickers(db).map(t => ({ code: t.code, name: t.name, market: t.market })),
+    },
+    addonHost: addonHostClient,
     openExternal: async url => { await shell.openExternal(url); },
     onChange: () => {
       syncProResearchWorker();
+      pushAddonsChanged();
       if (ctrlReady) ctrl.pushStatus();
     },
   });
@@ -496,8 +519,19 @@ async function main(paths: AppPaths): Promise<void> {
     addonRegistry.register(builtIn);
   }
   const addonInstallRoot = join(app.getPath('userData'), 'addons', 'installed');
-  const allowUnsignedCommunity = ACTIVE_BUILD_FLAVOR === 'community';
-  for (const ext of await scanExternalAddons(addonInstallRoot, { trustedKeys: addonKeys, allowUnsignedCommunity, log: logger })) {
+  const isDevMode = (): boolean => getSetting(db, KEYS.addonDevMode) === 'on';
+  // Community add-ons are self-installed at the user's own responsibility in community & commercial builds;
+  // official/paid add-ons and reserved `chartwizard.*` IDs ALWAYS require a valid Ed25519 signature.
+  const allowCommunityVerified = ACTIVE_BUILD_FLAVOR !== 'arthara';
+  const allowUnsignedCommunity = allowCommunityVerified;
+  const communityKeys = communityRegistryTrust(process.env, app.isPackaged);
+  const communityUrl = communityRegistryUrl(process.env);
+  for (const ext of await scanExternalAddons(addonInstallRoot, {
+    trustedKeys: addonKeys,
+    allowUnsignedCommunity,
+    allowCommunityVerified,
+    log: logger,
+  })) {
     if (!addonRegistry.has(ext.manifest.id)) {
       addonRegistry.register(ext, { external: true });
     }
@@ -508,6 +542,10 @@ async function main(paths: AppPaths): Promise<void> {
     platformBaseUrl,
     addonKeys,
     registryKeys,
+    communityCatalogUrl: communityUrl,
+    communityRegistryKeys: communityKeys,
+    allowCommunityVerified,
+    isDevMode,
     appVersion: app.getVersion(),
     flavor: ACTIVE_BUILD_FLAVOR,
     platform: process.platform,
@@ -526,6 +564,7 @@ async function main(paths: AppPaths): Promise<void> {
   const addonUpdater = createAddonUpdater({
     installer: {
       fetchCatalog: () => addonInstaller.fetchCatalog(),
+      fetchCommunityCatalog: () => addonInstaller.fetchCommunityCatalog(),
       installFromRegistry: async (id, version) => {
         try {
           return await addonInstaller.installFromRegistry(id, version);
@@ -533,6 +572,7 @@ async function main(paths: AppPaths): Promise<void> {
           syncProResearchWorker();
         }
       },
+      installFromCommunityRegistry: (id, version) => addonInstaller.installFromCommunityRegistry(id, version),
       rollback: async id => {
         try {
           return await addonInstaller.rollback(id);
@@ -664,11 +704,24 @@ async function main(paths: AppPaths): Promise<void> {
     page: !app.isPackaged && devUrl ? `${devUrl}/render/index.html` : join(import.meta.dirname, '../renderer/render/index.html'),
     log: logger,
   });
+  const dynamicMcpName = (addonId: string, toolName: string): string =>
+    `${addonId.replace(/[^a-z0-9_]/gi, '_')}__${toolName}`;
   const mcpHost = createMcpHost({
     userData: app.getPath('userData'),
     log: logger,
     now: () => new Date(),
     call: (tool, args) => mcpService.call(tool, args),
+    listDynamicTools: () => addonRegistry.activeContributions().mcpTools.map(t => ({
+      name: dynamicMcpName(t.addonId, t.name),
+      description: `[${t.addonId}] ${t.description}`,
+      inputSchema: { ...t.inputSchema },
+      readOnly: t.readOnly !== false,
+    })),
+    callDynamicTool: async (fullName, args) => {
+      const found = addonRegistry.activeContributions().mcpTools.find(t => dynamicMcpName(t.addonId, t.name) === fullName);
+      if (!found) throw new Error(`Unknown add-on MCP tool: ${fullName}`);
+      return addonRegistry.callMcpTool(found.addonId, found.name, args);
+    },
   });
   // Open paper positions and orders, checked against every live quote of their tickers; the add-on's stream carries those
   // tickers for it (`setWatch`), and the local live feed sends what it has.
@@ -681,6 +734,13 @@ async function main(paths: AppPaths): Promise<void> {
         logger.info(e.kind === 'blocked'
           ? `paper trading: ${e.code} fill deferred (${e.lockReason ?? 'locked'})`
           : `paper trading: ${e.code} ${e.kind} filled at ${e.price} from a live quote`);
+        if (e.kind !== 'blocked') {
+          void addonRegistry.emitEvent({
+            kind: 'trade:closed',
+            timestamp: Date.now(),
+            payload: { code: e.code, kind: e.kind, price: e.price },
+          });
+        }
       }
       if (win && !win.isDestroyed()) win.webContents.send(PAPER_EVENT, r);
     },
@@ -933,6 +993,14 @@ async function main(paths: AppPaths): Promise<void> {
       addonLink: async () => (addonEnabled() ? (await addonRelay.link()).url : null),
       account,
       listAddons: () => handlers.listAddons(),
+      addonOps: {
+        fetchCommunityCatalog: () => handlers.fetchCommunityCatalog(),
+        installCommunityAddon: id => handlers.installCommunityAddon(id),
+        installGitHubAddon: spec => handlers.installGitHubAddon(spec),
+        installLocalAddon: dir => handlers.installLocalAddon(dir),
+        uninstallAddon: id => handlers.uninstallAddon(id),
+        reloadAddon: id => handlers.reloadAddon(id),
+      },
     });
     flushAddonCalls();
     worker.dispose();
@@ -1050,6 +1118,7 @@ async function main(paths: AppPaths): Promise<void> {
     clearTimeout(orderflowLivePush);
     addon.stop();
     void addonRegistry.deactivateAll();
+    addonHostClient.dispose();
     snapshots?.stop();
     cryptoLive.stop();
     bookWatch.stop();

@@ -18,10 +18,11 @@ import { fmtMoney, fmtPrice, fmtRp, fmtVolume } from '../format';
 export { autoTrendChannel, autoTrendlines };
 import { fibColor } from './drawings';
 import { barTimes } from './series-data';
+import type { AddonIndicatorContribution, AddonIndicatorOutputData } from '../../shared/addon-sdk';
 import { COLORS } from './theme';
 
-export type IndicatorCategory = 'Moving averages' | 'Trend' | 'Volatility' | 'Momentum' | 'Volume' | 'Fibonacci';
-export const CATEGORIES: readonly IndicatorCategory[] = ['Moving averages', 'Trend', 'Volatility', 'Momentum', 'Volume', 'Fibonacci'];
+export type IndicatorCategory = 'Moving averages' | 'Trend' | 'Volatility' | 'Momentum' | 'Volume' | 'Fibonacci' | 'Community';
+export const CATEGORIES: readonly IndicatorCategory[] = ['Moving averages', 'Trend', 'Volatility', 'Momentum', 'Volume', 'Fibonacci', 'Community'];
 
 /** Where an indicator is drawn: over the candles, over the volume bars, or in a pane of its own under the chart. */
 export type Placement = 'price' | 'volume' | 'pane';
@@ -1269,9 +1270,106 @@ export const INDICATORS: readonly IndicatorDef[] = [
 ];
 
 const BY_ID = new Map(INDICATORS.map(d => [d.id, d]));
+const ADDON_INDICATORS: IndicatorDef[] = [];
+const ADDON_BY_ID = new Map<string, IndicatorDef>();
+const ADDON_RESULTS = new Map<string, IndicatorOutput>();
+const ADDON_MAX_CACHE = 128;
+let addonIndicatorRev = 0;
+const addonIndicatorListeners = new Set<() => void>();
+
+function notifyAddonIndicators(): void {
+  addonIndicatorRev += 1;
+  for (const fn of addonIndicatorListeners) fn();
+}
+
+export function subscribeAddonIndicators(fn: () => void): () => void {
+  addonIndicatorListeners.add(fn);
+  return () => { addonIndicatorListeners.delete(fn); };
+}
+
+export const addonIndicatorsVersion = (): number => addonIndicatorRev;
+
+/** Deterministic cache key for a sandbox-computed community indicator on a specific bar slice and params. */
+export function addonIndicatorCacheKey(addonId: string, indicatorId: string, bars: readonly Bar[], params: ParamValues): string {
+  const firstT = bars.length > 0 ? bars[0].t : 0;
+  const last = bars.length > 0 ? bars[bars.length - 1] : null;
+  return `${addonId}:${indicatorId}|${bars.length}|${firstT}|${last ? `${last.t}:${last.c}:${last.v}` : ''}|${JSON.stringify(params)}`;
+}
+
+/** Stores a sandbox-computed community indicator output in the renderer cache and notifies chart views. */
+export function setCachedAddonIndicator(key: string, data: AddonIndicatorOutputData | null): void {
+  const output: IndicatorOutput = data
+    ? {
+      lines: data.lines.map(l => ({
+        label: l.label,
+        values: [...l.values],
+        color: l.color,
+        kind: l.kind,
+        ...(l.width !== undefined ? { width: l.width } : {}),
+        ...(l.dash !== undefined ? { dash: l.dash } : {}),
+        ...(l.colors !== undefined ? { colors: [...l.colors] } : {}),
+      })),
+      ...(data.levels !== undefined ? { levels: [...data.levels] } : {}),
+      ...(data.note !== undefined ? { note: data.note } : {}),
+      ...(data.info !== undefined ? { info: data.info } : {}),
+    }
+    : { lines: [], note: 'No output' };
+  if (ADDON_RESULTS.size >= ADDON_MAX_CACHE) {
+    const oldest = ADDON_RESULTS.keys().next().value;
+    if (oldest !== undefined) ADDON_RESULTS.delete(oldest);
+  }
+  ADDON_RESULTS.set(key, output);
+  notifyAddonIndicators();
+}
+
+export function hasCachedAddonIndicator(key: string): boolean {
+  return ADDON_RESULTS.has(key);
+}
+
+/** Looks up the `(addonId, indicatorId)` pair for a community indicator definition ID, or null for built-ins. */
+export function parseAddonIndicatorId(id: string): { addonId: string; indicatorId: string } | null {
+  const def = ADDON_BY_ID.get(id);
+  if (!def) return null;
+  const sep = id.indexOf(':');
+  if (sep <= 0) return null;
+  return { addonId: id.slice(0, sep), indicatorId: id.slice(sep + 1) };
+}
+
+/** Registers community indicators contributed by active SDK v3 add-ons. */
+export function setAddonIndicators(items: readonly (AddonIndicatorContribution & { readonly addonId: string })[]): void {
+  ADDON_INDICATORS.length = 0;
+  ADDON_BY_ID.clear();
+  ADDON_RESULTS.clear();
+  for (const item of items) {
+    const fullId = `${item.addonId}:${item.id}`;
+    const params: ParamSpec[] = item.params.map(p => (
+      p.kind === 'choice'
+        ? { kind: 'choice', key: p.key, label: p.label, options: [...(p.options ?? [String(p.default)])], default: String(p.default) }
+        : { kind: 'number', key: p.key, label: p.label, min: p.min ?? 1, max: p.max ?? 500, step: p.step ?? 1, default: Number(p.default) || 1 }
+    ));
+    const def: IndicatorDef = {
+      id: fullId,
+      name: item.name,
+      short: item.name,
+      category: item.category,
+      placement: item.placement,
+      format: item.valueFormat,
+      description: item.description ? `${item.description} (${item.addonId})` : `Community indicator from ${item.addonId}`,
+      params,
+      compute: (bars, p) => {
+        if (bars.length === 0) return { lines: [] };
+        const key = addonIndicatorCacheKey(item.addonId, item.id, bars, p);
+        return ADDON_RESULTS.get(key) ?? { lines: [], info: 'Computing…' };
+      },
+    };
+    ADDON_INDICATORS.push(def);
+    ADDON_BY_ID.set(fullId, def);
+  }
+  notifyAddonIndicators();
+}
 
 export function indicatorDef(id: string): IndicatorDef | undefined {
-  return BY_ID.get(id);
+  return BY_ID.get(id) ?? ADDON_BY_ID.get(id);
 }
 
 export function defaultParams(def: IndicatorDef): ParamValues {
@@ -1287,7 +1385,8 @@ export function instanceLabel(def: IndicatorDef, params: ParamValues): string {
 /** The catalogue entries in `category` (all of them for null) whose name, short name or description contains `query`. */
 export function searchIndicators(query: string, category: IndicatorCategory | null): IndicatorDef[] {
   const q = query.trim().toLowerCase();
-  return INDICATORS.filter(d => (category === null || d.category === category)
+  const all = ADDON_INDICATORS.length === 0 ? INDICATORS : [...INDICATORS, ...ADDON_INDICATORS];
+  return all.filter(d => (category === null || d.category === category)
     && (q === '' || [d.name, d.short, d.description].some(s => s.toLowerCase().includes(q))));
 }
 

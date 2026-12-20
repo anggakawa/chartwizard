@@ -1,10 +1,12 @@
 // The app's colour themes: each sets the chart's colours (COLORS) and the shell's CSS variables. `lightweight-charts` is
 // imported as types only, so this file (and everything that reads COLORS) loads under plain Node in Vitest without the library.
 import type { ChartOptions, ColorType, CrosshairMode, DeepPartial, LineStyle } from 'lightweight-charts';
+import type { AddonThemeContribution } from '../../shared/addon-sdk';
 import type { Bias } from '../../engine/index';
 import type { MaRamp } from './clear-lines';
 
-export type ThemeId = 'midnight' | 'contrast' | 'light' | 'washi' | 'sakura' | 'colorblind';
+export type BuiltinThemeId = 'midnight' | 'contrast' | 'light' | 'washi' | 'sakura' | 'colorblind';
+export type ThemeId = BuiltinThemeId | (string & {});
 
 /** The chart's colours. Every colour that gets a hex alpha appended (`${c}80`) is `#rrggbb`. */
 export type ChartColors = {
@@ -176,7 +178,59 @@ export const THEMES: readonly Theme[] = [
 export const DEFAULT_THEME: ThemeId = 'midnight';
 const THEME_KEY = 'idx-chart.theme';
 
-export const themeById = (id: string | null): Theme => THEMES.find(t => t.id === id) ?? MIDNIGHT;
+let communityThemes: Theme[] = [];
+let mergedThemes: readonly Theme[] = THEMES;
+
+/** All available themes: built-in themes followed by active community add-on themes. */
+export const allThemes = (): readonly Theme[] => mergedThemes;
+
+/** Registers themes contributed by active community add-ons and notifies subscribers. */
+export function setAddonThemes(items: readonly (AddonThemeContribution & { readonly addonId: string })[]): void {
+  const lightBase = THEMES.find(t => t.id === 'light') ?? MIDNIGHT;
+  communityThemes = items.map(item => {
+    const base = item.dark ? MIDNIGHT : lightBase;
+    const chartPatch = item.chart as Partial<BaseColors>;
+    const chart = withRoles({
+      ...base.chart,
+      ...(typeof chartPatch.bull === 'string' ? { bull: chartPatch.bull } : {}),
+      ...(typeof chartPatch.bear === 'string' ? { bear: chartPatch.bear } : {}),
+      ...(typeof chartPatch.patternBull === 'string' ? { patternBull: chartPatch.patternBull } : {}),
+      ...(typeof chartPatch.patternBear === 'string' ? { patternBear: chartPatch.patternBear } : {}),
+      ...(typeof chartPatch.neutral === 'string' ? { neutral: chartPatch.neutral } : {}),
+      ...(typeof chartPatch.muted === 'string' ? { muted: chartPatch.muted } : {}),
+      ...(typeof chartPatch.bg === 'string' ? { bg: chartPatch.bg } : {}),
+      ...(typeof chartPatch.text === 'string' ? { text: chartPatch.text } : {}),
+      ...(typeof chartPatch.grid === 'string' ? { grid: chartPatch.grid } : {}),
+      ...(typeof chartPatch.border === 'string' ? { border: chartPatch.border } : {}),
+      ...(typeof chartPatch.crosshair === 'string' ? { crosshair: chartPatch.crosshair } : {}),
+      ...(typeof chartPatch.crosshairLabel === 'string' ? { crosshairLabel: chartPatch.crosshairLabel } : {}),
+      ...(typeof chartPatch.rsi === 'string' ? { rsi: chartPatch.rsi } : {}),
+    });
+    const ui: UiVars = { ...base.ui };
+    for (const [k, v] of Object.entries(item.ui)) {
+      if (k in ui && typeof v === 'string') (ui as Record<string, string>)[k] = v;
+    }
+    return {
+      id: `${item.addonId}:${item.id}`,
+      label: item.label,
+      hint: item.hint || `From ${item.addonId}`,
+      dark: item.dark,
+      chart,
+      ui,
+    };
+  });
+  mergedThemes = [...THEMES, ...communityThemes];
+  // If the user's saved theme just loaded from an add-on, re-apply it now!
+  let saved: string | null = null;
+  try { saved = localStorage.getItem(THEME_KEY); } catch { /* ignore */ }
+  if (saved && communityThemes.some(t => t.id === saved) && current !== saved) {
+    setTheme(saved, false);
+    return;
+  }
+  for (const fn of listeners) fn();
+}
+
+export const themeById = (id: string | null): Theme => mergedThemes.find(t => t.id === id) ?? MIDNIGHT;
 
 /**
  * The current theme's chart colours. Changed in place by `setTheme`, so the primitives, which read it as they paint, follow
