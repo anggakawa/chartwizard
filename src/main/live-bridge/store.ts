@@ -38,7 +38,7 @@ export type LiveStoreIngest = LiveBridgeIngest & { bars?: LiveMinuteBar[]; quote
 export type LiveViewBase = Omit<LiveBridgeView, 'activeOrderbooks' | 'ticksReceived' | 'booksReceived' | 'alertsReceived'>;
 
 export type LiveStoreDeps = {
-  emit: (u: LiveBridgeUpdate) => void;
+  emit: (u: LiveBridgeUpdate & { view: LiveBridgeView }) => void;
   now: () => number;
   /** Optional local SQLite + live technical confluence enricher applied to every alert. */
   lookupConfluence?: (code: string, live?: ConfluenceLiveContext) => AlertConfluence;
@@ -71,7 +71,7 @@ type SourceState = {
 const newSource = (): SourceState => ({ orderbooks: new Map(), quotes: new Map(), ticks: new Map() });
 
 /** The marker the renderer credits the add-on by. Only the store sets it, so a bridge push cannot claim it. */
-function marked<T extends { source?: 'arthara' }>(source: LiveSource, v: T): T {
+function marked<T extends Pick<LiveTickerQuote, 'source'>>(source: LiveSource, v: T): T {
   const { source: _claimed, ...rest } = v;
   return (source === 'arthara' ? { ...rest, source: 'arthara' } : rest) as T;
 }

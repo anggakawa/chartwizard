@@ -4,6 +4,7 @@ import {
   binFlowRows, deltaInfo, deltaSeries, flowBarGamma, flowBarTooltip, flowProfile, markTooltip, orderflowNote, ORDERFLOW_NOTES,
   PARTIAL_CAUTION, profileInfo, THIN_CAUTION, tradeMarks, tradesInfo, zoneLabel,
 } from '../../../src/renderer/chart/orderflow-indicators';
+import { NO_CRYPTO_LEVELS } from '../../../src/shared/crypto-live';
 import type { ChartOrderflow, OfChartTrade } from '../../../src/shared/orderflow';
 import type { Bar } from '../../../src/shared/types';
 
@@ -24,6 +25,7 @@ describe('orderflowNote', () => {
     expect(orderflowNote({ state: 'none', fetching: true })).toBe(ORDERFLOW_NOTES.fetching);
     expect(orderflowNote(undefined)).toBe(ORDERFLOW_NOTES.noData);
     expect(orderflowNote(of())).toBeNull();
+    expect(ORDERFLOW_NOTES.notIdx).toBe('Order flow is for IDX stocks and crypto.');
   });
 });
 
@@ -82,6 +84,20 @@ describe('the Delta pane', () => {
     expect(delta.compute(bars, { style: 'Delta' }, data({ state: 'none', fetching: true })).note).toBe(ORDERFLOW_NOTES.fetching);
     expect(delta.compute(bars, { style: 'Delta' }).note).toBe(ORDERFLOW_NOTES.noData);
   });
+
+  it('draws crypto in dollars, covered from dollar volume, and says where it came from', () => {
+    const cryptoBars = [bar(1, 1000, 100000), bar(2, 1000, 20000)];
+    const crypto = of({ crypto: true, bars: [{ t: 1, buy: 60000, sell: 20000 }, { t: 2, buy: 0, sell: 5000 }] });
+    const s = deltaSeries(cryptoBars, crypto);
+    expect(s.delta).toEqual([40000, -5000]);
+    expect(s.cumulative).toEqual([40000, 35000]);
+    expect(s.buy).toEqual([60000, 0]);
+    expect(s.sell).toEqual([-20000, -5000]);
+    expect(s.covered).toEqual([0.8, 0.25]);
+    const out = delta.compute(cryptoBars, { style: 'Delta' }, data(crypto));
+    expect(out.info).toBe('In dollars, from Binance.');
+    expect(out.note).toBeUndefined();
+  });
 });
 
 describe('Order-flow levels', () => {
@@ -114,6 +130,15 @@ describe('Order-flow levels', () => {
   });
 
   const def = indicatorDef('flowLevels')!;
+  it('says a crypto chart has no order-flow levels, from any crypto flow state', () => {
+    const states: ChartOrderflow[] = [
+      of({ crypto: true }),
+      { state: 'noCryptoSides', fetching: false },
+      { state: 'cryptoFailed', fetching: false },
+    ];
+    for (const f of states) expect(def.compute([bar(20261119, 1002)], { sessions: '5', basis: 'All trades' }, data(f)).note).toBe(NO_CRYPTO_LEVELS);
+  });
+
   it('gives the chart a profile, and a note on a weekly chart or without trades of that kind', () => {
     const out = def.compute([bar(20261119, 1002)], { sessions: '5', basis: 'All trades' }, data(flow));
     expect(out.profile?.rows).toHaveLength(3);
@@ -250,6 +275,14 @@ describe('Big trades', () => {
     expect(def.compute([bar(20261119)], { size: 5000 }, data(of({ trades }))).marks).toEqual([]);
     expect(def.compute(bars, { size: 5000 }, data({ state: 'notIdx', fetching: false }))).toMatchObject({ lines: [], note: ORDERFLOW_NOTES.notIdx });
   });
+  it('says a crypto chart has no big trades, from any crypto flow state', () => {
+    const states: ChartOrderflow[] = [
+      of({ crypto: true }),
+      { state: 'noCryptoSides', fetching: false },
+      { state: 'cryptoFailed', fetching: false },
+    ];
+    for (const f of states) expect(def.compute(bars, { size: 5000 }, data(f)).note).toBe(NO_CRYPTO_LEVELS);
+  });
 });
 
 describe('the credit Arthara is owed', () => {
@@ -270,6 +303,16 @@ describe('the credit Arthara is owed', () => {
       expect(indicatorDef(id)!.description).toContain('From Invezgo or Arthara order flow.');
       expect(indicatorDef(id)!.description).not.toContain('From Invezgo order flow');
     }
+  });
+
+  it('names crypto in the descriptions of what works on it, and keeps the rest IDX-only', () => {
+    expect(indicatorDef('delta')!.description).toContain('IDX stocks, and crypto from Binance.');
+    for (const id of ['bookPressure', 'bookWalls', 'bookMicroprice', 'bookOfi', 'bookImpact']) {
+      expect(indicatorDef(id)!.description, id).toContain('Intraday IDX and crypto charts.');
+      expect(indicatorDef(id)!.description, id).not.toContain('Intraday IDX charts.');
+    }
+    expect(indicatorDef('flowLevels')!.description).toContain('Daily and intraday IDX charts.');
+    expect(indicatorDef('bigTrades')!.description).toContain('Intraday IDX charts.');
   });
 });
 

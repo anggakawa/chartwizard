@@ -9,7 +9,7 @@
 export const PROVIDERS = [
   { id: 'eodhd', name: 'EODHD', tokenEnv: 'EODHD_API_TOKEN', has: { fundamentals: true, sectors: true, live: true, intraday: false }, experimental: false },
   { id: 'yahoo', name: 'Yahoo Finance', tokenEnv: null, has: { fundamentals: true, sectors: false, live: true, intraday: true }, experimental: true },
-  { id: 'crypto', name: 'Binance + OKX', tokenEnv: null, has: { fundamentals: false, sectors: false, live: true, intraday: false }, experimental: false },
+  { id: 'crypto', name: 'Binance + OKX', tokenEnv: null, has: { fundamentals: false, sectors: false, live: true, intraday: true }, experimental: false },
 ] as const;
 
 /** The provider's name as the provider list shows it: an experimental one says so. */

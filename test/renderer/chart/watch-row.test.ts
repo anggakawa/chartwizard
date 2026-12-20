@@ -48,6 +48,17 @@ it('keeps the stored quote without a live price, for another day\'s, and once th
   expect(withLiveQuote(final, live(), TUE)).toBe(final);
 });
 
+it('moves a crypto row after midnight WIB on a Sunday, when its date is still the UTC day before', () => {
+  const at = Date.parse('2026-12-20T01:00:00+07:00'); // Sunday 01:00 WIB = Saturday 18:00 UTC
+  const stored = q({ code: 'BTC-USD', date: 20261219, last: 70000, change: 500, changePct: 0.72, live: true, spark: [69000, 70000] });
+  const crypto = live({
+    code: 'BTC-USD', source: 'binance', date: 20261219, asOf: at / 1000 - 5, lastPrice: 70500, prevClose: 69500,
+  });
+  const now = withLiveQuote(stored, crypto, at);
+  expect(now).not.toBe(stored);
+  expect(now).toMatchObject({ code: 'BTC-USD', date: 20261219, last: 70500, live: true, realtime: true, spark: [69000, 70500] });
+});
+
 it('draws the pressure from the middle, sellers to the left and buyers to the right', () => {
   expect(pressureCells(-42)).toMatchObject({ text: '−42', tone: 'down', left: 29, width: 21 });
   expect(pressureCells(31)).toMatchObject({ text: '+31', tone: 'up', left: 50, width: 15.5 });

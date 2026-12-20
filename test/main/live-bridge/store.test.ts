@@ -84,7 +84,7 @@ describe('live store precedence', () => {
     expect(updates[0].orderbooks?.map(b => `${b.code}:${b.lastPrice}`)).toEqual(['BBCA:10000']);
     expect(updates[0].removedBooks).toEqual(['GOTO']);
     expect(updates[0].quotes?.map(q => `${q.code}:${q.lastPrice}`)).toEqual(['BBCA:10000']);
-    expect(updates[0].view.activeOrderbooks).toEqual(['BBCA']);
+    expect(updates[0].view?.activeOrderbooks).toEqual(['BBCA']);
   });
 
   it('a bridge removal keeps the add-on book on screen', () => {

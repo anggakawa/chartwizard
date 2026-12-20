@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Bar } from '../../../src/engine/index';
 import { BOOK_NOTES, withLiveBook } from '../../../src/renderer/chart/book-indicators';
-import { defaultParams, indicatorDef, lineTemplates } from '../../../src/renderer/chart/indicators';
+import { defaultParams, indicatorDef, instanceLabel, lineTemplates, parseSaved } from '../../../src/renderer/chart/indicators';
 import { levelRows } from '../../../src/renderer/chart/LevelsPrimitive';
+import { ADDON_ATTRIBUTION } from '../../../src/shared/arthara-addon';
 import type { ChartBook } from '../../../src/shared/book-pressure';
 import type { ChartPayload } from '../../../src/shared/ipc';
 import type { LiveOrderbook } from '../../../src/shared/live-feed';
@@ -28,6 +29,7 @@ describe('Book Pressure', () => {
   it('says why it is empty', () => {
     expect(run('bookPressure', undefined).note).toBe(BOOK_NOTES.noData);
     expect(run('bookPressure', { state: 'notIdx' }).note).toBe(BOOK_NOTES.notIdx);
+    expect(BOOK_NOTES.notIdx).toBe('Order book data is for IDX stocks and crypto.');
     expect(run('bookPressure', ok({ barSec: null })).note).toBe(BOOK_NOTES.notIntraday);
     expect(run('bookPressure', ok()).note).toBe(BOOK_NOTES.noMinutes);
   });
@@ -48,6 +50,14 @@ describe('Book Walls', () => {
     expect(run('bookWalls', ok()).note).toBe(BOOK_NOTES.noLive);
     expect(run('bookWalls', ok({ live: { bids: WALLED.offers, offers: WALLED.offers } })).note).toBe(BOOK_NOTES.noWalls);
     expect(run('bookWalls', { state: 'notIdx' }).note).toBe(BOOK_NOTES.notIdx);
+  });
+  it('labels a crypto wall in coins, keeping four significant digits below 1', () => {
+    const walled = run('bookWalls', ok({ crypto: true, live: WALLED }));
+    expect(levelRows(walled).map(r => [r.line.label, r.price])).toEqual([['Bid wall 900 coins', 143]]);
+    const one = { bids: lots(145, -1, [0.01, 0.01, 0.01, 0.01, 1.25, 0.01]), offers: lots(146, 1, [0.01, 0.01, 0.01, 0.01, 0.01, 0.01]) };
+    expect(run('bookWalls', ok({ crypto: true, live: one })).lines.map(l => l.label)).toContain('Bid wall 1.25 coins');
+    const tiny = { bids: lots(145, -1, [0.01, 0.01, 0.01, 0.01, 0.123456, 0.01]), offers: lots(146, 1, [0.01, 0.01, 0.01, 0.01, 0.01, 0.01]) };
+    expect(run('bookWalls', ok({ crypto: true, live: tiny })).lines.map(l => l.label)).toContain('Bid wall 0.1235 coins');
   });
 });
 
@@ -98,6 +108,33 @@ describe('Book Impact', () => {
     expect(at(10_000_000, ok()).note).toBe(BOOK_NOTES.noLive);
     expect(at(10_000_000, ok({ live: { bids: lots(145, -1, [1]), offers: lots(146, 1, [1]) } })).note).toBe(BOOK_NOTES.noDepth);
     expect(at(1_000_000, { state: 'notIdx' }).note).toBe(BOOK_NOTES.notIdx);
+  });
+  it('trades the crypto dollar notional one coin a lot', () => {
+    const level = (price: number, lot: number) => ({ price, lot, freq: 1, pct: null });
+    const live = { bids: [level(100, 1), level(95, 1)], offers: [level(110, 1), level(120, 1)] };
+    const crypto = ok({ crypto: true, live });
+    // $150 buys one coin at 110 and $40 at 120; selling it fills one at 100 and $50 at 95.
+    const out = def.compute(bars, { ...defaultParams(def), notionalUsd: 150, notional: 1_000_000 }, { flow: { state: 'off' }, book: crypto });
+    expect(out.lines[0].values[2]).toBeCloseTo(150 / (1 + 40 / 120), 9);
+    expect(out.lines[1].values[2]).toBeCloseTo(150 / (1 + 50 / 95), 9);
+    expect(out.note).toBeUndefined();
+  });
+  it('prices its IDX and crypto notionals separately, and keeps old saved instances on the defaults', () => {
+    expect(def.params.map(p => [p.key, p.label, p.kind === 'number' ? p.default : null])).toEqual([
+      ['notional', 'Notional for IDX (Rp)', 10_000_000],
+      ['notionalUsd', 'Notional for crypto ($)', 10_000],
+    ]);
+    expect(instanceLabel(def, defaultParams(def))).toBe('Book impact');   // the info names the amount in use
+    const deep = ok({ live: { bids: lots(100, -1, [100_000]), offers: lots(110, 1, [100_000]) } });
+    expect(at(10_000_000, deep).info).toBe('For Rp10 m.');
+    expect(at(10_000_000, { ...deep, crypto: true } as ChartBook).info).toBe('For $10 K.');
+    expect(at(10_000_000, { ...deep, arthara: true } as ChartBook).info).toBe(`For Rp10 m. ${ADDON_ATTRIBUTION}`);
+    const [saved] = parseSaved(JSON.stringify([{ uid: 'a', id: 'bookImpact', params: { notional: 500_000 } }]));
+    expect(saved.params).toEqual({ notional: 500_000, notionalUsd: 10_000 });
+    const wide = ok({ crypto: true, live: { bids: lots(100, -1, [1000, 1000]), offers: lots(110, 1, [1000, 1000]) } });
+    const out = def.compute(bars, { notional: 1_000_000 }, { flow: { state: 'off' }, book: wide });
+    expect(out.lines[0].values[2]).toBeCloseTo(110, 9);
+    expect(out.note).toBeUndefined();
   });
 });
 

@@ -142,6 +142,27 @@ describe('bookOfi', () => {
     expect(bookOfi(b([], [[1001, 100]]), full)).toBeNull();
     expect(bookOfi(full, b([[1000, 100]], []))).toBeNull();
   });
+
+  it('with windowed books, ignores a level leaving or entering the visible top and counts an order added inside it', () => {
+    const prev = b([[100, 10], [99.97, 10], [99.94, 10]], [[101, 10], [101.03, 10], [101.06, 10]]);
+    // An order at 99.99 inside the window pushes the deepest level 99.94 out of view.
+    const cur = b([[100, 10], [99.99, 40], [99.97, 10]], [[101, 10], [101.03, 10], [101.06, 10]]);
+    expect(bookOfi(prev, cur, undefined, true)).toBe(40);
+    expect(bookOfi(prev, cur)).toBe(30);
+  });
+
+  it('with windowed books, ignores a deeper level entering the visible top', () => {
+    const prev = b([[100, 10], [99.97, 10]], [[101, 10], [101.03, 10]]);
+    const cur = b([[100, 10], [99.97, 10], [99.91, 50]], [[101, 10], [101.03, 10]]);
+    expect(bookOfi(prev, cur, undefined, true)).toBe(0);
+    expect(bookOfi(prev, cur)).toBe(50);
+  });
+
+  it('with windowed books, a jump of the whole book still counts', () => {
+    const prev = b([[1000, 100]], [[1001, 100]]);
+    const cur = b([[1100, 100]], [[1101, 100]]);
+    expect(bookOfi(prev, cur, undefined, true)).toBe(200);
+  });
 });
 
 describe('priceForNotional', () => {

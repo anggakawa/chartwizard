@@ -29,6 +29,8 @@ export type ChartBook =
     arthara: boolean;
     /** The book now; absent while none streams. */
     live?: BookSides;
+    /** A crypto coin's book: its lots are whole coins and its money dollars. */
+    crypto?: true;
   };
 
 const WIB_OFFSET_MS = 7 * 3600_000;
@@ -89,14 +91,18 @@ export function micropriceBps(b: BookSides): number | null {
  * `bestBid · (1 − bandBps/10⁴)` and offer levels at or below `bestOffer · (1 + bandBps/10⁴)` count, so the band follows the
  * tick size (a one-rupiah IDX tick at 145 is 69 bps) rather than the mid. The bid lots added less the offer lots added since
  * `prev`. Null when either book lacks a side or a best level is not finite.
+ * `windowed`: the books are only the top levels of deeper ones (a crypto exchange's), so a price that just came into view is not
+ * an order just added: prices beyond the last one either book shows are left out.
  */
-export function bookOfi(prev: BookSides, cur: BookSides, bandBps = 15): number | null {
+export function bookOfi(prev: BookSides, cur: BookSides, bandBps = 15, windowed = false): number | null {
   if (prev.bids.length === 0 || prev.offers.length === 0 || cur.bids.length === 0 || cur.offers.length === 0) return null;
   const s = sides(cur);
   const bestBid = s.bids[0].price, bestOffer = s.offers[0].price;
   if (!Number.isFinite(bestBid) || !Number.isFinite(bestOffer)) return null;
-  const bidFloor = bestBid * (1 - bandBps / 10_000);
-  const offerCap = bestOffer * (1 + bandBps / 10_000);
+  const lowest = (ls: readonly Level[]): number => Math.min(...ls.map((l) => l.price));
+  const highest = (ls: readonly Level[]): number => Math.max(...ls.map((l) => l.price));
+  const bidFloor = Math.max(bestBid * (1 - bandBps / 10_000), ...(windowed ? [lowest(cur.bids), lowest(prev.bids)] : []));
+  const offerCap = Math.min(bestOffer * (1 + bandBps / 10_000), ...(windowed ? [highest(cur.offers), highest(prev.offers)] : []));
   const sum = (ls: readonly Level[], keep: (l: Level) => boolean): number => ls.reduce((a, l) => (keep(l) ? a + l.lot : a), 0);
   const dBid = sum(cur.bids, (l) => l.price >= bidFloor) - sum(prev.bids, (l) => l.price >= bidFloor);
   const dAsk = sum(cur.offers, (l) => l.price <= offerCap) - sum(prev.offers, (l) => l.price <= offerCap);
@@ -104,18 +110,18 @@ export function bookOfi(prev: BookSides, cur: BookSides, bandBps = 15): number |
 }
 
 /**
- * The average price (VWAP) to trade `notional` rupiah: `buy` walks the offers from the best, `sell` the bids. Each level
- * holds lot·100 shares worth shares·price, and the level where the notional runs out fills in part. Null when that side
+ * The average price (VWAP) to trade `notional` rupiah (dollars, for crypto): `buy` walks the offers from the best, `sell` the bids. Each level
+ * holds lot·`lotSize` shares worth shares·price (a crypto lot is one coin), and the level where the notional runs out fills in part. Null when that side
  * holds less than `notional`, or `notional` is not positive.
  */
-export function priceForNotional(b: BookSides, side: 'buy' | 'sell', notional: number): number | null {
+export function priceForNotional(b: BookSides, side: 'buy' | 'sell', notional: number, lotSize = 100): number | null {
   if (!Number.isFinite(notional) || !(notional > 0)) return null;
   const s = sides(b);
   const levels = side === 'buy' ? s.offers : s.bids;
   let left = notional, shares = 0;
   for (const l of levels) {
     if (!(l.lot > 0) || !(l.price > 0)) continue;
-    const take = Math.min(left, l.lot * 100 * l.price);
+    const take = Math.min(left, l.lot * lotSize * l.price);
     shares += take / l.price;
     left -= take;
     if (left <= 0) break;

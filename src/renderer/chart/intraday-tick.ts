@@ -15,3 +15,11 @@ export const tickDue = (wasOpen: boolean, isOpen: boolean, visible: boolean): bo
  */
 export const refreshVersion = (tf: ChartTf, tick: number, enabled: boolean, source: 'provider' | 'addon' = 'provider'): string =>
   (enabled && isIntradayTf(tf) ? `|${tick}${source === 'addon' ? '|addon' : ''}` : '');
+
+/**
+ * The part of a crypto pane's data version: an intraday pane follows the crypto tick each visible minute, and D and W follow
+ * the UTC day so a daily chart reloads at 00:00 UTC. Empty while crypto does not come from the exchanges, so turning crypto
+ * live on or off reloads its panes.
+ */
+export const cryptoVersion = (tf: ChartTf, tick: number, on: boolean, utcDay: number): string =>
+  (!on ? '' : isIntradayTf(tf) ? `|${tick}` : `|${utcDay}`);

@@ -3,6 +3,7 @@
 import type { Bar } from '../../engine/index';
 import { ADDON_ATTRIBUTION } from '../../shared/arthara-addon';
 import { isMinuteKey } from '../../shared/bar-time';
+import { NO_CRYPTO_LEVELS, NO_OKX_DELTA } from '../../shared/crypto-live';
 import { OF_MAX_TRADES, type ChartOrderflow, type OfChartTrade, type OfLevelRow } from '../../shared/orderflow';
 import { against, levelWindow, mergeLevels, tickSize, zones, type LevelBasis, type Zone } from '../../shared/orderflow-math';
 import { fmtPrice, ymdToIso } from '../format';
@@ -10,7 +11,9 @@ import { fmtPrice, ymdToIso } from '../format';
 /** Why an order-flow indicator has nothing to draw. */
 export const ORDERFLOW_NOTES = {
   off: 'Order flow is off. Turn it on in Settings.',
-  notIdx: 'Order flow is IDX stock data.',
+  notIdx: 'Order flow is for IDX stocks and crypto.',
+  noCryptoSides: NO_OKX_DELTA,
+  cryptoFailed: 'Binance could not be read for this coin. It is asked again when the chart reloads.',
   none: 'No order flow stored for this stock yet.',
   fetching: 'No order flow stored for this stock yet. Fetching the last 20 sessions…',
   noData: 'Order flow is not loaded.',
@@ -49,6 +52,7 @@ export function deltaSeries(bars: readonly Bar[], of: Extract<ChartOrderflow, { 
 } {
   const by = new Map(of.bars.map((b) => [b.t, b]));
   const delta: number[] = [], cumulative: number[] = [], buy: number[] = [], sell: number[] = [], covered: number[] = [];
+  const value = of.crypto ? (x: number): number => x : lots;
   let total = 0, running = false;
   for (const b of bars) {
     const o = by.get(b.t);
@@ -57,12 +61,12 @@ export function deltaSeries(bars: readonly Bar[], of: Extract<ChartOrderflow, { 
       running = false;
       continue;
     }
-    total = running ? total + lots(o.buy - o.sell) : lots(o.buy - o.sell);
+    total = running ? total + value(o.buy - o.sell) : value(o.buy - o.sell);
     running = true;
-    delta.push(lots(o.buy - o.sell));
+    delta.push(value(o.buy - o.sell));
     cumulative.push(total);
-    buy.push(lots(o.buy));
-    sell.push(-lots(o.sell));
+    buy.push(value(o.buy));
+    sell.push(-value(o.sell));
     covered.push(b.v > 0 ? Math.min(1, (o.buy + o.sell) / b.v) : NaN);
   }
   return { delta, cumulative, buy, sell, covered };
@@ -70,13 +74,21 @@ export function deltaSeries(bars: readonly Bar[], of: Extract<ChartOrderflow, { 
 
 /**
  * 'Last bar: 62% of volume had an aggressor.', with the thin-stock and partial cautions after it; '' when there is nothing to say.
- * `partial`: some drawn bar belongs to a session that was not read whole (an intraday chart's bars carry the flag).
+ * `partial`: some drawn bar belongs to a session that was not read whole (an intraday chart's bars carry the flag). A crypto
+ * coin's delta is in dollars, from Binance, and its bars have no aggressor share to print.
  */
-export function deltaInfo(covered: readonly number[], thin: boolean, partial = false): string {
+export function deltaInfo(covered: readonly number[], thin: boolean, partial = false, crypto = false): string {
+  if (crypto) return 'In dollars, from Binance.';
   let last = NaN;
   for (let i = covered.length - 1; i >= 0 && Number.isNaN(last); i--) last = covered[i];
   const parts = [Number.isNaN(last) ? '' : `Last bar: ${Math.round(last * 100)}% of volume had an aggressor.`, thin ? THIN_CAUTION : '', partial ? PARTIAL_CAUTION : ''];
   return parts.filter((x) => x !== '').join(' ');
+}
+
+/** Why order-flow levels and big trades are unavailable to a crypto chart, or null when the flow is not crypto's. */
+export function cryptoLevelsNote(of: ChartOrderflow | undefined): string | null {
+  return of?.state === 'noCryptoSides' || of?.state === 'cryptoFailed' || (of?.state === 'ok' && of.crypto === true)
+    ? NO_CRYPTO_LEVELS : null;
 }
 
 /** The levels as the chart draws them: one row a price, the two zones, and how many sessions they are made of. */

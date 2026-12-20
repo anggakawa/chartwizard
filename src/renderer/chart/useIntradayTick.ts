@@ -8,15 +8,16 @@ import { tickDue } from './intraday-tick';
 const TICK_MS = 60_000;
 const visible = () => document.visibilityState === 'visible';
 
-export function useIntradayTick(): number {
+/** `isOpen` says whether the market trades now: IDX's session by default, always for crypto, never when none is shown. */
+export function useIntradayTick(isOpen: (now: Date) => boolean = idxSessionOpen): number {
   const [tick, setTick] = useState(0);
   useEffect(() => {
     // Whether the session was open at the previous check, so its close ticks once.
-    let wasOpen = idxSessionOpen(new Date());
+    let wasOpen = isOpen(new Date());
     const check = () => {
-      const isOpen = idxSessionOpen(new Date());
-      if (tickDue(wasOpen, isOpen, visible())) setTick(t => t + 1);
-      wasOpen = isOpen;
+      const open = isOpen(new Date());
+      if (tickDue(wasOpen, open, visible())) setTick(t => t + 1);
+      wasOpen = open;
     };
     const timer = window.setInterval(check, TICK_MS);
     // Coming back into view refreshes at once, rather than up to a minute later.
@@ -25,6 +26,6 @@ export function useIntradayTick(): number {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', check);
     };
-  }, []);
+  }, [isOpen]);
   return tick;
 }

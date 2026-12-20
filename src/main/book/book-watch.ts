@@ -3,6 +3,7 @@
 // sum of its order flow.
 import { minuteKey } from '../../shared/bar-time';
 import { bookOfi, bookPressure, continuousTrading, micropriceBps, type BookMinute, type BookReading, type BookSides } from '../../shared/book-pressure';
+import { isCryptoVenue } from '../../shared/crypto-live';
 import { LIVE_ORDERBOOK_STALE_MS, WIB_OFFSET_S, wibDayKey, type LiveOrderbook } from '../../shared/live-feed';
 import { marketOf } from '../../shared/markets';
 
@@ -38,6 +39,8 @@ type State = {
    */
   prev: BookSides | null;
   addon: boolean;
+  /** A crypto exchange's book: it trades around the clock, and stands until `removed` says its stream is gone. */
+  crypto: boolean;
   /** When the standing book came. */
   since: number;
   /** Up to when the standing book is counted. */
@@ -93,7 +96,8 @@ export function createBookWatch(d: {
     if (st.minute === null) return;
     const m = minuteOf(st.minute);
     if (m.s > 0) {
-      rows.push({ code, ...m, addon: st.minute.addon });
+      // Stored under the code the chart asks for, which for crypto names its market.
+      rows.push({ code: st.crypto ? `${code}.CC` : code, ...m, addon: st.minute.addon });
       st.done.push(m);
     }
     st.minute = null;
@@ -112,10 +116,10 @@ export function createBookWatch(d: {
     if (st.p !== null && st.addon && !d.connected()) drop(st);
     if (now - from > GAP_MS) st.prev = null;
     else if (st.p !== null) {
-      const to = st.addon ? now : Math.min(now, st.since + LIVE_ORDERBOOK_STALE_MS);
+      const to = st.addon || st.crypto ? now : Math.min(now, st.since + LIVE_ORDERBOOK_STALE_MS);
       for (let a = from; a < to;) {
         const b = Math.min(to, (Math.floor(a / 60_000) + 1) * 60_000);
-        if (continuousTrading(a)) {
+        if (st.crypto || continuousTrading(a)) {
           const minute = minuteAt(code, st, keyOf(a));
           minute.sum += st.p * (b - a);
           minute.ms += b - a;
@@ -131,12 +135,14 @@ export function createBookWatch(d: {
         a = b;
       }
     }
-    if (st.p !== null && !st.addon && now >= st.since + LIVE_ORDERBOOK_STALE_MS) drop(st);
+    if (st.p !== null && !st.addon && !st.crypto && now >= st.since + LIVE_ORDERBOOK_STALE_MS) drop(st);
     if (st.minute !== null && st.minute.t !== keyOf(now)) finishMinute(code, st);
     while (st.spans.length > 0 && st.spans[0].to <= now - WINDOW_MS) st.spans.shift();
   }
 
   function average(st: State, now: number): number | null {
+    // An IDX reading fades over its window; a coin's exchange never pauses, so one without a book has dropped.
+    if (st.crypto && st.p === null) return null;
     let sum = 0, ms = 0;
     for (const s of st.spans) {
       const len = s.to - Math.max(s.from, now - WINDOW_MS);
@@ -202,19 +208,20 @@ export function createBookWatch(d: {
         const p = bookPressure(b);
         if (st === undefined) {
           if (p === null) continue;
-          st = { p: null, micro: null, prev: null, addon: false, since: now, at: now, spans: [], minute: null, done: [], sent: null };
+          st = { p: null, micro: null, prev: null, addon: false, crypto: isCryptoVenue(b.source), since: now, at: now, spans: [], minute: null, done: [], sent: null };
           states.set(b.code, st);
         }
         settle(b.code, st, now);
         st.p = p;
         st.addon = b.source === 'arthara';
+        st.crypto = isCryptoVenue(b.source);
         st.since = now;
         if (p === null) drop(st);
         else {
           // The book as the shared math reads it: the add-on's levels carry fields (freq, pct) it has no use for.
           const cur: BookSides = { bids: b.bids.map(({ price, lot }) => ({ price, lot })), offers: b.offers.map(({ price, lot }) => ({ price, lot })) };
           st.micro = micropriceBps(cur);
-          const flow = st.prev === null || !continuousTrading(now) ? null : bookOfi(st.prev, cur);
+          const flow = st.prev === null || !(st.crypto || continuousTrading(now)) ? null : bookOfi(st.prev, cur, undefined, st.crypto);
           if (flow !== null) {
             const minute = minuteAt(b.code, st, keyOf(now));
             minute.ofi = (minute.ofi ?? 0) + flow;

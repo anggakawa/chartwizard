@@ -1134,3 +1134,64 @@
   font-weight: 600;
   color: var(--text-strong);
 }
+
+/* Crypto order book desk (Binance / OKX) */
+
+.ob-table-scroll {
+  overflow-x: auto;
+}
+
+.ob-crypto-table {
+  table-layout: auto;
+}
+
+.ob-crypto-table .ob-px-col,
+.ob-crypto-table .ob-px {
+  width: auto;
+}
+
+.ob-amt-cell {
+  position: relative;
+}
+
+.ob-px-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.ob-px-btn:hover {
+  background: var(--accent-soft);
+  border-radius: 3px;
+}
+
+.ob-px-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-radius: 3px;
+}
+
+.ob-spread {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.ob-credit-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-top: 1px solid var(--border-soft);
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.ob-credit-note {
+  color: var(--muted);
+}

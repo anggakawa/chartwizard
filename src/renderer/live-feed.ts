@@ -10,6 +10,7 @@ import type {
   LiveTick,
   LiveTickerQuote,
 } from '../shared/live-feed';
+import { isCryptoVenue, type CryptoLiveState } from '../shared/crypto-live';
 import { bareCode } from '../shared/markets';
 import { api } from './api';
 
@@ -28,6 +29,8 @@ const ticksByCode = new Map<string, readonly LiveTick[]>();
 let radarAlerts: readonly LiveRadarAlert[] = EMPTY_ALERTS;
 const alertIds = new Set<string>();
 let activeOrderbooksList: readonly string[] = [];
+let crypto: CryptoLiveState = { venues: {}, problems: {} };
+const cryptoListeners = new Set<Listener>();
 
 const viewListeners = new Set<Listener>();
 const bookListListeners = new Set<Listener>();
@@ -48,7 +51,8 @@ function sameStringList(a: readonly string[], b: readonly string[]): boolean {
 }
 
 function syncActiveBooksList(): void {
-  const next = [...orderbooks.keys()].sort();
+  // The exchanges' books are their coins' own: the list is of the IDX stocks a feed streams.
+  const next = [...orderbooks.values()].filter(b => !isCryptoVenue(b.source)).map(b => b.code).sort();
   if (!sameStringList(activeOrderbooksList, next)) {
     activeOrderbooksList = next;
     emitSet(bookListListeners);
@@ -105,7 +109,10 @@ function applySnapshot(snap: LiveBridgeSnapshot): void {
   for (const a of list) alertIds.add(a.id);
   radarAlerts = list;
 
+  if (snap.crypto !== undefined) crypto = snap.crypto;
+
   emitSet(viewListeners);
+  emitSet(cryptoListeners);
   syncActiveBooksList();
   emitSet(alertListeners);
   for (const [code, set] of bookListeners) if (orderbooks.has(code)) emitSet(set);
@@ -114,8 +121,14 @@ function applySnapshot(snap: LiveBridgeSnapshot): void {
 }
 
 function applyUpdate(u: LiveBridgeUpdate): void {
-  view = u.view;
-  emitSet(viewListeners);
+  if (u.view !== undefined) {
+    view = u.view;
+    emitSet(viewListeners);
+  }
+  if (u.crypto !== undefined) {
+    crypto = u.crypto;
+    emitSet(cryptoListeners);
+  }
 
   let listChanged = false;
   if (u.removedBooks) {
@@ -185,6 +198,18 @@ export function useLiveBridgeView(): LiveBridgeView | null {
       return () => { viewListeners.delete(cb); };
     },
     () => view,
+  );
+}
+
+/** Which exchange streams each crypto coin, and what is wrong with those that have none. */
+export function useCryptoLive(): CryptoLiveState {
+  ensureStarted();
+  return useSyncExternalStore(
+    cb => {
+      cryptoListeners.add(cb);
+      return () => { cryptoListeners.delete(cb); };
+    },
+    () => crypto,
   );
 }
 

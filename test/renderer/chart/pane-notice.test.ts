@@ -14,9 +14,17 @@ it('says a ticker with no stored bars, in the words the messages bar uses', () =
   expect(noBarsText('BBCA', 'D')).toBe('No bars stored for BBCA yet. Run Sync now, or check the code.');
 });
 
-it('a US or crypto ticker without bars names EODHD and its bare code, since a sync never fetches it', () => {
+it('a US ticker without bars names EODHD and its bare code, since a sync never fetches it', () => {
   expect(noBarsText('AAPL.US', 'D')).toBe('No bars from EODHD for AAPL.');
-  expect(paneNotice('BTC-USD.CC', payload('BTC-USD.CC', 0), null)).toBe('No bars from EODHD for BTC-USD.');
+  expect(noBarsText('AAPL.US', '15m')).toBe('No intraday bars from Yahoo Finance for AAPL.');
+});
+
+it('a crypto pair without bars names Binance and OKX on every timeframe', () => {
+  expect(noBarsText('BTC-USD.CC', 'D')).toBe('No bars from the crypto source in Settings → Data for BTC-USD.');
+  expect(noBarsText('BTC-USD.CC', 'W')).toBe('No bars from the crypto source in Settings → Data for BTC-USD.');
+  expect(noBarsText('BTC-USD.CC', '5m')).toBe('No bars from Binance or OKX for BTC-USD.');
+  expect(noBarsText('BTC-USD.CC', '15m', 'arthara')).toBe('No bars from Binance or OKX for BTC-USD.');
+  expect(paneNotice('BTC-USD.CC', payload('BTC-USD.CC', 0), null)).toBe('No bars from the crypto source in Settings → Data for BTC-USD.');
 });
 
 it('says nothing for a chart with bars, or one still loading', () => {

@@ -1,3 +1,4 @@
+import type { CryptoVenue } from '../../shared/crypto-live';
 import type { CorpAction, RawBar, SymbolInfo } from '../../shared/data-types';
 import type { IntradayTf } from '../../shared/intraday';
 import type { ForeignMarket } from '../../shared/markets';
@@ -11,7 +12,16 @@ export type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;
 export type LiveQuote = { code: string; timestamp: number; open: number; high: number; low: number; close: number; volume: number };
 
 /** Intraday bars, oldest first, at traded prices and keyed by minute key; `asOf` is the quote time in Unix seconds, if sent. */
-export type IntradayBars = { bars: Bar[]; asOf: number | null };
+export type IntradayBars = {
+  bars: Bar[]; asOf: number | null;
+  /** The exchange the bars came from; only the crypto pair has more than one. */
+  venue?: CryptoVenue;
+  /** The volume each bar's buyers and sellers started, where the exchange reports it, in the bars' own volume unit. */
+  flow?: TakerBar[];
+};
+
+/** A bar's volume by the side that started the trades. `t`: the bar's key. */
+export type TakerBar = { t: number; buy: number; sell: number };
 
 export interface DataProvider {
   readonly id: string;
@@ -38,6 +48,10 @@ export interface DataProvider {
   liveQuotes?(codes: readonly string[]): Promise<LiveQuote[]>;
   /** The intraday bars of one bare IDX code over the timeframe's history; only Yahoo has them. */
   intraday?(code: string, tf: IntradayTf): Promise<IntradayBars>;
+  /** The newest daily bars' volume by side, oldest first; null when the exchange serving the code does not report it. */
+  takerDays?(code: string): Promise<TakerBar[] | null>;
+  /** The exchange trading the code now, which its live data is taken from; rejects when none does or none can be read. */
+  venueOf?(code: string): Promise<CryptoVenue>;
 }
 
 /**

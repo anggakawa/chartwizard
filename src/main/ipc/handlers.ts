@@ -45,7 +45,7 @@ import { isIntradaySource, isIntradayTf, isScanIntradayTf, type IntradayTf } fro
 import { isMarket, marketOf, type Market } from '../../shared/markets';
 import { isChartTf, type ChartPayload, type ChartRequest, type IdxInvoke, type LiveFocus, type McpView, type ReplaySessionRecord, type RestoreResult, type ScannerList, type ScannerRow, type SettingsView, type TickerItem } from '../../shared/ipc';
 import type { LicenseLink } from '../../shared/license';
-import { isMainProvider, isProviderId } from '../../shared/providers';
+import { CRYPTO_PROVIDER, isMainProvider, isProviderId } from '../../shared/providers';
 import { screenerBrokers, withBrokerMetrics } from '../screener/broker-metrics';
 import { screenerFlow } from '../screener/flow-metrics';
 import { parseScreens, type Screen, type ScreenerPayload, type ScreenerRow, type SnapshotInfo } from '../../shared/screener';
@@ -84,7 +84,10 @@ import type { LicenseService } from '../license/service';
 import type { AddonStatus } from '../arthara-addon/status';
 import type { McpSnippets } from '../mcp/snippets';
 import { sameFile } from '../paths';
-import { acceptedNotices, getCryptoProvider, setCryptoProvider } from '../provider-settings';
+import { acceptedNotices, cryptoSource, getCryptoProvider, setCryptoProvider } from '../provider-settings';
+import type { CryptoLive } from '../crypto-live/live';
+import { dayDelta, intradayDelta } from '../crypto-live/orderflow';
+import { utcDay } from '../../shared/crypto-live';
 import { loadToken, maskToken, type SafeStorageLike } from '../secrets';
 import {
   activatePaperBook, archivePaperBook, cancelPaperOrder, closePaperPosition, createPaperBook, evaluatePaperTicker,
@@ -155,6 +158,8 @@ export type HandlerDeps = {
   paperWatch?: Pick<PaperWatch, 'changed' | 'seenAt'>;
   /** Follows the watchlist's order books; absent where nothing streams. */
   bookWatch?: Pick<BookWatch, 'changed' | 'readings'>;
+  /** Crypto's live prices and order books from the exchanges; absent where nothing streams. */
+  cryptoLive?: Pick<CryptoLive, 'changed' | 'snapshot'>;
   /** Takes the open chart's focus for the Arthara add-on's stream; absent where there is no stream. */
   setLiveFocus?: (f: LiveFocus) => void;
   /** Unified Add-on Registry; absent in minimal test harnesses that do not exercise add-ons. */
@@ -616,6 +621,12 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
     return at === undefined ? req : { ...req, seenAt: req.seenAt === undefined ? at : laterKey(req.seenAt, at) };
   }
 
+  /** Crypto's source or its data notice changed: the window's charts and the streams follow. */
+  function cryptoChanged(): void {
+    d.cryptoLive?.changed();
+    ctrl.refreshStatus();
+  }
+
   function mcpView(): McpView {
     return { enabled: getSetting(db, KEYS.mcpEnabled) === 'on', lastUsed: d.mcp.lastUsed()?.getTime() ?? null, ...d.mcp.snippets };
   }
@@ -630,16 +641,18 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
     const overrides = ctrl.engineOverrides();
     const last = bars.at(-1);
     const now = d.now();
-    const live = last !== undefined && loaded.asOf !== null && idxSessionOpen(now) && dayOf(last.t) === wibDate(now) ? { date: dayOf(last.t), asOf: loaded.asOf } : null;
+    const crypto = marketOf(code) === 'CC';
+    // Crypto's last bar is always forming; the stream marks it live once it speaks.
+    const live = !crypto && last !== undefined && loaded.asOf !== null && idxSessionOpen(now) && dayOf(last.t) === wibDate(now) ? { date: dayOf(last.t), asOf: loaded.asOf } : null;
     const payload = {
       code, name: tickerName(db, code) ?? code, tf, adjusted, rsiPeriod: resolveConfig(overrides).rsiPeriod, live, notice: loaded.notice,
-      ...(loaded.vendor === 'arthara' ? { historyVendor: 'arthara' as const } : {}),
+      ...(loaded.vendor === 'arthara' ? { historyVendor: 'arthara' as const } : {}), ...(loaded.venue === undefined ? {} : { venue: loaded.venue }),
     };
     if (skipPatterns) {
       return { ...payload, bars, hits: [], detectorErrors: [], flow: { state: 'off' }, orderflow: { state: 'off', fetching: false } };
     }
     const flow = withArthara(ax => chartFlow(db, ax, code, tf, bars));
-    const orderflow = orderflowFor(code, tf, bars, adjusted);
+    const orderflow = crypto ? intradayDelta(loaded.flow) : orderflowFor(code, tf, bars, adjusted);
     const book = withOrderflow(o => chartBook(o, code, tf, bars), chartBook(null, code, tf, bars));
     if (bars.length === 0) return { ...payload, bars, hits: [], detectorErrors: [], flow, orderflow, book };
     const { hits, detectorErrors } = await d.worker.chart(bars, overrides, `${code} ${tf}`);
@@ -652,10 +665,9 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
       // The query orders by code, so the stocks are already in order once the index is moved to the front.
       const idx = active.filter(t => t.market === 'IDX' && (t.type === UNIVERSE_TYPE || t.code === INDEX_CODE));
       // US and crypto charts are fetched when opened, so a market is offered only while a provider serves it: EODHD both, and
-      // crypto's own pick (once its notice is agreed to) crypto.
+      // the exchanges (once their notice is agreed to) crypto.
       const eodhd = ctrl.provider() === 'eodhd';
-      const ccId = getCryptoProvider(db);
-      const crypto = eodhd || (ccId !== '' && ctrl.noticeAccepted(ccId));
+      const crypto = ctrl.noticeAccepted(cryptoSource(db)) && cryptoSource(db) !== 'yahoo';
       const foreign = [...(eodhd ? active.filter(t => t.market === 'US') : []), ...(crypto ? active.filter(t => t.market === 'CC') : [])];
       return [...idx.filter(t => t.code === INDEX_CODE), ...idx.filter(t => t.code !== INDEX_CODE), ...foreign]
         .map(t => ({ code: t.code, name: t.name, lastDate: t.lastDate, market: t.market }));
@@ -686,7 +698,9 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
         return { ...payload, bars, hits: [], detectorErrors: [], flow: { state: 'off' }, orderflow: { state: 'off', fetching: false } };
       }
       const flow = withArthara(ax => chartFlow(db, ax, code, tf, bars));
-      const orderflow = orderflowFor(code, tf, bars, !!adjusted);
+      const orderflow = marketOf(code) === 'CC'
+        ? dayDelta(ctrl.cryptoLive() && bars.length > 0 ? await ctrl.takerDays(code) : { state: 'none' }, tf, bars, utcDay(d.now().getTime()))
+        : orderflowFor(code, tf, bars, !!adjusted);
       const book = chartBook(null, code, tf, bars);
       if (bars.length === 0) return { ...payload, bars, hits: [], detectorErrors: [], flow, orderflow, book };
       const { hits, detectorErrors } = await d.worker.chart(bars, overrides, `${code} ${tf}`);
@@ -871,6 +885,7 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
     async setCryptoProvider(id) {
       if (id !== '' && !isProviderId(id)) throw new Error('Unknown data provider');
       setCryptoProvider(db, id);
+      cryptoChanged();
       return settings();
     },
 
@@ -878,6 +893,7 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
       if (!isProviderId(id)) throw new Error('Unknown data provider');
       const first = !ctrl.noticeAccepted(id);
       ctrl.acceptNotice(id);
+      if (id === CRYPTO_PROVIDER) cryptoChanged();
       // The notice was what held the active provider's sync back: start it now rather than at the next auto-sync.
       if (first && id === ctrl.provider() && ctrl.hasToken()) void ctrl.syncNow();
       return settings();
@@ -912,6 +928,7 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
       if (normalised === null || !normalised.every(isCode)) throw new Error('Watchlist must be a list of ticker codes');
       setJson(db, KEYS.watchlist, [...new Set(normalised)]);
       d.bookWatch?.changed();
+      d.cryptoLive?.changed();
       return settings();
     },
 
@@ -1428,7 +1445,13 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
 
     async getLiveBridge() {
       const cfg = readLiveBridgeConfig(db);
-      if (d.liveBridge) return d.liveBridge.snapshot();
+      if (d.liveBridge) {
+        const held = d.liveBridge.snapshot(), coins = d.cryptoLive?.snapshot();
+        return coins === undefined ? held : {
+          ...held, orderbooks: [...held.orderbooks, ...coins.orderbooks], quotes: [...held.quotes, ...coins.quotes],
+          recentTicks: { ...held.recentTicks, ...coins.recentTicks }, crypto: coins.crypto,
+        };
+      }
       return {
         view: {
           enabled: cfg.enabled,
@@ -1457,7 +1480,11 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
       // The stream's own code check drops anything it cannot carry, so a bad field only means no subscription.
       const f = typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {};
       const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
-      d.setLiveFocus?.({ code: str(f.code), tf: isChartTf(f.tf) ? f.tf : 'D', bookCode: str(f.bookCode) });
+      const panes = !Array.isArray(f.panes) ? undefined : (f.panes.slice(0, 4) as unknown[]).flatMap(p => {
+        const { code, tf } = (p ?? {}) as Record<string, unknown>;
+        return isCode(code) && isChartTf(tf) ? [{ code, tf }] : [];
+      });
+      d.setLiveFocus?.({ code: str(f.code), tf: isChartTf(f.tf) ? f.tf : 'D', bookCode: str(f.bookCode), ...(panes === undefined ? {} : { panes }) });
     },
 
     async setLiveBridge(raw) {

@@ -3,6 +3,7 @@
 // alone, not the chart.
 import { Fragment, memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { ADDON_ATTRIBUTION } from '../../shared/arthara-addon';
+import { VENUE_NAME } from '../../shared/crypto-live';
 import { isIntradayTf } from '../../shared/intraday';
 import { TF_LABEL, type ChartPayload } from '../../shared/ipc';
 import { wibHhMm } from '../../shared/live';
@@ -136,6 +137,7 @@ export const ChartLegend = memo(function ChartLegend({
   const at = legendIndex(payload.bars.length, hoverIdx);
   const signal = signalByIdx.get(at);
   const credited = headerCredits(payload);
+  const live = payload.live;
   /** An indicator's row: its grip, label, values or note, and its Hide, Settings and Remove buttons. */
   const indicatorRow = ({ inst, def, out }: Computed, group: Group, i: number, collapsed = false) => (
     <div className={`legend-ind${inst.hidden ? ' is-hidden' : ''}${collapsed ? ' is-collapsed' : ''}${drag?.uid === inst.uid ? ' is-dragging' : ''}`} data-testid="legend-indicator" data-group={group}>
@@ -198,23 +200,31 @@ export const ChartLegend = memo(function ChartLegend({
         <span className="legend-tf">{TF_LABEL[payload.tf]}</span>
         {payload.name && <span className="legend-name" title={`${payload.name} · ${MARKET_LABEL[marketOf(payload.code)]}`}>{payload.name}</span>}
         {payload.adjusted && <span className="legend-tag" title="Prices adjusted for splits and dividends">ADJ</span>}
-        {payload.live && (payload.live.source === 'realtime' && payload.live.vendor === 'arthara' ? (
-          <span className="legend-live legend-live-rt" data-testid="legend-live" title="Real-time candle updated from the Arthara live data add-on">
-            Live {wibHhMm(payload.live.asOf)} WIB · <span data-testid="legend-attribution">{ADDON_ATTRIBUTION}</span>
+        {live !== null && live !== undefined && live.venue !== undefined ? (
+          <span className="legend-live legend-live-rt" data-testid="legend-live" title={`The bar still forming, live from ${VENUE_NAME[live.venue]}`}>
+            Live {wibHhMm(live.asOf)} WIB · {VENUE_NAME[live.venue]}
           </span>
-        ) : payload.live.source === 'realtime' ? (
+        ) : live !== null && live !== undefined ? (live.source === 'realtime' && live.vendor === 'arthara' ? (
+          <span className="legend-live legend-live-rt" data-testid="legend-live" title="Real-time candle updated from the Arthara live data add-on">
+            Live {wibHhMm(live.asOf)} WIB · <span data-testid="legend-attribution">{ADDON_ATTRIBUTION}</span>
+          </span>
+        ) : live.source === 'realtime' ? (
           <span className="legend-live legend-live-rt" data-testid="legend-live" title="Real-time candle updated from your local HTTP live feed">
-            Live {wibHhMm(payload.live.asOf)} WIB · Local feed
+            Live {wibHhMm(live.asOf)} WIB · Local feed
           </span>
         ) : isIntradayTf(payload.tf) ? (
           <span className="legend-live" data-testid="legend-live" title={INTRADAY_LIVE_TITLE}>
-            Live {wibHhMm(payload.live.asOf)} WIB · {INTRADAY_LIVE_DELAY}
+            Live {wibHhMm(live.asOf)} WIB · {INTRADAY_LIVE_DELAY}
           </span>
         ) : (
           <span className="legend-live" data-testid="legend-live" title="Today's bar from the data provider's delayed quotes; the end-of-day sync replaces it">
-            Live {wibHhMm(payload.live.asOf)} WIB · 15-min delay
+            Live {wibHhMm(live.asOf)} WIB · 15-min delay
           </span>
-        ))}
+        )) : payload.venue !== undefined && isIntradayTf(payload.tf) ? (
+          <span className="legend-live" data-testid="legend-live" title={`Intraday bars from ${VENUE_NAME[payload.venue]}`}>
+            {VENUE_NAME[payload.venue]}
+          </span>
+        ) : null}
         {historyCredit(payload) !== null && (
           <span className="legend-live legend-live-rt" data-testid="legend-history-attribution" title="Intraday bars from the Arthara live data add-on">
             {historyCredit(payload)}

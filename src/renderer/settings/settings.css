@@ -595,10 +595,35 @@
 }
 
 .provider-block h3,
-.data-row h3 {
+.data-row h4 {
   margin: 6px 0 2px;
   font-size: 1em;
   font-weight: 600;
+}
+
+.data-group > h3 {
+  margin: 14px 0 4px;
+  color: var(--text-strong);
+  font-size: 1em;
+  font-weight: 600;
+}
+
+.crypto-list {
+  list-style: none;
+  margin: 6px 0;
+  padding: 0;
+}
+
+.crypto-list li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 12px;
+  padding: 2px 0;
+}
+
+.crypto-list li span:last-child {
+  color: var(--muted);
 }
 
 .data-row .data-cost {

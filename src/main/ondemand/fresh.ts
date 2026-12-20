@@ -17,7 +17,7 @@ export const RETRY_MS = 120_000;
 /** The notice when US data cannot be fetched at all. */
 export const NEEDS_EODHD = 'US charts need the EODHD provider';
 /** The notice when crypto data cannot be fetched: no provider is set for it (no EODHD active, no crypto pick). */
-export const NEEDS_CRYPTO = 'Crypto charts need a price provider: EODHD, or Binance + OKX for crypto in Settings';
+export const NEEDS_CRYPTO = 'Crypto charts need Binance + OKX. Choose it in Settings → Data → Crypto.';
 
 export type OnDemandDeps = {
   db: Db;
@@ -39,6 +39,8 @@ export type OnDemand = {
 export function createOnDemand(d: OnDemandDeps): OnDemand {
   /** When each code checked in this app session may be checked again (epoch ms): an hour on, or sooner after a retryable failure. */
   const dueAt = new Map<string, number>();
+  /** The last completed session when each code was checked: once another completes, its bar is fetched without waiting out the hour. */
+  const checkedFor = new Map<string, number>();
   /** The last attempt's failure notice per code, repeated until the code is due so the chart still says why it may be behind. */
   const notices = new Map<string, string>();
   const running = new Map<string, Promise<string | null>>();
@@ -77,8 +79,10 @@ export function createOnDemand(d: OnDemandDeps): OnDemand {
       if (provider === null) return Promise.resolve(market === 'CC' ? NEEDS_CRYPTO : NEEDS_EODHD);
       const now = d.now().getTime();
       const due = dueAt.get(code);
-      if (due !== undefined && now < due) return Promise.resolve(notices.get(code) ?? null);
+      const session = lastSessionDate(market, d.now());
+      if (due !== undefined && now < due && checkedFor.get(code) === session) return Promise.resolve(notices.get(code) ?? null);
       dueAt.set(code, now + CHECK_TTL_MS);
+      checkedFor.set(code, session);
       const attempt = refresh(code, market, provider, now).finally(() => running.delete(code));
       running.set(code, attempt);
       return attempt;

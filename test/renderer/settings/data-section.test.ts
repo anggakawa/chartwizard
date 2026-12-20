@@ -3,12 +3,13 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import type { AppStatus } from '../../../src/shared/ipc';
+import { cryptoSourceShown } from '../../../src/shared/crypto-live';
 import { settingsView as view, type ViewOver } from '../../helpers/settings-view';
 
 // The renderer's api module reads the preload bridge (window.idx) when it loads, and there is no window under Node.
 const apiMock = vi.hoisted(() => ({ setIntradayStore: vi.fn() }));
 vi.mock('../../../src/renderer/api', () => ({ api: apiMock }));
-const { DataSection } = await import('../../../src/renderer/settings/DataSection');
+const { cryptoChoice, DataSection } = await import('../../../src/renderer/settings/DataSection');
 
 const section = (over: ViewOver = {}, status: AppStatus | null = null): string =>
   renderToStaticMarkup(createElement(DataSection, { settings: view(over), status, onSettings: () => {} }));
@@ -26,13 +27,115 @@ function select(html: string, testId: string): { tag: string; options: [string, 
   return { tag: m[0].slice(0, m[0].indexOf('>') + 1), options, value };
 }
 
-it('draws a row a kind of data, in order, each with its picker', () => {
-  const html = section();
-  const at = ['Prices', 'Foreign flow (estimated)', 'Broker summary and exact foreign flow', 'Order flow'].map(l => html.indexOf(`>${l}<`));
+/** The crypto capabilities list as `[feature, source]` rows. */
+function cryptoList(html: string): string[][] {
+  const m = /<ul[^>]*data-testid="crypto-list"[^>]*>(.*?)<\/ul>/s.exec(html);
+  if (m === null) throw new Error('no crypto list');
+  return [...m[1].matchAll(/<li[^>]*>(.*?)<\/li>/gs)].map(li =>
+    [...li[1].matchAll(/<span[^>]*>(.*?)<\/span>/g)].map(s => s[1]));
+}
+
+it('draws the IDX stocks rows in order, each with its picker', () => {
+  const html = section({ artharaAddonEnabled: true, fundamentals: fund('prices') });
+  const idx = html.slice(html.indexOf('data-testid="data-group-idx"'), html.indexOf('data-testid="data-group-crypto"'));
+  const rows = [
+    'Prices', 'Intraday prices', 'Store intraday history', 'Fundamentals and sectors', 'Foreign flow (estimated)',
+    'Broker summary and exact foreign flow', 'Order flow',
+  ];
+  const at = rows.map(l => idx.indexOf(`>${l}<`));
   expect(at.every(i => i >= 0)).toBe(true);
   expect([...at].sort((a, b) => a - b)).toEqual(at);
-  for (const id of ['flow-source', 'extra-source', 'orderflow-mode']) expect(html).toContain(`data-testid="${id}"`);
-  expect(html).toContain('aria-label="Data provider"');
+  for (const id of ['flow-source', 'extra-source', 'orderflow-mode']) expect(idx).toContain(`data-testid="${id}"`);
+  expect(idx).toContain('aria-label="Data provider"');
+});
+
+it('splits Data into the three groups in order, with every select once', () => {
+  const html = section({ artharaAddonEnabled: true, fundamentals: fund('prices'), cryptoProvider: 'crypto' });
+  const groups = ['data-group-idx', 'data-group-crypto', 'data-group-other'];
+  const at = groups.map(id => html.indexOf(`data-testid="${id}"`));
+  expect(at.every(i => i >= 0)).toBe(true);
+  expect([...at].sort((a, b) => a - b)).toEqual(at);
+  expect(html).toMatch(/<section[^>]*data-testid="data-group-idx"[^>]*>\s*<h3>IDX stocks<\/h3>/);
+  expect(html).toMatch(/<section[^>]*data-testid="data-group-crypto"[^>]*>\s*<h3>Crypto<\/h3>/);
+  expect(html).toMatch(/<section[^>]*data-testid="data-group-other"[^>]*>\s*<h3>US &amp; other<\/h3>/);
+  const ids = [...html.matchAll(/<select[^>]*data-testid="([^"]+)"/g)].map(m => m[1]);
+  expect(ids.length).toBeGreaterThan(0);
+  expect(new Set(ids).size).toBe(ids.length);
+  for (const id of ['intraday-source', 'fundamentals-source', 'flow-source', 'extra-source', 'orderflow-mode', 'orderflow-liquid', 'crypto-provider']) {
+    expect(html.match(new RegExp(`data-testid="${id}"`, 'g'))).toHaveLength(1);
+  }
+});
+
+it('shows the crypto source that is really used', () => {
+  expect(cryptoSourceShown('crypto', [], 'yahoo')).toBe('crypto');
+  expect(cryptoSourceShown('eodhd', ['crypto'], 'eodhd')).toBe('eodhd');
+  expect(cryptoSourceShown('', ['crypto', 'eodhd'], 'yahoo')).toBe('crypto');
+  expect(cryptoSourceShown('', [], 'eodhd')).toBe('eodhd');
+  expect(cryptoSourceShown('', ['eodhd'], 'eodhd')).toBe('eodhd');
+  expect(cryptoSourceShown('', [], 'yahoo')).toBe('');
+  expect(cryptoSourceShown('', ['yahoo'], 'yahoo')).toBe('');
+});
+
+it('offers Binance + OKX and EODHD for crypto, with Not set up only when none applies', () => {
+  const unset = section({ acceptedNotices: [], provider: 'yahoo' });
+  expect(select(unset, 'crypto-provider').options).toEqual([
+    ['', 'Not set up'], ['crypto', 'Binance + OKX'], ['eodhd', 'EODHD (daily bars only)'],
+  ]);
+  expect(select(unset, 'crypto-provider').value).toBe('');
+
+  const accepted = section({ acceptedNotices: ['crypto', 'eodhd'], provider: 'yahoo' });
+  expect(select(accepted, 'crypto-provider')).toMatchObject({
+    options: [['crypto', 'Binance + OKX'], ['eodhd', 'EODHD (daily bars only)']], value: 'crypto',
+  });
+  expect(select(section({ cryptoProvider: 'eodhd', provider: 'yahoo' }), 'crypto-provider').value).toBe('eodhd');
+  expect(section({ cryptoProvider: 'crypto' })).not.toContain('Same as prices');
+});
+
+it('lists what each crypto source gives, with the Binance + OKX note only for it', () => {
+  const binance = section({ cryptoProvider: 'crypto' });
+  expect(cryptoList(binance)).toEqual([
+    ['Daily and intraday prices', 'Binance + OKX'],
+    ['Live price and trades', 'Binance + OKX'],
+    ['Order book', 'Binance + OKX'],
+    ['Buy and sell volume (Delta)', 'Binance'],
+    ['Broker summary and foreign flow', 'Not available for crypto'],
+    ['Order-flow levels and big trades', 'Not available for crypto'],
+  ]);
+  expect(binance).toContain(
+    'No key needed. Each coin comes from Binance, or from OKX when Binance does not have it. Some internet providers block these exchanges.',
+  );
+
+  const eodhd = section({ cryptoProvider: 'eodhd', provider: 'yahoo' });
+  expect(cryptoList(eodhd)).toEqual([
+    ['Daily prices', 'EODHD'],
+    ['Live price and trades', 'Needs Binance + OKX'],
+    ['Order book', 'Needs Binance + OKX'],
+    ['Buy and sell volume (Delta)', 'Needs Binance + OKX'],
+    ['Broker summary and foreign flow', 'Not available for crypto'],
+    ['Order-flow levels and big trades', 'Not available for crypto'],
+  ]);
+  expect(eodhd).not.toContain('No key needed.');
+  expect(section({ acceptedNotices: [], provider: 'yahoo' })).not.toContain('data-testid="crypto-list"');
+});
+
+it('claims a missing EODHD token only when EODHD is the active price provider', () => {
+  const active = section({ provider: 'eodhd', hasToken: false, cryptoProvider: 'eodhd' });
+  expect(active).toMatch(/data-testid="crypto-no-key"[^>]*>Add the EODHD token under Providers\./);
+  expect(section({ provider: 'eodhd', hasToken: true, cryptoProvider: 'eodhd' })).not.toContain('data-testid="crypto-no-key"');
+  expect(section({ provider: 'yahoo', hasToken: false, cryptoProvider: 'eodhd' })).not.toContain('data-testid="crypto-no-key"');
+  expect(section({ provider: 'eodhd', hasToken: false, cryptoProvider: 'crypto' })).not.toContain('data-testid="crypto-no-key"');
+});
+
+it('says what US stocks use, following the active price provider', () => {
+  const eodhd = section({ provider: 'eodhd' });
+  expect(eodhd).toContain('Daily prices: EODHD, the provider picked under IDX stocks → Prices.');
+  expect(eodhd).toContain('Intraday and live prices are not offered for US stocks.');
+  expect(eodhd).not.toContain('US charts need EODHD as the price provider.');
+  const yahoo = section({ provider: 'yahoo' });
+  expect(yahoo).toContain('US charts need EODHD as the price provider. Choose it under IDX stocks → Prices.');
+  expect(yahoo).toContain('Intraday and live prices are not offered for US stocks.');
+  expect(yahoo).not.toContain('Daily prices: EODHD');
+  expect(eodhd).toContain('EODHD also serves US stocks.');
 });
 
 it('offers only the providers of each kind, and shows the one chosen', () => {
@@ -349,4 +452,17 @@ it('with the add-on as the brokers source, shows Arthara’s options enabled wit
   expect(html).not.toContain('Add the Arthara key under Providers.');
   expect(html).not.toMatch(/data-testid="arthara-estimate">[^<]*request/i);
   expect(html).toMatch(/data-testid="arthara-estimate">Included with the add-on/);
+});
+
+it('saves a crypto pick at once, but asks for the data notice of Binance + OKX first', () => {
+  expect(cryptoChoice('crypto', false)).toBe('ask');
+  expect(cryptoChoice('crypto', true)).toBe('crypto');
+  expect(cryptoChoice('eodhd', false)).toBe('eodhd');
+  expect(cryptoChoice('', true)).toBeNull();
+});
+
+it('offers the data notice when Binance + OKX is picked and its notice is not agreed to', () => {
+  const html = section({ cryptoProvider: 'crypto', acceptedNotices: ['yahoo'] });
+  expect(html).toMatch(/data-testid="crypto-notice-needed".*?<button[^>]*>Read the data notice</s);
+  expect(section({ cryptoProvider: 'crypto', acceptedNotices: ['crypto'] })).not.toContain('crypto-notice-needed');
 });

@@ -5,6 +5,7 @@
 // not fit. Keys, plans and reserves are under Providers; no account is read here. Every rejected `api` call shows `errorText(e)`.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ARTHARA_MODES, BROKER_HISTORIES, isArtharaMode, type ArtharaSettings, type ArtharaView } from '../../shared/arthara';
+import { cryptoSourceShown } from '../../shared/crypto-live';
 import { DATA_NOTICE_TITLE, FLOW_NOTICE_TITLE, dataNoticeParagraphs, flowNoticeParagraphs } from '../../shared/data-notice';
 import { ADDON_ATTRIBUTION } from '../../shared/arthara-addon';
 import { dataKind, dataProvider } from '../../shared/data-sources';
@@ -88,7 +89,7 @@ function useRefreshAfter(running: boolean, onSettings: (s: SettingsView) => void
 function Row({ kind, children }: { kind: Parameters<typeof dataKind>[0]; children: ReactNode }) {
   return (
     <div className="data-row" data-testid={`data-${kind}`}>
-      <h3>{dataKind(kind).label}</h3>
+      <h4>{dataKind(kind).label}</h4>
       {children}
     </div>
   );
@@ -128,7 +129,7 @@ function PricesRow({ settings, onSettings, noticeAccepted }: Props) {
           onChange={e => { const id = e.target.value; if (isProviderId(id)) choose(id); }}>
           {PROVIDERS.filter(p => isMainProvider(p.id)).map(p => <option key={p.id} value={p.id}>{providerLabel(p)}</option>)}
         </select>
-        <span className="settings-note">Switching the provider starts a sync.</span>
+        <span className="settings-note">Switching the provider starts a sync. EODHD also serves US stocks.</span>
       </div>
       {!accepted(settings.provider) && (
         <p className="settings-error">Chartwizard downloads nothing from {name} until you agree to its data notice. Read it under Providers.</p>
@@ -144,23 +145,47 @@ function PricesRow({ settings, onSettings, noticeAccepted }: Props) {
   );
 }
 
+const CRYPTO_LIST: Readonly<Record<'crypto' | 'eodhd', readonly (readonly [string, string])[]>> = {
+  crypto: [
+    ['Daily and intraday prices', 'Binance + OKX'],
+    ['Live price and trades', 'Binance + OKX'],
+    ['Order book', 'Binance + OKX'],
+    ['Buy and sell volume (Delta)', 'Binance'],
+    ['Broker summary and foreign flow', 'Not available for crypto'],
+    ['Order-flow levels and big trades', 'Not available for crypto'],
+  ],
+  eodhd: [
+    ['Daily prices', 'EODHD'],
+    ['Live price and trades', 'Needs Binance + OKX'],
+    ['Order book', 'Needs Binance + OKX'],
+    ['Buy and sell volume (Delta)', 'Needs Binance + OKX'],
+    ['Broker summary and foreign flow', 'Not available for crypto'],
+    ['Order-flow levels and big trades', 'Not available for crypto'],
+  ],
+};
+
+/** What picking `v` for crypto does: save it, ask for Binance + OKX's data notice first, or nothing. */
+export function cryptoChoice(v: string, accepted: boolean): 'crypto' | 'eodhd' | 'ask' | null {
+  if (v === 'crypto') return accepted ? 'crypto' : 'ask';
+  return v === 'eodhd' ? 'eodhd' : null;
+}
+
 /**
- * Crypto prices: the provider the CC pairs download from. "Same as prices" takes the active provider; Binance + OKX serves
- * only CC codes, so it has this pick of its own and never appears in the Prices row. Picking it asks for its data notice
- * first, as the Prices row does.
+ * Crypto prices: the provider the CC pairs download from. Binance + OKX serves only CC codes, so it has this pick of its
+ * own and never appears in the Prices row. Picking it asks for its data notice first, as the Prices row does.
  */
 function CryptoPricesRow({ settings, onSettings }: Props) {
   const { busy, error, run } = useSaver(settings, onSettings);
   const [asking, setAsking] = useState(false);
-  const value = settings.cryptoProvider;
+  const shown = cryptoSourceShown(settings.cryptoProvider, settings.acceptedNotices, settings.provider);
   const accepted = settings.acceptedNotices.includes('crypto');
+  const eodhdName = providerInfo('eodhd').name;
+  const list = shown === 'crypto' || shown === 'eodhd' ? CRYPTO_LIST[shown] : null;
 
   function choose(v: string) {
-    if (v === 'same') {
-      if (value !== '') run(() => api.setCryptoProvider(''));
-    } else if (isProviderId(v)) {
-      if (accepted) run(() => api.setCryptoProvider(v)); else setAsking(true);
-    }
+    const todo = cryptoChoice(v, accepted);
+    if (todo === 'ask') setAsking(true);
+    else if (todo !== null) run(() => api.setCryptoProvider(todo));
   }
 
   async function agree(): Promise<void> {
@@ -173,15 +198,34 @@ function CryptoPricesRow({ settings, onSettings }: Props) {
 
   return (
     <div className="data-row" data-testid="data-crypto">
-      <h3>Crypto prices</h3>
+      <h4>Crypto prices</h4>
       <div className="settings-row">
-        <select data-testid="crypto-provider" aria-label="Crypto prices provider" value={value === '' ? 'same' : value} disabled={busy}
+        <select data-testid="crypto-provider" aria-label="Crypto prices provider" value={shown} disabled={busy}
           onChange={e => choose(e.target.value)}>
-          <option value="same">Same as prices</option>
+          {shown === '' && <option value="">Not set up</option>}
           <option value="crypto">{providerInfo('crypto').name}</option>
+          <option value="eodhd">{eodhdName} (daily bars only)</option>
         </select>
       </div>
-      <p className="settings-note">Daily bars for the crypto pairs on their own, from public market-data endpoints: no key needed. Some internet providers block these exchanges.</p>
+      {shown === 'crypto' && !accepted && (
+        <p className="settings-error" data-testid="crypto-notice-needed">
+          Chartwizard downloads no crypto until you agree to its data notice.{' '}
+          <button type="button" className="link-button" onClick={() => setAsking(true)}>Read the data notice</button>
+        </p>
+      )}
+      {shown === 'crypto' && (
+        <p className="settings-note">
+          No key needed. Each coin comes from Binance, or from OKX when Binance does not have it. Some internet providers block these exchanges.
+        </p>
+      )}
+      {shown === 'eodhd' && settings.provider === 'eodhd' && !settings.hasToken && (
+        <p className="settings-note" data-testid="crypto-no-key">{noKeyText(eodhdName).replace(' key ', ' token ')}</p>
+      )}
+      {list !== null && (
+        <ul className="crypto-list" data-testid="crypto-list">
+          {list.map(([what, where]) => <li key={what}><span>{what}</span><span>{where}</span></li>)}
+        </ul>
+      )}
       {error !== null && <p className="settings-error">{error}</p>}
       {asking && <DataNoticeDialog title={DATA_NOTICE_TITLE} paragraphs={dataNoticeParagraphs('crypto')} onAgree={agree} onCancel={() => setAsking(false)} />}
     </div>
@@ -197,7 +241,7 @@ function IntradayRow({ settings, onSettings }: Props) {
   const source = settings.intradaySource;
   return (
     <div className="data-row" data-testid="data-intraday">
-      <h3>Intraday prices</h3>
+      <h4>Intraday prices</h4>
       <div className="settings-row">
         <select data-testid="intraday-source" aria-label="Intraday prices provider" value={source} disabled={busy}
           onChange={e => { const v = e.target.value; if (isIntradaySource(v) && v !== source) run(() => api.setIntradaySource(v)); }}>
@@ -238,7 +282,7 @@ function IntradayStoreRow({ settings, status, onSettings }: Props) {
   return (
     <div className="data-row" data-testid="data-intraday-store">
       <div className="store-head">
-        <h3>{INTRADAY_STORE_LABEL}</h3>
+        <h4>{INTRADAY_STORE_LABEL}</h4>
         <button type="button" role="switch" aria-checked={store.enabled} aria-label="Store intraday history" data-testid="intraday-store"
           className="store-switch" disabled={busy || !store.available}
           onClick={() => run(() => api.setIntradayStore(!store.enabled))}>
@@ -590,14 +634,29 @@ export function DataSection(p: Props) {
     <section className="settings-section">
       <h2>Data</h2>
       <p className="settings-note">What is collected, and which provider supplies it. Keys, plans and reserves are under Providers, above.</p>
-      <PricesRow {...p} />
-      <CryptoPricesRow {...p} />
-      {p.settings.artharaAddonEnabled && <IntradayRow {...p} />}
-      <IntradayStoreRow {...p} />
-      {fundamentals !== null && <FundamentalsRow {...p} view={fundamentals} />}
-      <FlowRow {...p} />
-      {(arthara !== null || invezgo !== null) && <BrokersRow {...p} />}
-      {orderflow !== null && invezgo !== null && <OrderflowRow {...p} view={orderflow} invezgo={invezgo} />}
+      <section className="data-group" data-testid="data-group-idx">
+        <h3>IDX stocks</h3>
+        <PricesRow {...p} />
+        {p.settings.artharaAddonEnabled && <IntradayRow {...p} />}
+        <IntradayStoreRow {...p} />
+        {fundamentals !== null && <FundamentalsRow {...p} view={fundamentals} />}
+        <FlowRow {...p} />
+        {(arthara !== null || invezgo !== null) && <BrokersRow {...p} />}
+        {orderflow !== null && invezgo !== null && <OrderflowRow {...p} view={orderflow} invezgo={invezgo} />}
+      </section>
+      <section className="data-group" data-testid="data-group-crypto">
+        <h3>Crypto</h3>
+        <CryptoPricesRow {...p} />
+      </section>
+      <section className="data-group" data-testid="data-group-other">
+        <h3>US &amp; other</h3>
+        <p className="settings-note" data-testid="us-source">
+          {p.settings.provider === 'eodhd'
+            ? 'Daily prices: EODHD, the provider picked under IDX stocks → Prices.'
+            : 'US charts need EODHD as the price provider. Choose it under IDX stocks → Prices.'}
+        </p>
+        <p className="settings-note">Intraday and live prices are not offered for US stocks.</p>
+      </section>
     </section>
   );
 }

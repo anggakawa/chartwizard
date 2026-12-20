@@ -2,6 +2,7 @@
 import { weekKey } from '../engine/aggregate';
 import type { Bar } from './types';
 import { dayOf, isMinuteKey, minuteKey } from './bar-time';
+import { isCryptoVenue, type CryptoLiveState, type CryptoVenue, type LiveCryptoBars } from './crypto-live';
 import { INTRADAY, isIntradayTf, type IntradayTf } from './intraday';
 import type { ChartPayload } from './ipc';
 import { bareCode, marketOf } from './markets';
@@ -95,8 +96,8 @@ export type LiveOrderbook = {
   totals: OrderbookTotals;
   summary?: OrderbookSummary;
   events: OrderbookEvent[];
-  /** Set by the live store on a book that came from the Arthara add-on's stream. */
-  source?: 'arthara';
+  /** Set on a book that came from the Arthara add-on's stream, or from a crypto exchange's (its lots are then whole coins). */
+  source?: 'arthara' | CryptoVenue;
 };
 
 export type LiveTick = {
@@ -176,8 +177,10 @@ export type LiveTickerQuote = {
   lastSide: 'BUY' | 'SELL' | null;
   /** Sorted 1-minute bars from live ticks for today's session, used to update intraday charts accurately. */
   minutes: LiveMinuteBar[];
-  /** Set by the live store on a quote that came from the Arthara add-on's stream. */
-  source?: 'arthara';
+  /** Set on a quote that came from the Arthara add-on's stream, or from a crypto exchange's. */
+  source?: 'arthara' | CryptoVenue;
+  /** A crypto quote's bars, as the exchange has them now; `date` is then a UTC day and `volumeShares` dollars. */
+  bars?: LiveCryptoBars;
 };
 
 /** Incoming HTTP POST payload to `/ingest`. */
@@ -211,11 +214,15 @@ export type LiveBridgeSnapshot = {
   quotes: LiveTickerQuote[];
   alerts: LiveRadarAlert[];
   recentTicks: Record<string, LiveTick[]>;
+  crypto?: CryptoLiveState;
 };
 
 /** Incremental push event from main -> renderer (`LIVE_BRIDGE_EVENT`). */
 export type LiveBridgeUpdate = {
-  view: LiveBridgeView;
+  /** Absent on an update of the crypto exchanges', which the local feed's view says nothing about. */
+  view?: LiveBridgeView;
+  /** Crypto's live state, whole, when it changed. */
+  crypto?: CryptoLiveState;
   orderbooks?: LiveOrderbook[];
   removedBooks?: string[];
   quotes?: LiveTickerQuote[];
@@ -242,11 +249,19 @@ function wibClockParts(ms: number): { day: number; weekday: number; minutes: num
   };
 }
 
+/** How old a crypto quote may be and still count as live, in milliseconds. */
+const CRYPTO_LIVE_MAX_AGE_MS = 120_000;
 /**
  * Whether a quote is today's live price: not a replayed prior session, not from a day already gone, and not before the open or
- * on a weekend. Without `nowMs` only the replay is checked.
+ * on a weekend. Crypto trades around the clock, so a crypto quote is live whenever it is at most 120 s old.
+ * Without `nowMs` only the replay is checked (and a crypto quote is live).
  */
-export function isSessionQuote(quote: Pick<LiveTickerQuote, 'asOf' | 'date'>, nowMs?: number): boolean {
+export function isSessionQuote(quote: Pick<LiveTickerQuote, 'asOf' | 'date' | 'source'>, nowMs?: number): boolean {
+  if (isCryptoVenue(quote.source)) {
+    if (!Number.isFinite(quote.asOf) || quote.asOf <= 0) return false;
+    if (nowMs === undefined) return true;
+    return Number.isFinite(nowMs) && nowMs - quote.asOf * 1000 <= CRYPTO_LIVE_MAX_AGE_MS;
+  }
   // A quote stamped on a later WIB day than its session date is a replayed prior session, never a live forming bar.
   if (quote.asOf > 0 && wibDayKey(quote.asOf * 1000) > quote.date) return false;
   if (nowMs === undefined) return true;
@@ -288,7 +303,7 @@ export function bucketMinuteKey(minKey: number, tf: IntradayTf, anchorMinKey?: n
 /** Tracks bar arrays produced by tail-only live quote updates so indicator series skip O(N) full-history diff scans. */
 const TAIL_ORIGIN = new WeakMap<readonly Bar[], { base: readonly Bar[]; unchangedBefore: number }>();
 
-function tagTailBars(next: Bar[], base: readonly Bar[], unchangedBefore: number): Bar[] {
+export function tagTailBars(next: Bar[], base: readonly Bar[], unchangedBefore: number): Bar[] {
   TAIL_ORIGIN.set(next, { base, unchangedBefore });
   return next;
 }

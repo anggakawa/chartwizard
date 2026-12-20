@@ -1,5 +1,5 @@
 import { DATA_NOTICE_VERSION } from '../shared/data-notice';
-import { DEFAULT_PROVIDER, isMainProvider, isProviderId, PROVIDERS, type ProviderId } from '../shared/providers';
+import { CRYPTO_PROVIDER, DEFAULT_PROVIDER, isMainProvider, isProviderId, PROVIDERS, type ProviderId } from '../shared/providers';
 import type { Db } from './db/open';
 import { getSetting, setSetting } from './db/settings';
 import { KEYS, noticeKey } from './settings-keys';
@@ -17,10 +17,20 @@ export function setActiveProvider(db: Db, id: ProviderId): void {
   setSetting(db, KEYS.provider, id);
 }
 
-/** The provider crypto (CC) syncs download from; '' (or an unknown value) means the active provider, the default. */
+/** The provider the user picked for crypto (CC); '' (or an unknown value) when none was: see `cryptoSource`. */
 export function getCryptoProvider(db: Db): ProviderId | '' {
   const stored = getSetting(db, KEYS.cryptoProvider);
   return isProviderId(stored) ? stored : '';
+}
+
+/**
+ * Where crypto data comes from now: the pick, or with none, Binance + OKX once its data notice is agreed to, else the active
+ * provider (which an install from before the exchanges were offered keeps using).
+ */
+export function cryptoSource(db: Db): ProviderId {
+  const pick = getCryptoProvider(db);
+  if (pick !== '') return pick;
+  return isNoticeAccepted(db, CRYPTO_PROVIDER) ? CRYPTO_PROVIDER : getActiveProvider(db);
 }
 
 export function setCryptoProvider(db: Db, id: ProviderId | ''): void {

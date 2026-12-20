@@ -1,3 +1,4 @@
+import type { CryptoVenue } from './crypto-live';
 import type { AddonCapabilityKind, AddonId, AddonSummary, BuildFlavor, CapabilityBindings } from './addon-sdk';
 import type { CatalogV2 } from './addon-registry-v2';
 import type { AccountView, PaymentOrderView } from './entitlements';
@@ -47,7 +48,8 @@ export type IntradayScanOutcome = { ended: 'done' | 'stopped' | 'aborted'; scann
 export const TF_LABEL: Record<ChartTf, string> = { D: '1D', W: '1W', '1m': '1m', '5m': '5m', '15m': '15m', '30m': '30m', '1h': '1h', '4h': '4h' };
 export const isChartTf = (tf: unknown): tf is ChartTf => typeof tf === 'string' && Object.hasOwn(TF_LABEL, tf);
 /** The open chart's ticker and timeframe, and the order book panel's own ticker when it is pinned to another one. */
-export type LiveFocus = { code: string | null; tf: ChartTf; bookCode: string | null };
+/** The active pane's chart, and every visible pane's: the exchanges stream crypto for all of them. */
+export type LiveFocus = { code: string | null; tf: ChartTf; bookCode: string | null; panes?: { code: string; tf: ChartTf }[] };
 export type TickerItem = { code: string; name: string; lastDate: number | null; market: Market };
 export type ChartRequest = { code: string; tf: ChartTf; adjusted: boolean; skipPatterns?: boolean };
 /**
@@ -57,9 +59,11 @@ export type ChartRequest = { code: string; tf: ChartTf; adjusted: boolean; skipP
 export type ChartPayload = {
   code: string; name: string; tf: ChartTf; adjusted: boolean; rsiPeriod: number; bars: Bar[]; hits: PatternHit[]; detectorErrors: string[];
   /** `vendor` is set when a real-time live bar came from the Arthara add-on's stream, which the legend credits. */
-  live: { date: number; asOf: number; source?: 'provider' | 'realtime'; vendor?: 'arthara' } | null;
+  live: { date: number; asOf: number; source?: 'provider' | 'realtime'; vendor?: 'arthara'; venue?: CryptoVenue } | null;
   /** Set when an intraday chart's bars came from the Arthara add-on, which the legend credits whatever the live bar. */
   historyVendor?: 'arthara';
+  /** The exchange a crypto chart's intraday bars came from; only its own live price is laid over them. */
+  venue?: CryptoVenue;
   notice: string | null;
   /** Foreign flow for the chart's stock: its series, or why there is none. */
   flow: ChartFlow;
@@ -145,6 +149,8 @@ export type AppStatus = {
   addonIntraday: boolean;
   /** Whether the Arthara add-on serves live data now (`AddonStatus.serves()`): its stream fills the scalp panel without the local feed. */
   addonServes: boolean;
+  /** Whether crypto data comes from Binance + OKX now, which crypto's intraday charts, live prices and order books need. */
+  cryptoLive?: boolean;
   /** `cacheVersion` of the stored engine thresholds: it changes when they are saved, and the chart reloads on it. */
   engineVersion: string;
   license: LicenseStatus;

@@ -39,6 +39,18 @@ it('gives an intraday chart the minutes of its bars\' days, and says whether any
   expect(chartBook(of, 'BUAT', '1h', [{ t: 202612140900 }, { t: 202612150900 }])).toMatchObject({ arthara: true });
 });
 
+it('gives a crypto chart crypto: true and its stored minutes; US codes stay notIdx', () => {
+  const t = 202612202200;
+  storeBookMinutes(of, [{ code: 'BTC-USD.CC', t, p: 50, s: 60, addon: false, micro: 3 }]);
+  expect(chartBook(of, 'BTC-USD.CC', '5m', [{ t: 202612202200 }, { t: 202612202205 }])).toEqual({
+    state: 'ok', barSec: 300, minutes: [{ t, p: 50, s: 60, micro: 3 }], arthara: false, crypto: true,
+  });
+  expect(chartBook(of, 'BTC-USD.CC', 'D', [{ t: 20261220 }])).toEqual({
+    state: 'ok', barSec: null, minutes: [], arthara: false, crypto: true,
+  });
+  expect(chartBook(of, 'AAPL.US', '5m', [{ t: 202612202200 }])).toEqual({ state: 'notIdx' });
+});
+
 it('a daily chart, an empty one and one without the database have no minutes; only IDX stocks have a book', () => {
   const none = { state: 'ok', minutes: [], arthara: false };
   expect(chartBook(of, 'BUAT', 'D', [{ t: 20261215 }])).toEqual({ ...none, barSec: null });

@@ -12,8 +12,8 @@ export function dataNoticeParagraphs(id: ProviderId): string[] {
   const { name } = providerInfo(id);
   if (id === 'crypto') {
     return [
-      'Chartwizard downloads crypto prices from the public market-data endpoints of Binance and OKX straight to this PC, on your '
-        + 'behalf. No account or API key is needed, and you are responsible for using that data within their terms.',
+      'Chartwizard downloads crypto prices, trades and order books from the public market-data endpoints of Binance and OKX straight '
+        + 'to this PC, on your behalf, and stays connected while a crypto chart is open or a coin is on your watchlist. No account or API key is needed, and you are responsible for using that data within their terms.',
       'Chartwizard does not sell or resell market data, and is not affiliated with, endorsed by or sponsored by Binance or OKX.',
       "A Pro licence pays for Chartwizard's analysis features. It does not buy, include or guarantee any market data.",
     ];

@@ -16,7 +16,7 @@ import type { AppStatus, IntradayScanOutcome, SettingsView, SyncOutcome, SyncOut
 import type { Bar } from '../shared/types';
 import { isProState, type LicenseStatus } from '../shared/license';
 import type { UpdateStatus } from '../shared/update';
-import { needsToken, providerInfo, type ProviderId } from '../shared/providers';
+import { CRYPTO_PROVIDER, needsToken, providerInfo, type ProviderId } from '../shared/providers';
 import type { IntradayScan, IntradayScanHost, ProResearchRuntime } from './addons/research-contract';
 import type { ArtharaClient } from './arthara/client';
 import { readFundamentalsSource, runFundamentals } from './arthara/fundamentals';
@@ -56,11 +56,13 @@ import { ProRequiredError } from './license/gate';
 import type { Log } from './log';
 import { createOnDemand } from './ondemand/fresh';
 import { evaluateOpenPaperTickers } from './paper/service';
-import { acceptNotice, getActiveProvider, getCryptoProvider, isNoticeAccepted, setActiveProvider } from './provider-settings';
+import { acceptNotice, cryptoSource, getActiveProvider, isNoticeAccepted, setActiveProvider } from './provider-settings';
 import type { DataProvider, IntradayBars } from './providers/types';
 import { clearToken, loadToken, saveToken, type SafeStorageLike } from './secrets';
 import { KEYS } from './settings-keys';
 import { addonIntraday } from './arthara-addon/intraday';
+import { createTakerDays, type TakerDays } from './crypto-live/taker-days';
+import { NEEDS_CRYPTO_LIVE, NEEDS_CRYPTO_NOTICE, type CryptoVenue } from '../shared/crypto-live';
 import { readIntradaySource } from './intraday/source';
 import { RelayError, type RelayClient } from './arthara-addon/relay-client';
 import { bannerFor, noTokenText } from './status';
@@ -160,6 +162,14 @@ export type Controller = {
    * data notice is accepted; see `createIntraday` for the rest.
    */
   loadIntraday(code: string, tf: IntradayTf): Promise<IntradayLoad>;
+  /** A crypto code's daily volume by side (see `createTakerDays`). */
+  takerDays(code: string): Promise<TakerDays>;
+  /** Whether crypto data comes from Binance + OKX now. */
+  cryptoLive(): boolean;
+  /** The exchange a crypto code's live data comes from; rejects with why there is none. */
+  cryptoVenue(code: string): Promise<CryptoVenue>;
+  /** Tells the window the status again, after a setting it shows changed outside the controller. */
+  refreshStatus(): void;
   /**
    * Scans the stocks traded at `minAvgValue` a day and up on `tf` (see `ProResearchRuntime.createIntradayScan`). Rejects while a
    * sync runs, while another scan runs, when the add-on is not installed, when the provider gate is closed and when no stock passes
@@ -378,8 +388,17 @@ export function createController(d: ControllerDeps): Controller {
 
   const activeProvider = (): ProviderId => getActiveProvider(db);
 
-  /** The provider crypto (CC) syncs download from: its own pick (`provider.CC`), or the active provider when none is set. */
-  const cryptoProviderId = (): ProviderId => getCryptoProvider(db) || activeProvider();
+  /** The provider crypto (CC) data comes from. */
+  const cryptoProviderId = (): ProviderId => cryptoSource(db);
+
+  /** Whether crypto comes from the exchanges now: the source of its intraday bars, live prices and order books. */
+  const cryptoLive = (): boolean => cryptoProviderId() === CRYPTO_PROVIDER && isNoticeAccepted(db, CRYPTO_PROVIDER);
+
+  /** The exchanges' provider, or why crypto has no intraday and live data. */
+  function cryptoExchange(): DataProvider | string {
+    if (cryptoLive()) return d.makeProvider(CRYPTO_PROVIDER, '');
+    return cryptoProviderId() === CRYPTO_PROVIDER ? NEEDS_CRYPTO_NOTICE : NEEDS_CRYPTO_LIVE;
+  }
 
   /** `id`'s stored token, '' for a provider that needs none, or null when it needs one and none is stored. */
   function tokenFor(id: ProviderId): string | null {
@@ -398,7 +417,10 @@ export function createController(d: ControllerDeps): Controller {
     provider(market) {
       if (market === 'CC') {
         const ccId = cryptoProviderId();
-        if (ccId !== activeProvider()) return isNoticeAccepted(db, ccId) ? d.makeProvider(ccId, tokenFor(ccId) ?? '') : null;
+        if (ccId !== activeProvider()) {
+          const token = tokenFor(ccId);
+          return token !== null && isNoticeAccepted(db, ccId) ? d.makeProvider(ccId, token) : null;
+        }
       }
       if (activeProvider() !== 'eodhd' || !isNoticeAccepted(db, 'eodhd')) return null;
       const token = tokenFor('eodhd');
@@ -465,7 +487,10 @@ export function createController(d: ControllerDeps): Controller {
   }
 
   /** One instance, so its kept bars outlast a single chart open. */
-  const intraday = createIntraday({ now: d.now, log, provider: intradayProvider, addon: chartAddonIntraday, stored: storedBars });
+  const intraday = createIntraday({ now: d.now, log, provider: intradayProvider, addon: chartAddonIntraday, crypto: cryptoExchange, stored: storedBars });
+
+  /** Crypto's daily volume by side for the Delta of D and W charts, kept an hour. */
+  const takerDays = createTakerDays({ provider: cryptoExchange, now: () => d.now().getTime(), warn: m => log.warn(m) });
 
   /** The traded-value floor of the store run: the higher of the intraday scans' floors, or the default. */
   function storeFloor(): number {
@@ -613,6 +638,7 @@ export function createController(d: ControllerDeps): Controller {
       engineVersion: cacheVersion(engineOverrides()),
       addonIntraday: addonServes() && readIntradaySource(db) === 'artharaAddon',
       addonServes: addonServes(),
+      cryptoLive: cryptoLive(),
       license,
       proResearch: d.hasProResearch ? d.hasProResearch() : isProState(license.state),
       proResearchInstall: { ...proResearchInstall },
@@ -1542,6 +1568,15 @@ export function createController(d: ControllerDeps): Controller {
     requestBacktest,
     ensureFresh: code => onDemand.ensureFresh(code),
     loadIntraday: (code, tf) => intraday.load(code, tf),
+    takerDays,
+    cryptoLive,
+    async cryptoVenue(code) {
+      const provider = cryptoExchange();
+      if (typeof provider === 'string') throw new Error(provider);
+      if (provider.venueOf === undefined) throw new Error(NEEDS_CRYPTO_LIVE);
+      return provider.venueOf(code);
+    },
+    refreshStatus: () => push(),
     scanIntraday,
     stopIntradayScan: () => activeIntradayScanner?.stop(),
     setIntradayStore,

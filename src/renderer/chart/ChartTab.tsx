@@ -8,6 +8,8 @@ import type { ChartOrderflow } from '../../shared/orderflow';
 import { isProState } from '../../shared/license';
 import { intradayAccess } from './intraday-access';
 import { applyLiveQuoteToPayload, type LiveTickerQuote } from '../../shared/live-feed';
+import { applyCryptoQuote } from '../../shared/crypto-chart';
+import { NEEDS_CRYPTO_LIVE, utcDay } from '../../shared/crypto-live';
 import { bareCode, MARKET_LABEL, marketOf } from '../../shared/markets';
 import { IDX_LOT_SIZE, type OrderSide, type PaperOrder, type PaperPosition, type PaperTrade, type PendingOrderType } from '../../shared/paper';
 import { accountSummary } from '../../shared/paper-stats';
@@ -28,7 +30,7 @@ import {
   ListIcon, LockIcon, OrderbookIcon, ReplayIcon, SearchIcon, TradeIcon,
 } from '../icons';
 import {
-  useLatestLiveAlert, useLiveBooksForCodes, useLiveOrderbook, useLiveOrderbookList, useLiveQuotesForCodes, useLiveTicks,
+  useCryptoLive, useLatestLiveAlert, useLiveBooksForCodes, useLiveOrderbook, useLiveOrderbookList, useLiveQuotesForCodes, useLiveTicks,
 } from '../live-feed';
 import { paperMarks } from '../paper/marks';
 import { OrderPanel } from '../paper/OrderPanel';
@@ -69,7 +71,7 @@ import { loadingText, noBarsText, paneError } from './pane-notice';
 import {
   activePane, chartKey, chartReducer, dataVersion, initChartState, paneRequest, pendingPayload, serializeLayout, type Layout, type PendingHit,
 } from './state';
-import { refreshVersion } from './intraday-tick';
+import { cryptoVersion, refreshVersion } from './intraday-tick';
 import { NO_COMPARE, useCompareSymbols } from './useCompareSymbols';
 import { useIndicators } from './useIndicators';
 import { useIntradayTick } from './useIntradayTick';
@@ -138,18 +140,28 @@ const KINDS: { kind: PatternKind; label: string }[] = [
   { kind: 'classic', label: 'Classic' }, { kind: 'level', label: 'S/R' }, { kind: 'candle', label: 'Candles' }, { kind: 'divergence', label: 'Divergence' },
 ];
 const ORDERFLOW_INDICATOR_IDS = new Set(['delta', 'flowLevels', 'bigTrades']);
+/** Module-level open checks for `useIntradayTick`, so its effect only restarts when the kind of pane changes. */
+const ALWAYS_OPEN = (): boolean => true;
+const NEVER_OPEN = (): boolean => false;
 
 export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, onUnlock, onFlow, summary, orderflowLive: orderflowLiveProp = 0 }: Props) {
   const orderflowLive = useOrderflowLive(orderflowLiveProp);
+  const cryptoLiveState = useCryptoLive();
   const [state, dispatch] = useReducer(chartReducer, null, () => initChartState(readStorage(LAYOUT_KEY)));
   const saved = serializeLayout(state);
   useEffect(() => writeStorage(LAYOUT_KEY, saved), [saved]);
   const { adjusted, filter } = state;
   const pane = activePane(state);
   const { code, tf, selectedKey } = pane;
-  // The Arthara add-on's stream follows the active pane's ticker and timeframe (the main process drops codes it cannot carry,
-  // and does nothing while the add-on is off); nothing once the chart tab goes away.
-  useEffect(() => { api.setLiveFocus({ code, tf, bookCode: null }).catch(() => {}); }, [code, tf]);
+  const activeMarket = marketOf(code);
+  const focusPanesKey = `${state.layout}|${state.panes.slice(0, state.layout).map(p => `${p.code}|${p.tf}`).join(',')}`;
+  // The Arthara add-on's stream follows the active pane, and the exchanges stream crypto for every visible pane (the main
+  // process drops codes it cannot carry, and does nothing while the add-on is off); nothing once the chart tab goes away.
+  // Sent again only when the active pane, a visible pane's code or timeframe, or the layout changes.
+  useEffect(() => {
+    const panes = state.panes.slice(0, state.layout).map(p => ({ code: p.code, tf: p.tf }));
+    api.setLiveFocus({ code, tf, bookCode: null, panes }).catch(() => {});
+  }, [code, tf, focusPanesKey]);
   useEffect(() => () => { api.setLiveFocus({ code: null, tf: 'D', bookCode: null }).catch(() => {}); }, []);
   /** The `seq` of the request that last opened a chart in each pane: a new one loads that pane again, even for the same code. */
   const [openSeqs, setOpenSeqs] = useState<[number, number, number, number]>([0, 0, 0, 0]);
@@ -165,17 +177,29 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
   const canIntraday = status !== null && providerInfo(status.provider).has.intraday;
   // An intraday pane loads again each minute of the session (see `refreshVersion`); daily and weekly panes ignore the tick.
   // The flag is part of an intraday pane's version, so accepting the provider's data notice reloads a pane it refused.
+  const hasCryptoPane = state.panes.slice(0, state.layout).some(p => marketOf(p.code) === 'CC');
   const tick = useIntradayTick();
+  // Crypto trades around the clock: a crypto pane follows its own tick each visible minute and the UTC day on D and W.
+  const cryptoTick = useIntradayTick(hasCryptoPane ? ALWAYS_OPEN : NEVER_OPEN);
+  const cryptoDay = utcDay(Date.now());
   // With the add-on serving intraday, Pro, the provider and its notice do not matter.
   const addonIntraday = status?.addonIntraday ?? false;
   const intradaySource = addonIntraday ? 'addon' : 'provider';
-  const access = intradayAccess({ pro: true, canIntraday, noticeAccepted: status?.noticeAccepted ?? false, addonIntraday });
-  const intradayOn = access.on;
+  const cryptoLive = status?.cryptoLive ?? false;
+  const accessOpts = { pro: true, canIntraday, noticeAccepted: status?.noticeAccepted ?? false, addonIntraday };
+  const providerAccess = intradayAccess(accessOpts);
+  const access = intradayAccess({ ...accessOpts, market: activeMarket, cryptoLive });
+  const intradayOn = providerAccess.on;
   const tokens = useMemo<(PaneToken | null)[]>(
     () => state.panes.map((p, i) => (i < state.layout
-      ? { req: paneRequest(state, i), version: `${version}|${engineVersion}|${openSeqs[i]}${refreshVersion(p.tf, tick, intradayOn, intradaySource)}` }
+      ? {
+          req: paneRequest(state, i),
+          version: `${version}|${engineVersion}|${openSeqs[i]}${marketOf(p.code) === 'CC'
+            ? cryptoVersion(p.tf, cryptoTick, cryptoLive, cryptoDay)
+            : refreshVersion(p.tf, tick, intradayOn, intradaySource)}`,
+        }
       : null)),
-    [state.panes, state.layout, state.adjusted, version, engineVersion, openSeqs, tick, intradayOn, intradaySource],
+    [state.panes, state.layout, state.adjusted, version, engineVersion, openSeqs, tick, intradayOn, intradaySource, cryptoTick, cryptoLive, cryptoDay],
   );
   const { loads, lastLoad } = usePaneLoads(tokens);
   const [liveOrderflows, setLiveOrderflows] = useState<Readonly<Record<string, { raw: ChartPayload; orderflow: ChartOrderflow }>>>({});
@@ -202,7 +226,9 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
   useEffect(() => writeStorage(CHART_TYPE_KEY, chartType), [chartType]);
   const [syncOpts, setSyncOpts] = useState<SyncOptions>(() => parseSyncOptions(readStorage(SYNC_KEY)));
   useEffect(() => writeStorage(SYNC_KEY, JSON.stringify(syncOpts)), [syncOpts]);
-  const compare = useCompareSymbols(tf, adjusted, `${version}|${refreshVersion(tf, tick, intradayOn, intradaySource)}`, tickers);
+  const compare = useCompareSymbols(tf, adjusted, `${version}|${activeMarket === 'CC'
+    ? cryptoVersion(tf, cryptoTick, cryptoLive, cryptoDay)
+    : refreshVersion(tf, tick, intradayOn, intradaySource)}`, tickers);
   const [showChartWidget, setShowChartWidget] = useState(true);
   const [showTradeMarkers, setShowTradeMarkers] = useState(() => readStorage(SHOW_TRADE_MARKERS_KEY) !== 'off');
   useEffect(() => writeStorage(SHOW_TRADE_MARKERS_KEY, showTradeMarkers ? 'on' : 'off'), [showTradeMarkers]);
@@ -278,7 +304,8 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
   // Only subscribe to live orderbook/ticks/alerts for signal setup scoring when a consumer panel is actually open,
   // and throttle updates so 160ms orderbook bursts never re-render the entire ChartTab unthrottled.
   const needSetup = rightPanel === 'orderbook' || rightPanel === 'trade' || paper.enabled || paper.isReplay;
-  const setupCode = needSetup ? code : '';
+  // Only IDX books are the local feed's lots; a crypto book has other units.
+  const setupCode = needSetup && activeMarket === 'IDX' ? code : '';
   const activeLiveBook = useThrottled(useLiveOrderbook(setupCode), 500);
   const activeLiveTicks = useThrottled(useLiveTicks(setupCode), 500);
   const activeLiveAlert = useLatestLiveAlert(setupCode);
@@ -294,19 +321,21 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
       }
       const key = bareCode(raw.code).toUpperCase();
       const q = liveQuotes[key];
+      const isCrypto = marketOf(raw.code) === 'CC';
+      const paneTick = isCrypto ? cryptoTick : tick;
       // An order-book frame alone keeps the bars array: copying it would recompute every indicator over all bars.
       const prev = quoted.current[i];
       let withQuote: ChartPayload;
-      if (prev !== undefined && prev.raw === raw && prev.quote === q && prev.tick === tick) withQuote = prev.out;
+      if (prev !== undefined && prev.raw === raw && prev.quote === q && prev.tick === paneTick) withQuote = prev.out;
       else {
-        withQuote = q ? applyLiveQuoteToPayload(raw, q, Date.now()) : raw;
-        quoted.current[i] = { raw, quote: q, tick, out: withQuote };
+        withQuote = q ? (isCrypto ? applyCryptoQuote(raw, q) : applyLiveQuoteToPayload(raw, q, Date.now())) : raw;
+        quoted.current[i] = { raw, quote: q, tick: paneTick, out: withQuote };
       }
       const patched = liveOrderflows[chartKey({ code: raw.code, tf: raw.tf, adjusted: raw.adjusted })];
       const withOf = patched && patched.raw === raw ? { ...withQuote, orderflow: patched.orderflow } : withQuote;
       return withLiveBook(withOf, bookReadings[key], liveBooks[key]);
     }),
-    [loads, state.panes, replay.phase, replay.pane, replay.cutIdx, replay.hidePatterns, replay.replayHits, liveQuotes, bookReadings, liveBooks, liveOrderflows, tick],
+    [loads, state.panes, replay.phase, replay.pane, replay.cutIdx, replay.hidePatterns, replay.replayHits, liveQuotes, bookReadings, liveBooks, liveOrderflows, tick, cryptoTick],
   );
   const payload = panePayloads[state.active];
 
@@ -821,13 +850,16 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
   // message stays with it. Only a backtest open marks a daily or weekly pane missed.
   if (pane.missed) messages.push(isIntradayTf(pane.tf) ? HIT_CHANGED : BACKTEST_HIT_GONE);
   if (paper.notice) messages.push(paper.notice.text);
+  if (activeMarket === 'CC') {
+    const problem = cryptoLiveState.problems[bareCode(code).toUpperCase()];
+    if (problem !== undefined && problem !== '' && !messages.includes(problem)) messages.push(problem);
+  }
 
   const activeLastBar = payload && payload.bars.length > 0 ? payload.bars[payload.bars.length - 1] : null;
   const activeEquity = useMemo(
     () => accountSummary(paper.state, paperCurrencyOf(code), markPrices).equity,
     [paper.state, code, markPrices],
   );
-  const activeMarket = marketOf(code);
   const activePref = paper.sizePrefs[activeMarket];
 
   // Live Scalp/Swing signal & chart technical verification for the active pane (computed only when a consumer panel is open).
@@ -1037,7 +1069,7 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
             const locked = isIntradayTf(t.tf) && access.locked;
             const off = isIntradayTf(t.tf) && access.off;
             return (
-              <button key={t.tf} type="button" title={locked ? INTRADAY_LOCKED_TITLE : off ? INTRADAY_PROVIDER_TITLE : t.title}
+              <button key={t.tf} type="button" title={locked ? INTRADAY_LOCKED_TITLE : off ? (activeMarket === 'CC' ? NEEDS_CRYPTO_LIVE : INTRADAY_PROVIDER_TITLE) : t.title}
                 aria-pressed={tf === t.tf} disabled={off} onClick={() => (locked ? onUnlock() : dispatch({ type: 'setTf', tf: t.tf, syncAll: syncOpts.timeframe }))}>
                 {t.label}{locked && <LockIcon size={12} />}
               </button>
@@ -1425,6 +1457,7 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
             onQuickTrade={quickTradePlan}
             onOpenSettings={onUnlock}
             addonServes={status?.addonServes ?? false}
+            cryptoLive={status?.cryptoLive ?? false}
           />
         )}
         {rightPanel === 'objects' && (

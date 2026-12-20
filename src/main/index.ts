@@ -23,6 +23,7 @@ import { createConfluenceLookup } from './live-bridge/confluence';
 import { createLiveBridgeServer } from './live-bridge/server';
 import { readLiveBridgeConfig } from './live-bridge/settings';
 import { createBookWatch } from './book/book-watch';
+import { createCryptoLive } from './crypto-live/live';
 import { storeBookMinutes } from './db/orderflow';
 import { createPaperWatch } from './paper/live-watch';
 import { evaluatePaperTicker, getActivePaperBook, getPaperSnapshot } from './paper/service';
@@ -697,6 +698,18 @@ async function main(paths: AppPaths): Promise<void> {
     now: Date.now,
     warn: m => logger.warn(m),
   });
+  // Crypto's live prices, trades and order books, from the exchanges' own streams. Its books are followed as the watchlist's are.
+  const cryptoLive = createCryptoLive({
+    enabled: () => ctrl.cryptoLive(),
+    watchlist: () => (db.open ? readWatchlist(db) : []),
+    venueOf: code => ctrl.cryptoVenue(code),
+    push: u => {
+      if (u.removedBooks !== undefined) bookWatch.removed(u.removedBooks);
+      if (u.orderbooks !== undefined) bookWatch.books(u.orderbooks);
+      if (win && !win.isDestroyed()) win.webContents.send(LIVE_BRIDGE_EVENT, u);
+    },
+    log: m => logger.info(m),
+  });
   const liveBridge = createLiveBridgeServer({
     appVersion: app.getVersion(),
     log: logger,
@@ -776,6 +789,7 @@ async function main(paths: AppPaths): Promise<void> {
   });
   paperWatch.changed();
   bookWatch.changed();
+  cryptoLive.changed();
   // The closing order-flow snapshot (src/main/arthara-addon/snapshot.ts): 15:45 and 16:20 WIB, while order flow comes from the
   // add-on and its stream runs. Its `done` subscriptions merge after the open chart's.
   const snapshots = liveOf === null ? null : createSnapshotScheduler({
@@ -848,6 +862,7 @@ async function main(paths: AppPaths): Promise<void> {
       clearTimeout(orderflowLivePush);
       addon.stop();
       snapshots?.stop();
+      cryptoLive.stop();
       bookWatch.stop();
       addonStream.stop();
       addonUpdater.stop();
@@ -883,9 +898,11 @@ async function main(paths: AppPaths): Promise<void> {
     account,
     paperWatch,
     bookWatch,
+    cryptoLive,
     setLiveFocus: f => {
       liveFocus = f;
       addonStream.setFocus(f);
+      cryptoLive.setPanes(f.panes ?? []);
     },
   });
   // Open-Core MCP tools work for free; `get_backtest` & `run_strategy` check Pro Research (`isPro`).
@@ -1034,6 +1051,7 @@ async function main(paths: AppPaths): Promise<void> {
     addon.stop();
     void addonRegistry.deactivateAll();
     snapshots?.stop();
+    cryptoLive.stop();
     bookWatch.stop();
     addonStream.stop();
     addonUpdater.stop();

@@ -88,6 +88,39 @@ describe('the reading', () => {
     w.books([book(0, 0)]);
     expect(w.readings()).toEqual([]);
   });
+
+  it('follows a crypto exchange book around the clock, stores it under its market and stops when removed', () => {
+    now = wib('2026-12-20T22:00:00');                 // Sunday night WIB
+    const coin = (bid: number, offer: number) => book(bid, offer, { code: 'BTC-USD', source: 'binance' });
+    w.books([coin(300, 100)]);
+    pass(45);
+    expect(w.readings()[0]).toMatchObject({ code: 'BTC-USD', pressure: 50 });
+    pass(75);                                         // past the local feed's 30-second life
+    expect(w.readings()[0]).toMatchObject({ code: 'BTC-USD', pressure: 50 });
+    expect(saved.map(r => [r.code, r.t, r.p, r.s])).toEqual([
+      ['BTC-USD.CC', 202612202200, 50, 60],
+      ['BTC-USD.CC', 202612202201, 50, 60],
+    ]);
+    w.removed(['BTC-USD']);
+    expect(w.readings()).toEqual([]);
+    pass(2);
+    expect(pushed.at(-1)?.[0]).toMatchObject({ code: 'BTC-USD', pressure: null });
+  });
+
+  it('an IDX reading still fades over its window after its book is removed', () => {
+    w.books([book(300, 100)]);
+    pass(15);
+    w.removed(['BUAT']);
+    expect(w.readings()[0]).toMatchObject({ code: 'BUAT', pressure: 50 });
+  });
+
+  it('an IDX book on the same Sunday night still saves nothing', () => {
+    now = wib('2026-12-20T22:00:00');
+    w.books([book(300, 100, { code: 'BYAN' })]);
+    pass(120);
+    expect(saved).toEqual([]);
+    expect(w.readings()).toEqual([]);
+  });
 });
 
 describe('the microprice premium and OFI of a minute', () => {

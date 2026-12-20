@@ -32,10 +32,12 @@ import {
   useLiveBridgeView,
   useLiveOrderbook,
   useLiveOrderbookList,
+  useLiveQuote,
   useLiveRadarAlerts,
   useLiveTicks,
 } from '../live-feed';
 import { readStorage, writeStorage } from '../storage';
+import { CryptoDesk } from './CryptoDesk';
 import './orderbook-panel.css';
 
 export type OrderDraftRequest = {
@@ -65,6 +67,8 @@ type Props = {
   onOpenSettings(): void;
   /** The Arthara add-on serves data: its stream fills the panel, so the local feed's prompt never shows. */
   addonServes?: boolean;
+  /** Crypto comes from Binance + OKX now; a `.CC` book needs this to be live. */
+  cryptoLive?: boolean;
 };
 
 type PanelTab = 'book' | 'setup' | 'radar';
@@ -868,10 +872,12 @@ export function OrderbookPanel({
   onQuickTrade,
   onOpenSettings,
   addonServes = false,
+  cryptoLive = false,
 }: Props) {
   const view = useLiveBridgeView();
   const activeBooks = useLiveOrderbookList();
   const book = useLiveOrderbook(code);
+  const quote = useLiveQuote(code);
   const ticks = useLiveTicks(code);
   const alerts = useLiveRadarAlerts();
 
@@ -895,6 +901,8 @@ export function OrderbookPanel({
 
   const normCode = bareCode(code).toUpperCase();
   const isIdx = marketOf(code) === 'IDX';
+  const isCrypto = marketOf(code) === 'CC';
+  const shownTab: PanelTab = isCrypto && tab === 'radar' ? 'book' : tab;
   const bridgeEnabled = Boolean(view?.enabled);
   const bridgeListening = Boolean(view?.listening);
   const bridgeConnected = bridgeListening && view?.lastSeenAt !== null && view?.lastSeenAt !== undefined && nowMs - view.lastSeenAt < LIVE_BRIDGE_ACTIVE_MS;
@@ -940,7 +948,10 @@ export function OrderbookPanel({
   }
 
   function prefillFromLadder(pickedPrice: number, ladderSide: 'bid' | 'offer') {
-    const refPx = book?.lastPrice ?? setup?.price ?? pickedPrice;
+    const quotePx = quote && Number.isFinite(quote.lastPrice) && quote.lastPrice > 0 ? quote.lastPrice : null;
+    const refPx = isCrypto
+      ? quotePx ?? setup?.price ?? pickedPrice
+      : book?.lastPrice ?? setup?.price ?? pickedPrice;
     const plan = activeEval?.plan;
     let orderType: OrderType = 'market';
     if (pickedPrice < refPx) orderType = 'limit';
@@ -958,24 +969,40 @@ export function OrderbookPanel({
     });
   }
 
-  const statusTone = addonFeed ? (bookFresh ? 'live' : 'idle')
-    : !bridgeEnabled ? 'off' : !bridgeListening ? 'err' : bookFresh || bridgeConnected ? 'live' : 'idle';
-  const statusLabel = addonFeed ? (bookFresh ? 'Live' : 'Waiting')
-    : !bridgeEnabled ? 'Off' : !bridgeListening ? 'Error' : bookFresh ? 'Live' : bridgeConnected ? 'Connected' : 'Waiting';
+  const statusTone = isCrypto
+    ? !cryptoLive ? 'off' : bookFresh ? 'live' : 'idle'
+    : addonFeed ? (bookFresh ? 'live' : 'idle')
+      : !bridgeEnabled ? 'off' : !bridgeListening ? 'err' : bookFresh || bridgeConnected ? 'live' : 'idle';
+  const statusLabel = isCrypto
+    ? !cryptoLive ? 'Off' : bookFresh ? 'Live' : 'Waiting'
+    : addonFeed ? (bookFresh ? 'Live' : 'Waiting')
+      : !bridgeEnabled ? 'Off' : !bridgeListening ? 'Error' : bookFresh ? 'Live' : bridgeConnected ? 'Connected' : 'Waiting';
   const chgCls = book ? (book.change > 0 ? 'up' : book.change < 0 ? 'down' : 'flat') : 'flat';
+  const cryptoChgCls = quote && quote.changePct !== null && Number.isFinite(quote.changePct)
+    ? quote.changePct > 0 ? 'up' : quote.changePct < 0 ? 'down' : 'flat'
+    : 'flat';
 
   return (
     <aside className="orderbook-panel" data-testid="orderbook-panel" aria-label="Live Trade & Signal Desk">
       <div className="panel-head">
         <strong>{normCode}</strong>
-        {book && (
-          <span className={`ob-head-price ${chgCls}`}>
-            {fmtInt(book.lastPrice)}
-            {book.changePct !== null && (
-              <small> {book.changePct > 0 ? '+' : ''}{book.changePct.toFixed(2)}%</small>
-            )}
-          </span>
-        )}
+        {isCrypto
+          ? quote && Number.isFinite(quote.lastPrice) && quote.lastPrice > 0 && (
+            <span className={`ob-head-price ${cryptoChgCls}`}>
+              {fmtPrice(quote.lastPrice)}
+              {quote.changePct !== null && Number.isFinite(quote.changePct) && (
+                <small> {quote.changePct > 0 ? '+' : ''}{quote.changePct.toFixed(2)}%</small>
+              )}
+            </span>
+          )
+          : book && (
+            <span className={`ob-head-price ${chgCls}`}>
+              {fmtInt(book.lastPrice)}
+              {book.changePct !== null && (
+                <small> {book.changePct > 0 ? '+' : ''}{book.changePct.toFixed(2)}%</small>
+              )}
+            </span>
+          )}
         <div className="seg ob-mode-seg" role="group" aria-label="Trading style" data-testid="trade-mode-toggle">
           <button type="button" aria-pressed={tradeMode === 'scalp'} onClick={() => onTradeModeChange('scalp')}>
             Scalp
@@ -984,7 +1011,7 @@ export function OrderbookPanel({
             Swing
           </button>
         </div>
-        <span className={`ob-status-pill ${statusTone}`} title={view?.error ?? undefined}>
+        <span className={`ob-status-pill ${statusTone}`} title={isCrypto ? undefined : view?.error ?? undefined}>
           <i className="ob-dot" />
           {statusLabel}
         </span>
@@ -996,8 +1023,8 @@ export function OrderbookPanel({
           <button
             type="button"
             role="tab"
-            aria-selected={tab === 'book'}
-            aria-pressed={tab === 'book'}
+            aria-selected={shownTab === 'book'}
+            aria-pressed={shownTab === 'book'}
             onClick={() => setTab('book')}
           >
             Book
@@ -1005,8 +1032,8 @@ export function OrderbookPanel({
           <button
             type="button"
             role="tab"
-            aria-selected={tab === 'setup'}
-            aria-pressed={tab === 'setup'}
+            aria-selected={shownTab === 'setup'}
+            aria-pressed={shownTab === 'setup'}
             onClick={() => setTab('setup')}
           >
             Setup
@@ -1014,25 +1041,27 @@ export function OrderbookPanel({
               <span className={`ob-tab-grade ${gradeClass(activeEval.grade)}`}>{activeEval.grade}</span>
             )}
           </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'radar'}
-            aria-pressed={tab === 'radar'}
-            onClick={() => setTab('radar')}
-          >
-            Radar
-            {alerts.length > 0 && <span className="ob-tab-count">{alerts.length}</span>}
-          </button>
+          {!isCrypto && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={shownTab === 'radar'}
+              aria-pressed={shownTab === 'radar'}
+              onClick={() => setTab('radar')}
+            >
+              Radar
+              {alerts.length > 0 && <span className="ob-tab-count">{alerts.length}</span>}
+            </button>
+          )}
         </div>
-        {view && view.ticksReceived > 0 && (
+        {!isCrypto && view && view.ticksReceived > 0 && (
           <span className="ob-tick-counter" title="Running Trade prints received this session">
             {view.ticksReceived.toLocaleString('en-US')} ticks
           </span>
         )}
       </div>
 
-      {tab === 'setup' ? (
+      {shownTab === 'setup' ? (
         <SetupCheckView
           code={normCode}
           tf={tf}
@@ -1044,6 +1073,13 @@ export function OrderbookPanel({
           onSelectTf={onSelectTf}
           onPrefillPlan={prefillFromPlan}
           onQuickTrade={onQuickTrade}
+        />
+      ) : isCrypto ? (
+        <CryptoDesk
+          code={code}
+          live={cryptoLive}
+          onPickPrice={prefillFromLadder}
+          onOpenSettings={onOpenSettings}
         />
       ) : !feedOn ? (
         <div className="ob-empty">
@@ -1067,7 +1103,7 @@ export function OrderbookPanel({
           </div>
           {err && <p className="ob-error">{err}</p>}
         </div>
-      ) : tab === 'radar' ? (
+      ) : shownTab === 'radar' ? (
         <RadarFeed
           alerts={alerts}
           currentCode={normCode}

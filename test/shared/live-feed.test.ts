@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChartPayload } from '../../src/shared/ipc';
-import { applyLiveQuoteToPayload, bucketMinuteKey, wibDayKey, type LiveTickerQuote } from '../../src/shared/live-feed';
+import { applyLiveQuoteToPayload, bucketMinuteKey, isSessionQuote, wibDayKey, type LiveTickerQuote } from '../../src/shared/live-feed';
 
 function makePayload(overrides: Partial<ChartPayload>): ChartPayload {
   return {
@@ -256,5 +256,19 @@ describe('live-feed helpers', () => {
     const overlaid = applyLiveQuoteToPayload(unsynced, dec8Quote, dec8AfterClose);
     expect(overlaid.bars).toHaveLength(2);
     expect(overlaid.bars[1].t).toBe(20261208);
+  });
+
+  it('keeps a crypto quote live on its own clock around the clock and across the WIB and UTC days', () => {
+    const sun1 = Date.parse('2026-12-20T01:00:00+07:00'); // Sunday 01:00 WIB = Saturday 18:00 UTC
+    const q = makeQuote({ code: 'BTC-USD', source: 'binance', date: 20261219, asOf: sun1 / 1000 - 60 });
+    expect(isSessionQuote(q, sun1)).toBe(true);
+    expect(isSessionQuote({ ...q, asOf: sun1 / 1000 - 120 }, sun1)).toBe(true);
+    expect(isSessionQuote({ ...q, asOf: sun1 / 1000 - 121 }, sun1)).toBe(false);
+    expect(isSessionQuote({ ...q, asOf: sun1 / 1000 - 121 })).toBe(true);
+    // An IDX quote keeps its WIB session: Sunday 01:00 is closed.
+    const idx = makeQuote({ date: 20261220, asOf: sun1 / 1000 - 60 });
+    expect(isSessionQuote(idx, sun1)).toBe(false);
+    const tue = Date.parse('2026-12-15T10:00:00+07:00');
+    expect(isSessionQuote(makeQuote({ date: 20261215, asOf: tue / 1000 - 60 }), tue)).toBe(true);
   });
 });

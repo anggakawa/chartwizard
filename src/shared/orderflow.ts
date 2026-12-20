@@ -125,6 +125,8 @@ export type OfChartTrade = {
  */
 export type ChartOrderflow =
   | { state: 'off' | 'notIdx'; fetching: false }
+  /** Crypto: the exchange does not say which side started its trades, or could not be read this time. */
+  | { state: 'noCryptoSides' | 'cryptoFailed'; fetching: false }
   | { state: 'none'; fetching: boolean }
   | {
     state: 'ok'; fetching: boolean; thin: boolean;
@@ -133,4 +135,6 @@ export type ChartOrderflow =
     bars: OfBar[]; levels: OfLevelSession[]; trades: OfChartTrade[];
     daily: { t: number; count: number; netLots: number }[];
     minLots: number | null; cut: boolean;
+    /** A crypto coin's, from Binance: `bars` only, in dollars rather than shares. */
+    crypto?: true;
   };

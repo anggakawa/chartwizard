@@ -7,7 +7,7 @@ import type { LiveOrderbook } from '../../shared/live-feed';
 /** Why an order book indicator has nothing to draw. */
 export const BOOK_NOTES = {
   noData: 'Order book data is not loaded.',
-  notIdx: 'Order book data is for IDX stocks.',
+  notIdx: 'Order book data is for IDX stocks and crypto.',
   notIntraday: 'Book pressure shows on intraday charts.',
   noMinutes: 'No order book stored for these bars. It is stored while the app follows the stock: open its chart or add it to the watchlist.',
   noLive: 'No live order book for this stock now.',
@@ -56,14 +56,15 @@ export function shownWalls(book: ChartBook | undefined, times: number): Said & {
   return note === undefined ? { walls, ...credit(book) } : { walls, note };
 }
 
-/** The average price to buy and to sell `notional` rupiah in the live book now, or why there is none. */
+/** The average price to buy and to sell `notional` (rupiah, or dollars for crypto) in the live book now, or why there is none. */
 export function impactPrices(book: ChartBook | undefined, notional: number): Said & { buy: number | null; sell: number | null } {
   const live = book?.state === 'ok' ? book.live : undefined;
   if (book === undefined) return { buy: null, sell: null, note: BOOK_NOTES.noData };
   if (book.state !== 'ok') return { buy: null, sell: null, note: BOOK_NOTES.notIdx };
   if (live === undefined) return { buy: null, sell: null, note: BOOK_NOTES.noLive };
-  const buy = priceForNotional(live, 'buy', notional);
-  const sell = priceForNotional(live, 'sell', notional);
+  const lotSize = book.crypto ? 1 : 100;
+  const buy = priceForNotional(live, 'buy', notional, lotSize);
+  const sell = priceForNotional(live, 'sell', notional, lotSize);
   return buy === null && sell === null ? { buy, sell, note: BOOK_NOTES.noDepth } : { buy, sell, ...credit(book) };
 }
 

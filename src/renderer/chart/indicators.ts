@@ -8,12 +8,13 @@ import type { ChartOrderflow } from '../../shared/orderflow';
 import type { ChartBook } from '../../shared/book-pressure';
 import { impactPrices, microValues, ofiValues, pressureValues, shownWalls } from './book-indicators';
 import {
-  DELTA_STYLES, deltaInfo, deltaSeries, flowProfile, orderflowNote, ORDERFLOW_NOTES, profileInfo, tradeMarks, tradesInfo, type FlowProfile,
-  type TradeMark, withCredit,
+  DELTA_STYLES, cryptoLevelsNote, deltaInfo, deltaSeries, flowProfile, orderflowNote, ORDERFLOW_NOTES, profileInfo, tradeMarks, tradesInfo,
+  type FlowProfile, type TradeMark, withCredit,
 } from './orderflow-indicators';
+import { fmtCoins } from './crypto-desk-format';
 import { chartTime, isMinuteKey } from '../../shared/bar-time';
 import { autoTrendChannel, autoTrendlines } from '../../shared/trend';
-import { fmtPrice, fmtRp, fmtVolume } from '../format';
+import { fmtMoney, fmtPrice, fmtRp, fmtVolume } from '../format';
 export { autoTrendChannel, autoTrendlines };
 import { fibColor } from './drawings';
 import { barTimes } from './series-data';
@@ -1043,7 +1044,7 @@ export const INDICATORS: readonly IndicatorDef[] = [
   },
   {
     id: 'delta', name: 'Delta', short: 'Delta', category: 'Volume', placement: 'pane', format: 'volume',
-    description: 'Lots bought at the offer minus lots sold at the bid: which side was in more of a hurry. From Invezgo or Arthara order flow. IDX stocks only.',
+    description: 'Lots bought at the offer minus lots sold at the bid: which side was in more of a hurry. From Invezgo or Arthara order flow. IDX stocks, and crypto from Binance.',
     params: [{ kind: 'choice', key: 'style', label: 'Style', options: DELTA_STYLES, default: 'Delta' }],
     compute: (bars, p, data) => {
       const of = data?.orderflow;
@@ -1051,7 +1052,7 @@ export const INDICATORS: readonly IndicatorDef[] = [
       // Without order flow the lines are still listed (empty), so the style tab has them.
       const none = bars.map(() => NaN);
       const s = of?.state === 'ok' ? deltaSeries(bars, of) : { delta: none, cumulative: none, buy: none, sell: none, covered: none };
-      const info = of?.state === 'ok' ? withCredit(deltaInfo(s.covered, of.thin, of.bars.some(b => b.partial === true)), of) : '';
+      const info = of?.state === 'ok' ? withCredit(deltaInfo(s.covered, of.thin, of.bars.some(b => b.partial === true), of.crypto === true), of) : '';
       const delta: IndicatorLine = { label: 'Delta', values: s.delta, color: C.green, kind: 'histogram', colors: s.delta.map(v => (v >= 0 ? C.green : C.red)) };
       const lines: IndicatorLine[] = p.style === 'Cumulative' ? [line('Cumulative delta', s.cumulative, C.blue, 2)]
         : p.style === 'Buy vs sell'
@@ -1071,7 +1072,7 @@ export const INDICATORS: readonly IndicatorDef[] = [
     ],
     compute: (bars, p, data) => {
       const of = data?.orderflow;
-      const note = data?.weekly ? ORDERFLOW_NOTES.weekly : orderflowNote(of);
+      const note = cryptoLevelsNote(of) ?? (data?.weekly ? ORDERFLOW_NOTES.weekly : orderflowNote(of));
       if (of?.state !== 'ok' || note !== null) return { lines: [], note: note ?? ORDERFLOW_NOTES.noData };
       const asked = Number(p.sessions);
       const profile = flowProfile(of, asked, p.basis === 'All trades' ? 'all' : 'large', data?.adjusted === true);
@@ -1086,7 +1087,7 @@ export const INDICATORS: readonly IndicatorDef[] = [
     params: [num('size', 'Smallest size (lots)', 5000, 1, 1000000, 100)],
     compute: (bars, p, data) => {
       const of = data?.orderflow;
-      const note = orderflowNote(of);
+      const note = cryptoLevelsNote(of) ?? orderflowNote(of);
       if (of?.state !== 'ok' || note !== null) return { lines: [], note: note ?? ORDERFLOW_NOTES.noData };
       const size = P(p, 'size');
       const marks = bars.length > 0 && isMinuteKey(bars[0].t) ? tradeMarks(bars, of.trades, size) : [];
@@ -1096,7 +1097,7 @@ export const INDICATORS: readonly IndicatorDef[] = [
   {
     id: 'bookPressure', name: 'Book Pressure', short: 'Book pressure', category: 'Volume', placement: 'pane', format: 'number',
     description: 'Which side of the order book has more lots waiting near the price, averaged per bar: 100 only buyers, −100 only sellers. '
-      + 'Drawn for the minutes the app was open and following the stock, as order books have no history. Intraday IDX charts.',
+      + 'Drawn for the minutes the app was open and following the stock, as order books have no history. Intraday IDX and crypto charts.',
     params: [],
     compute: (bars, _p, data) => {
       const { values, note, info } = pressureValues(bars, data?.book);
@@ -1108,14 +1109,19 @@ export const INDICATORS: readonly IndicatorDef[] = [
   },
   {
     id: 'bookWalls', name: 'Book Walls', short: 'Book walls', category: 'Volume', placement: 'price', format: 'price',
-    description: 'Lines at the prices where unusually many lots wait in the live order book now, three a side at most. Walls can be pulled at any moment.',
+    description: 'Lines at the prices where unusually many lots wait in the live order book now, three a side at most. Walls can be pulled at any moment. '
+      + 'Intraday IDX and crypto charts.',
     params: [num('times', 'Times the usual lots', 4, 1.5, 50, 0.5)],
     compute: (bars, p, data) => {
-      const { walls, note, info } = shownWalls(data?.book, P(p, 'times'));
+      const book = data?.book;
+      const { walls, note, info } = shownWalls(book, P(p, 'times'));
+      const crypto = book?.state === 'ok' && book.crypto === true;
       // The line starts a little before the last bar: a wall says nothing about earlier ones.
       const start = Math.max(0, bars.length - WALL_BARS);
       const lines = walls.map((w): IndicatorLine => ({
-        label: w.lot === null ? w.name : `${w.name} ${w.lot.toLocaleString('en-US')} lots`, kind: 'level', width: 2, color: w.side === 'bid' ? C.green : C.red,
+        label: w.lot === null ? w.name
+          : `${w.name} ${crypto ? `${fmtCoins(w.lot)} coins` : `${w.lot.toLocaleString('en-US')} lots`}`, kind: 'level', width: 2,
+        color: w.side === 'bid' ? C.green : C.red,
         values: bars.map((_, i) => (w.price !== null && i >= start ? w.price : NaN)),
       }));
       return { lines, ...(info === undefined ? {} : { info }), ...(note === undefined ? {} : { note }) };
@@ -1124,7 +1130,7 @@ export const INDICATORS: readonly IndicatorDef[] = [
   {
     id: 'bookMicroprice', name: 'Microprice Premium', short: 'Microprice', category: 'Volume', placement: 'pane', format: 'number',
     description: 'The best bid and the best offer weighted by the lots waiting opposite each, against the midpoint between them, in basis '
-      + 'points: positive when buyers wait heavier at the touch. Averaged per bar from the minutes the app followed the stock. Intraday IDX charts.',
+      + 'points: positive when buyers wait heavier at the touch. Averaged per bar from the minutes the app followed the stock. Intraday IDX and crypto charts.',
     params: [],
     compute: (bars, _p, data) => {
       const { values, note, info } = microValues(bars, data?.book);
@@ -1136,9 +1142,9 @@ export const INDICATORS: readonly IndicatorDef[] = [
   },
   {
     id: 'bookOfi', name: 'Book OFI', short: 'Book OFI', category: 'Volume', placement: 'pane', format: 'number',
-    description: 'Passive order-flow imbalance near the touch, in lots: the bid lots added less the offer lots added within 15 bps of the '
+    description: 'Passive order-flow imbalance near the touch, in lots (coins for crypto): the bid lots added less the offer lots added within 15 bps of the '
       + 'best bid and the best offer, every change of the bar added up. Positive: buyers are stacking; negative: sellers. Counts only while the app '
-      + 'follows the stock. Intraday IDX charts.',
+      + 'follows the stock. Intraday IDX and crypto charts.',
     params: [],
     compute: (bars, _p, data) => {
       const { values, note, info } = ofiValues(bars, data?.book);
@@ -1150,11 +1156,19 @@ export const INDICATORS: readonly IndicatorDef[] = [
   },
   {
     id: 'bookImpact', name: 'Book Impact', short: 'Book impact', category: 'Volume', placement: 'price', format: 'price',
-    description: 'The average price to buy and to sell a notional of rupiah in the live order book now: the further a line sits from the mid, '
-      + 'the thinner the book. Drawn only for the last bars, from the book that stands now.',
-    params: [num('notional', 'Notional (Rp)', 10_000_000, 100_000, 10_000_000_000, 100_000)],
+    description: 'The average price to buy and to sell a notional in the live order book now: the further a line sits from the mid, '
+      + 'the thinner the book. Drawn only for the last bars, from the book that stands now. Intraday IDX and crypto charts.',
+    params: [
+      num('notional', 'Notional for IDX (Rp)', 10_000_000, 100_000, 10_000_000_000, 100_000),
+      num('notionalUsd', 'Notional for crypto ($)', 10_000, 100, 10_000_000, 100),
+    ],
+    // Only one of the two is used, by the chart's market: the row's info says which amount it is.
+    legendParams: [],
     compute: (bars, p, data) => {
-      const { buy, sell, note, info } = impactPrices(data?.book, P(p, 'notional'));
+      const crypto = data?.book?.state === 'ok' && data.book.crypto === true;
+      const notional = Number(crypto ? p.notionalUsd ?? 10_000 : p.notional ?? 10_000_000);
+      const amount = `For ${fmtMoney(notional, crypto ? 'CC' : 'IDX')}.`;
+      const { buy, sell, note, info } = impactPrices(data?.book, notional);
       // Like the walls, the lines start a little before the last bar: the live book says nothing about earlier ones.
       const start = Math.max(0, bars.length - WALL_BARS);
       const values = (price: number | null) => bars.map((_, i) => (price !== null && i >= start ? price : NaN));
@@ -1162,7 +1176,7 @@ export const INDICATORS: readonly IndicatorDef[] = [
         { label: 'Buy', kind: 'level', width: 2, color: C.red, values: values(buy) },
         { label: 'Sell', kind: 'level', width: 2, color: C.green, values: values(sell) },
       ];
-      return { lines, ...(info === undefined ? {} : { info }), ...(note === undefined ? {} : { note }) };
+      return { lines, ...(note === undefined ? { info: info === undefined ? amount : `${amount} ${info}` } : { note }) };
     },
   },
   {

@@ -8,10 +8,12 @@ import type { PaneLoad } from './pane-loader';
 import { chartKey, payloadMatches } from './state';
 
 /**
- * Said when a chart has no bars. An intraday chart comes from Yahoo Finance whatever the market, so it is not told to sync.
+ * Said when a chart has no bars. An intraday chart of a stock comes from Yahoo Finance whatever the market, so it is not told to sync.
  * On D and W, a US or crypto ticker is fetched on open, never by a sync, so it is not told to sync either.
  */
 export function noBarsText(code: string, tf: ChartTf, vendor?: ChartPayload['historyVendor']): string {
+  // Intraday crypto only ever comes from the exchanges; daily bars come from EODHD when that is the pick.
+  if (marketOf(code) === 'CC') return `No bars from ${isIntradayTf(tf) ? 'Binance or OKX' : 'the crypto source in Settings → Data'} for ${bareCode(code)}.`;
   if (isIntradayTf(tf)) return `No intraday bars from ${vendor === 'arthara' ? 'Arthara' : 'Yahoo Finance'} for ${bareCode(code)}.`;
   if (marketOf(code) !== 'IDX') return `No bars from EODHD for ${bareCode(code)}.`;
   return `No bars stored for ${code} yet. Run Sync now, or check the code.`;
