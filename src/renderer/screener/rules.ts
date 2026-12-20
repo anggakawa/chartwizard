@@ -51,8 +51,8 @@ export function passesRule(r: ScreenerRow, f: ScreenFilter): boolean {
     }
     return crossed(a, b, f.op === 'crossAbove', f.days ?? 1);
   }
-  const a = r.metrics[f.metric];
-  const other = isRatioRule(f) ? r.metrics[f.other] : null;
+  const a = r.metrics[f.metric] ?? null;
+  const other = isRatioRule(f) ? (r.metrics[f.other] ?? null) : null;
   const b = isRatioRule(f) ? (other === null ? null : f.factor * other) : f.value;
   return a !== null && b !== null && compare(f.op, a, b);
 }
@@ -65,8 +65,11 @@ const crossable = (f: ScreenFilter): boolean => isSeriesKey(f.metric) && (!isRat
 export const opsFor = (f: ScreenFilter): RuleOp[] => RULE_OPS.filter(op => !isCrossOp(op) || crossable(f));
 
 /** The metrics of `market` a Ratio vs Ratio rule may compare `metric` with: those in the same unit, in the picker's order. */
-export const otherChoices = (metric: MetricKey, market: Market = 'IDX'): MetricKey[] =>
-  metricKeysFor(market).filter(k => k !== metric && metricMeta(market)[k].format === metricMeta(market)[metric].format);
+export const otherChoices = (metric: MetricKey, market: Market = 'IDX'): MetricKey[] => {
+  const meta = metricMeta(market);
+  const fmt = meta[metric]?.format ?? 'num';
+  return metricKeysFor(market).filter(k => k !== metric && (meta[k]?.format ?? 'num') === fmt);
+};
 
 /** `f` with a cross op it can no longer use turned into the plain comparison, without its days. */
 function settled<T extends ScreenFilter>(f: T): T {
@@ -111,9 +114,9 @@ function valueText(metric: MetricKey, value: number, market: Market): string {
 /** One line for a rule in `market`, as its chip reads: "Price > SMA 20", "SMA 50 crossed above SMA 200 · 5d". */
 export function ruleSummary(f: ScreenFilter, market: Market = 'IDX'): string {
   const meta = metricMeta(market);
-  const right = isRatioRule(f) ? `${f.factor === 1 ? '' : `${f.factor}× `}${meta[f.other].label}` : valueText(f.metric, f.value, market);
+  const right = isRatioRule(f) ? `${f.factor === 1 ? '' : `${f.factor}× `}${meta[f.other]?.label ?? f.other}` : valueText(f.metric, f.value, market);
   const window = isCrossOp(f.op) ? ` · ${f.days ?? 1}d` : '';
-  return `${meta[f.metric].label} ${OP_LABELS[f.op]} ${right}${window}`;
+  return `${meta[f.metric]?.label ?? f.metric} ${OP_LABELS[f.op]} ${right}${window}`;
 }
 
 export const newBasicRule = (): ValueRule => ({ metric: 'price', op: 'gt', value: 0 });

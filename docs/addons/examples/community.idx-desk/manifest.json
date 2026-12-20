@@ -1,0 +1,94 @@
+{
+  "sdkVersion": 3,
+  "id": "community.idx-desk",
+  "name": "Trade Desk & Ticker Notes",
+  "version": "1.0.0",
+  "publisher": "community",
+  "description": "Chart sidebar with per-ticker notes, R-multiple position size calculator, pre-trade checklist, recent ticker trail, Ctrl+K summary command, and MCP tools for AI agents.",
+  "tier": "community",
+  "categories": ["panels", "mcp", "workflows"],
+  "tags": ["notes", "checklist", "risk", "sidebar", "mcp"],
+  "capabilities": ["ui.panel", "ui.command", "events.hook", "mcp.tools"],
+  "markets": ["IDX", "US", "CC"],
+  "permissions": ["ui:panel", "ui:command", "events:subscribe", "mcp:expose", "storage:own"],
+  "settingsSchema": [
+    {
+      "key": "defaultRiskPct",
+      "label": "Default Risk per Trade (%)",
+      "description": "Pre-filled risk percentage in the sidebar position-sizing calculator.",
+      "type": "number",
+      "defaultValue": 1.5,
+      "min": 0.1,
+      "max": 10,
+      "section": "options"
+    },
+    {
+      "key": "checklistStyle",
+      "label": "Pre-Trade Checklist Preset",
+      "description": "Choose which checklist items appear in the chart sidebar.",
+      "type": "select",
+      "defaultValue": "swing",
+      "options": [
+        { "value": "swing", "label": "Swing Trading" },
+        { "value": "breakout", "label": "Breakout / Momentum" },
+        { "value": "scalp", "label": "Intraday / Scalp" }
+      ],
+      "section": "options"
+    },
+    {
+      "key": "trackFocusHistory",
+      "label": "Track recently viewed tickers",
+      "description": "Records the last 12 tickers you focused in Chartwizard for quick jumping.",
+      "type": "boolean",
+      "defaultValue": true,
+      "section": "options"
+    }
+  ],
+  "main": "index.mjs",
+  "minAppVersion": "0.9.10",
+  "contributions": {
+    "panels": [
+      {
+        "id": "desk-sidebar",
+        "title": "Trade Desk",
+        "placement": "chart-sidebar",
+        "entry": "panel.html"
+      }
+    ],
+    "commands": [
+      {
+        "id": "desk-summary",
+        "label": "Trade Desk: Summarize Saved Notes",
+        "detail": "Returns the count of saved ticker notes and recently viewed tickers",
+        "action": "getSummary"
+      }
+    ],
+    "mcpTools": [
+      {
+        "name": "get_ticker_notes",
+        "description": "Read the user's saved Trade Desk note and checklist state for a ticker (or list all noted tickers when code is omitted).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "code": { "type": "string", "description": "Optional ticker code, e.g. BBCA or AAPL.US" }
+          }
+        },
+        "readOnly": true
+      },
+      {
+        "name": "save_ticker_note",
+        "description": "Save or update a Trade Desk note for a ticker.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "code": { "type": "string", "description": "Ticker code, e.g. BBCA" },
+            "note": { "type": "string", "description": "Plain-text note to attach to this ticker" }
+          },
+          "required": ["code", "note"]
+        },
+        "readOnly": false
+      }
+    ],
+    "events": ["ticker:focus"]
+  }
+}

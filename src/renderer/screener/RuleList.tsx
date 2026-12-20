@@ -1,10 +1,10 @@
 // The rule builder the Screener editor and the Scanner's filters share: one row per rule, Basic (`metric op value`) or
 // Ratio vs Ratio (`metric op factor × metric`), with a "within N days" box on a crossover, and the two add buttons.
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import type { Market } from '../../shared/markets';
 import { isCrossOp, isRatioRule, type MetricKey, type RuleOp, type ScreenFilter } from '../../shared/screener';
 import { PlusIcon, TrashIcon } from '../icons';
-import { filterUnit, fromInput, metricMeta, metricOptions, toInput } from './metrics-meta';
+import { filterUnit, fromInput, metricMeta, metricOptions, screenerMetricsVersion, subscribeScreenerMetrics, toInput } from './metrics-meta';
 import { newBasicRule, newRatioRule, OP_LABELS, opsFor, otherChoices, parseDays, parseFactor, withMetric, withOp, withOther } from './rules';
 import './rule-list.css';
 
@@ -35,6 +35,7 @@ function NumberBox({ value, show, parse, label, className, onValue }: {
 function MetricSelect({ value, keys, market, label, onChange }: {
   value: MetricKey; keys?: readonly MetricKey[]; market: Market; label: string; onChange(k: MetricKey): void;
 }) {
+  useSyncExternalStore(subscribeScreenerMetrics, screenerMetricsVersion);
   const meta = metricMeta(market);
   return (
     <select value={value} aria-label={label} onChange={e => onChange(e.target.value as MetricKey)}>
@@ -42,7 +43,7 @@ function MetricSelect({ value, keys, market, label, onChange }: {
         const shown = keys === undefined ? o.keys : o.keys.filter(k => keys.includes(k));
         return shown.length === 0 ? null : (
           <optgroup key={o.group} label={o.group}>
-            {shown.map(k => <option key={k} value={k} title={meta[k].help}>{meta[k].label}</option>)}
+            {shown.map(k => <option key={k} value={k} title={meta[k]?.help}>{meta[k]?.label ?? k}</option>)}
           </optgroup>
         );
       })}

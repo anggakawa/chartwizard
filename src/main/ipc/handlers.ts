@@ -795,6 +795,28 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
           brokers = screenerBrokers(enabled, cached, stored, sessions);
         }
       }
+      const customMetrics = typeof d.addons?.activeContributions === 'function'
+        ? d.addons.activeContributions().screenerMetrics
+        : [];
+      if (customMetrics.length > 0 && rows.length > 0 && typeof d.addons?.computeScreenerMetric === 'function') {
+        const barsByCode = recentAdjustedBars(db, rows.map(r => r.code), 260);
+        const enriched: ScreenerRow[] = [];
+        for (const r of rows) {
+          const bars = barsByCode.get(r.code) ?? [];
+          const nextMetrics: ScreenerRow['metrics'] = { ...r.metrics };
+          for (const m of customMetrics) {
+            const fullKey = `${m.addonId}:${m.key}` as `${string}:${string}`;
+            try {
+              const val = await d.addons.computeScreenerMetric(m.addonId, m.key, { code: r.code, bars });
+              nextMetrics[fullKey] = typeof val === 'number' && Number.isFinite(val) ? val : null;
+            } catch {
+              nextMetrics[fullKey] = null;
+            }
+          }
+          enriched.push({ ...r, metrics: nextMetrics });
+        }
+        rows = enriched;
+      }
       return {
         latestDate: displayDate(db, market), snapshot: snapshotOf(market), rows,
         flow: market === 'IDX' ? withArthara(ax => screenerFlow(db, ax)) : null, brokers,

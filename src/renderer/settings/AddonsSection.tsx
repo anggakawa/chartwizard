@@ -10,6 +10,7 @@ import {
   type AddonTrustLevel,
   type BuildFlavor,
   type LegalClassification,
+  type SettingFieldSchema,
 } from '../../shared/addon-sdk';
 import type { CatalogAddonV2, CatalogV2, CommunityAddonV3, CommunityCatalogV3 } from '../../shared/addon-registry-v2';
 import type { AppStatus } from '../../shared/ipc';
@@ -187,12 +188,174 @@ export function PermissionConsentDialog({
   );
 }
 
-/** One installed add-on: its state, trust badge, enable/notice/reload/uninstall actions and install note. */
-export function InstalledAddonCard({ addon: a, busy, onToggle, onNotice, onReload, onUninstall }: {
-  addon: AddonSummary; busy: boolean; onToggle(): void; onNotice(): void; onReload?(): void; onUninstall(): void;
+/** Auto-generated settings & secrets form rendered from an add-on's `manifest.settingsSchema`. */
+export function AddonSettingsForm({
+  addon: a,
+  busy,
+  onSaveSetting,
+  onSaveSecret,
+  onClearSecret,
+}: {
+  addon: AddonSummary;
+  busy: boolean;
+  onSaveSetting(key: string, value: string | number | boolean): void;
+  onSaveSecret(key: string, secret: string): void;
+  onClearSecret(key: string): void;
 }) {
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const setDraft = (key: string, val: string) => setDrafts(prev => ({ ...prev, [key]: val }));
+  const clearDraft = (key: string) => setDrafts(prev => {
+    if (!(key in prev)) return prev;
+    const next = { ...prev };
+    delete next[key];
+    return next;
+  });
+
+  function renderField(f: SettingFieldSchema) {
+    const isSecret = f.type === 'secret' || f.sensitive === true;
+    const val = a.settings[f.key];
+    const mask = a.secretMasks[f.key] ?? null;
+
+    if (isSecret) {
+      const draft = drafts[f.key] ?? '';
+      return (
+        <div key={f.key} className="addon-setting-row" data-testid={`addon-setting-${a.manifest.id}-${f.key}`} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <label style={{ fontSize: 12, fontWeight: 600 }}>{f.label}</label>
+          {f.description && <span className="settings-note">{f.description}</span>}
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <input
+              type="password"
+              value={draft}
+              disabled={busy}
+              placeholder={mask ? `Saved (${mask})` : 'Enter secret…'}
+              onChange={e => setDraft(f.key, e.target.value)}
+              style={{ flex: 1 }}
+            />
+            <button
+              type="button"
+              disabled={busy || draft.trim() === ''}
+              onClick={() => {
+                onSaveSecret(f.key, draft.trim());
+                setDraft(f.key, '');
+              }}
+            >
+              Save
+            </button>
+            {mask && (
+              <button type="button" className="btn-danger-ghost" disabled={busy} onClick={() => onClearSecret(f.key)}>
+                Clear
+              </button>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    if (f.type === 'boolean') {
+      const checked = Boolean(val ?? f.defaultValue ?? false);
+      return (
+        <label key={f.key} className="settings-row" data-testid={`addon-setting-${a.manifest.id}-${f.key}`}>
+          <input
+            type="checkbox"
+            checked={checked}
+            disabled={busy}
+            onChange={e => onSaveSetting(f.key, e.target.checked)}
+          />
+          <span>
+            <strong>{f.label}</strong>
+            {f.description ? ` — ${f.description}` : ''}
+          </span>
+        </label>
+      );
+    }
+
+    if (f.type === 'select' && f.options) {
+      const current = String(val ?? f.defaultValue ?? f.options[0]?.value ?? '');
+      return (
+        <div key={f.key} className="addon-setting-row" data-testid={`addon-setting-${a.manifest.id}-${f.key}`} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <label style={{ fontSize: 12, fontWeight: 600 }}>{f.label}</label>
+          {f.description && <span className="settings-note">{f.description}</span>}
+          <select
+            value={current}
+            disabled={busy}
+            onChange={e => {
+              const opt = f.options!.find(o => String(o.value) === e.target.value);
+              onSaveSetting(f.key, opt ? opt.value : e.target.value);
+            }}
+          >
+            {f.options.map(o => (
+              <option key={String(o.value)} value={String(o.value)}>{o.label}</option>
+            ))}
+          </select>
+        </div>
+      );
+    }
+
+    const currentStr = drafts[f.key] ?? String(val ?? f.defaultValue ?? '');
+    const isNumber = f.type === 'number';
+    const parsedNum = isNumber ? Number(currentStr) : 0;
+    const invalidNumber = isNumber && (
+      currentStr.trim() === ''
+      || !Number.isFinite(parsedNum)
+      || (f.min !== undefined && parsedNum < f.min)
+      || (f.max !== undefined && parsedNum > f.max)
+    );
+    return (
+      <div key={f.key} className="addon-setting-row" data-testid={`addon-setting-${a.manifest.id}-${f.key}`} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <label style={{ fontSize: 12, fontWeight: 600 }}>{f.label}</label>
+        {f.description && <span className="settings-note">{f.description}</span>}
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <input
+            type={isNumber ? 'number' : 'text'}
+            min={f.min}
+            max={f.max}
+            value={currentStr}
+            disabled={busy}
+            onChange={e => setDraft(f.key, e.target.value)}
+            style={{ flex: 1 }}
+          />
+          <button
+            type="button"
+            disabled={busy || invalidNumber}
+            onClick={() => {
+              onSaveSetting(f.key, isNumber ? parsedNum : currentStr);
+              clearDraft(f.key);
+            }}
+          >
+            Save
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="addon-settings-form"
+      data-testid={`addon-settings-form-${a.manifest.id}`}
+      style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 10 }}
+    >
+      {a.manifest.settingsSchema.map(renderField)}
+    </div>
+  );
+}
+
+/** One installed add-on: its state, trust badge, enable/notice/configure/reload/uninstall actions and install note. */
+export function InstalledAddonCard({ addon: a, busy, onToggle, onNotice, onReload, onUninstall, onSaveSetting, onSaveSecret, onClearSecret }: {
+  addon: AddonSummary;
+  busy: boolean;
+  onToggle(): void;
+  onNotice(): void;
+  onReload?(): void;
+  onUninstall(): void;
+  onSaveSetting?(key: string, value: string | number | boolean): void;
+  onSaveSecret?(key: string, secret: string): void;
+  onClearSecret?(key: string): void;
+}) {
+  const [configOpen, setConfigOpen] = useState(false);
   const { manifest } = a;
   const badge = manifest.legalNotice ? CLASSIFICATION_LABEL[manifest.legalNotice.classification] : manifest.tier;
+  const hasSettings = manifest.settingsSchema.length > 0 && Boolean(onSaveSetting && onSaveSecret && onClearSecret);
   return (
     <div className="addon-card" data-testid={`addon-card-${manifest.id}`}>
       <div className="addon-card-top">
@@ -211,6 +374,11 @@ export function InstalledAddonCard({ addon: a, busy, onToggle, onNotice, onReloa
           <button type="button" disabled={busy} onClick={onToggle}>
             {a.enabled ? 'Disable' : 'Enable'}
           </button>
+          {hasSettings && (
+            <button type="button" disabled={busy} aria-expanded={configOpen} onClick={() => setConfigOpen(o => !o)}>
+              {configOpen ? 'Hide settings' : 'Configure'}
+            </button>
+          )}
           {manifest.legalNotice && (
             <button type="button" className="link-button" disabled={busy} onClick={onNotice}>
               {a.noticeAccepted ? 'Notice' : 'Accept notice'}
@@ -236,6 +404,15 @@ export function InstalledAddonCard({ addon: a, busy, onToggle, onNotice, onReloa
       </div>
       {a.status.headline && <p className="settings-status">{a.status.headline}</p>}
       {a.installNote !== undefined && <p className="settings-status" data-testid="addon-install-note">{a.installNote}</p>}
+      {hasSettings && configOpen && (
+        <AddonSettingsForm
+          addon={a}
+          busy={busy}
+          onSaveSetting={onSaveSetting!}
+          onSaveSecret={onSaveSecret!}
+          onClearSecret={onClearSecret!}
+        />
+      )}
     </div>
   );
 }
@@ -479,6 +656,48 @@ export function AddonsSection({ status, syncTick = 0 }: { status?: AppStatus | n
     }
   }
 
+  async function saveSetting(a: AddonSummary, key: string, value: string | number | boolean) {
+    setBusyId(a.manifest.id);
+    setError(null);
+    setNotice(null);
+    try {
+      updateOne(await api.setAddonSetting(a.manifest.id, key, value));
+      setNotice(`Saved settings for ${a.manifest.name}.`);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function saveSecret(a: AddonSummary, key: string, secret: string) {
+    setBusyId(a.manifest.id);
+    setError(null);
+    setNotice(null);
+    try {
+      updateOne(await api.setAddonSecret(a.manifest.id, key, secret));
+      setNotice(`Saved secret for ${a.manifest.name}.`);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function clearSecret(a: AddonSummary, key: string) {
+    setBusyId(a.manifest.id);
+    setError(null);
+    setNotice(null);
+    try {
+      updateOne(await api.clearAddonSecret(a.manifest.id, key));
+      setNotice(`Cleared secret for ${a.manifest.name}.`);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   async function uninstall(a: AddonSummary) {
     setBusyId(a.manifest.id);
     setError(null);
@@ -630,6 +849,9 @@ export function AddonsSection({ status, syncTick = 0 }: { status?: AppStatus | n
                   onNotice={() => setAsking(a)}
                   onReload={a.external && typeof api.reloadAddon === 'function' ? () => void reload(a) : undefined}
                   onUninstall={() => void uninstall(a)}
+                  onSaveSetting={typeof api.setAddonSetting === 'function' ? (k, v) => void saveSetting(a, k, v) : undefined}
+                  onSaveSecret={typeof api.setAddonSecret === 'function' ? (k, s) => void saveSecret(a, k, s) : undefined}
+                  onClearSecret={typeof api.clearAddonSecret === 'function' ? k => void clearSecret(a, k) : undefined}
                 />
               );
             })}

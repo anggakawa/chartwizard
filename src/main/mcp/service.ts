@@ -276,7 +276,7 @@ export function createMcpService(d: McpServiceDeps): McpService {
       const meta = metricMeta(market);
       const metrics = metricKeysFor(market).map(key => {
         const unit = filterUnit(key, market);
-        return { key, label: meta[key].label, unit: unit === 'Rp bn' ? 'Rp' : unit === '$ M' ? '$' : unit };
+        return { key, label: meta[key]?.label ?? key, unit: unit === 'Rp bn' ? 'Rp' : unit === '$ M' ? '$' : unit };
       });
       const saved = await savedIn(market);
       return json({ screens: [...presetsFor(market).map(s => shown(s, true)), ...saved.map(s => shown(s, false))], metrics });
@@ -303,7 +303,7 @@ export function createMcpService(d: McpServiceDeps): McpService {
         }),
         matched: matched.length, columns,
         rows: matched.slice(0, a.limit).map(r => ({
-          code: r.code, name: r.name, sector: r.sector, metrics: Object.fromEntries(columns.map(c => [c, round4(r.metrics[c])])),
+          code: r.code, name: r.name, sector: r.sector, metrics: Object.fromEntries(columns.map(c => [c, round4(r.metrics[c] ?? null)])),
         })),
       });
     },

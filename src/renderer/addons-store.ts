@@ -5,6 +5,7 @@ import type { ActiveAddonContributions } from '../shared/addon-sdk';
 import { api } from './api';
 import { setAddonIndicators } from './chart/indicators';
 import { setAddonThemes } from './chart/theme';
+import { setAddonScreenerMetrics } from './screener/metrics-meta';
 import { setAddonScreenerPresets } from './screener/presets';
 
 const EMPTY: ActiveAddonContributions = {
@@ -26,6 +27,7 @@ function applyContributions(next: ActiveAddonContributions): void {
   current = next;
   setAddonThemes(next.themes);
   setAddonIndicators(next.indicators);
+  setAddonScreenerMetrics(next.screenerMetrics);
   setAddonScreenerPresets(next.screenerPresets);
   for (const fn of listeners) fn();
 }

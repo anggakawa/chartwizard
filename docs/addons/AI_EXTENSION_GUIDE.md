@@ -61,3 +61,11 @@ Declare everything in `manifest.json` under `contributions`:
 3. **Open a Pull Request** to `anggakawa/chartwizard-registry` adding `addons/yourname.my-addon.json`.
 4. **Automated CI** checks manifest/format validity and upon merge publishes `catalog.v3.json` to GitHub Pages (no signing keys required).
 5. Every Chartwizard user can search, review requested permissions, and install community extensions directly inside **Settings → Add-ons & Community Store** at their own responsibility — or install directly from your GitHub repo (`yourname/repo`) even before listing!
+
+## Starter Examples
+
+Three ready-to-run SDK v3 reference add-ons live under `docs/addons/examples/`:
+
+- `docs/addons/examples/community.theme-pack/` — Declarative JSON-only theme pack (Tokyo Night, Dracula, Nord).
+- `docs/addons/examples/community.squeeze-momentum/` — Sandboxed compute indicator, breakout pattern detector, custom screener columns, and screener preset.
+- `docs/addons/examples/community.idx-desk/` — Chart-sidebar sandboxed UI panel, configurable `settingsSchema`, `Ctrl+K` command, `ticker:focus` event hook, and dynamic MCP tools.

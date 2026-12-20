@@ -9,8 +9,10 @@ const credited = (text: string, source: ExtraSource): string => {
   return credit === '' ? text : `${text} ${credit}`;
 };
 import { ymdToIso } from '../format';
-import { METRIC_META } from './metrics-meta';
+import { METRIC_META, type MetricMeta } from './metrics-meta';
 import { passesAll } from './rules';
+
+const builtinMeta = (k: MetricKey): MetricMeta | undefined => (METRIC_META as Partial<Record<MetricKey, MetricMeta>>)[k];
 
 /** Rows sorted by `sort`; rows without the value come last either way, and ties go by code. */
 export function sortRows(rows: readonly ScreenerRow[], sort: ScreenSort): ScreenerRow[] {
@@ -18,7 +20,7 @@ export function sortRows(rows: readonly ScreenerRow[], sort: ScreenSort): Screen
   const byCode = (a: ScreenerRow, b: ScreenerRow) => (a.code < b.code ? -1 : a.code > b.code ? 1 : 0);
   return [...rows].sort((a, b) => {
     if (sort.key === 'code') return sign * byCode(a, b);
-    const x = a.metrics[sort.key], y = b.metrics[sort.key];
+    const x = a.metrics[sort.key] ?? null, y = b.metrics[sort.key] ?? null;
     if (x === null || y === null) return x === y ? byCode(a, b) : x === null ? 1 : -1;
     return x < y ? -sign : x > y ? sign : byCode(a, b);
   });
@@ -30,12 +32,12 @@ export function runScreen(rows: readonly ScreenerRow[], screen: Pick<Screen, 'fi
 
 /** Whether a screen reads company data, which is missing until the first snapshot. */
 export const usesFundamentals = (s: Pick<Screen, 'filters'>): boolean =>
-  s.filters.some(f => METRIC_META[f.metric].fundamental === true || (isRatioRule(f) && METRIC_META[f.other].fundamental === true));
+  s.filters.some(f => builtinMeta(f.metric)?.fundamental === true || (isRatioRule(f) && builtinMeta(f.other)?.fundamental === true));
 
 /** Whether a screen reads foreign flow: a filter, a ratio rule's other metric or a shown column is one of its metrics. */
 export const usesFlow = (s: Pick<Screen, 'filters' | 'columns'>): boolean =>
-  s.columns.some(k => METRIC_META[k].flow === true)
-  || s.filters.some(f => METRIC_META[f.metric].flow === true || (isRatioRule(f) && METRIC_META[f.other].flow === true));
+  s.columns.some(k => builtinMeta(k)?.flow === true)
+  || s.filters.some(f => builtinMeta(f.metric)?.flow === true || (isRatioRule(f) && builtinMeta(f.other)?.flow === true));
 
 /** The note under the table about foreign flow, or null when the screen does not use it. */
 export function flowFootnote(uses: boolean, flow: NonNullable<ScreenerPayload['flow']>, source: ExtraSource = 'arthara'): string | null {
@@ -59,8 +61,8 @@ export function screenerVersion(status: (Pick<AppStatus, 'arthara'> & Partial<Pi
 
 /** Whether a screen reads broker metrics: a filter, a ratio rule's other metric or a shown column is one of them. */
 export const usesBrokers = (s: Pick<Screen, 'filters' | 'columns'>): boolean =>
-  s.columns.some(k => METRIC_META[k].brokers === true)
-  || s.filters.some(f => METRIC_META[f.metric].brokers === true || (isRatioRule(f) && METRIC_META[f.other].brokers === true));
+  s.columns.some(k => builtinMeta(k)?.brokers === true)
+  || s.filters.some(f => builtinMeta(f.metric)?.brokers === true || (isRatioRule(f) && builtinMeta(f.other)?.brokers === true));
 
 /** The note under the table about broker metrics, or null when the screen does not use them. */
 export function brokersFootnote(uses: boolean, brokers: NonNullable<ScreenerPayload['brokers']>, source: ExtraSource = 'arthara'): string | null {
@@ -78,8 +80,12 @@ export function sameScreen(a: Screen, b: Screen): boolean {
   return a.name === b.name && a.description === b.description && JSON.stringify([a.filters, a.sort, a.columns]) === JSON.stringify([b.filters, b.sort, b.columns]);
 }
 
-/** The columns in the metric picker's order. */
-export const orderedColumns = (cols: readonly MetricKey[]): MetricKey[] => METRIC_KEYS.filter(k => cols.includes(k));
+/** The columns in the metric picker's order (built-in metrics first, then any custom community metrics). */
+export const orderedColumns = (cols: readonly MetricKey[]): MetricKey[] => {
+  const builtin = METRIC_KEYS.filter(k => cols.includes(k));
+  const extra = cols.filter(k => !(METRIC_KEYS as readonly string[]).includes(k));
+  return [...builtin, ...extra];
+};
 
 const field = (text: string): string => (/[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text);
 
@@ -87,7 +93,7 @@ const field = (text: string): string => (/[",\r\n]/.test(text) ? `"${text.replac
 export function screenCsv(rows: readonly ScreenerRow[], columns: readonly MetricKey[]): string {
   const header = ['code', 'name', 'sector', 'industry', ...columns].join(',');
   const lines = rows.map(r => [r.code, r.name, r.sector ?? '', r.industry ?? '', ...columns.map(c => {
-    const v = r.metrics[c];
+    const v = r.metrics[c] ?? null;
     return v === null ? '' : String(Math.round(v * 1e4) / 1e4);
   })].map(field).join(','));
   return [header, ...lines].map(l => `${l}\r\n`).join('');

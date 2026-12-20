@@ -1,0 +1,79 @@
+{
+  "sdkVersion": 3,
+  "id": "community.squeeze-momentum",
+  "name": "Squeeze Momentum Suite",
+  "version": "1.0.0",
+  "publisher": "community",
+  "description": "Volatility squeeze indicator (BB inside Keltner Channel + momentum histogram), breakout pattern detector, custom screener columns, and a ready-made Squeeze Candidates screen.",
+  "tier": "community",
+  "categories": ["indicators", "patterns", "screener"],
+  "tags": ["squeeze", "momentum", "volatility", "breakout", "ttm"],
+  "capabilities": ["chart.indicator", "engine.detector", "screener.metric", "screener.preset"],
+  "markets": ["IDX", "US", "CC"],
+  "permissions": [],
+  "settingsSchema": [],
+  "main": "declarative",
+  "computeEntry": "compute.mjs",
+  "minAppVersion": "0.9.10",
+  "contributions": {
+    "indicators": [
+      {
+        "id": "squeeze_momentum",
+        "name": "Squeeze Momentum",
+        "category": "Community",
+        "placement": "pane",
+        "valueFormat": "number",
+        "params": [
+          { "kind": "number", "key": "bbLength", "label": "BB Length", "min": 5, "max": 100, "step": 1, "default": 20 },
+          { "kind": "number", "key": "bbMult", "label": "BB Mult", "min": 0.5, "max": 4, "step": 0.1, "default": 2 },
+          { "kind": "number", "key": "kcLength", "label": "KC Length", "min": 5, "max": 100, "step": 1, "default": 20 },
+          { "kind": "number", "key": "kcMult", "label": "KC Mult", "min": 0.5, "max": 4, "step": 0.1, "default": 1.5 }
+        ],
+        "description": "Detects Bollinger Band compression inside Keltner Channels with linear-regression momentum histogram."
+      }
+    ],
+    "detectors": [
+      {
+        "id": "squeeze_breakout",
+        "name": "Volatility Squeeze Breakout",
+        "kind": "classic",
+        "description": "Flags symbols firing out of a multi-bar volatility squeeze with directional momentum."
+      }
+    ],
+    "screenerMetrics": [
+      {
+        "key": "compression_pct",
+        "label": "Squeeze Ratio %",
+        "format": "percent",
+        "description": "Bollinger Band width minus Keltner Channel width (%). Negative values mean active squeeze."
+      },
+      {
+        "key": "momentum_score",
+        "label": "Squeeze Mom",
+        "format": "number",
+        "description": "Normalized linear-regression momentum impulse from the Squeeze Momentum oscillator."
+      }
+    ],
+    "screenerPresets": [
+      {
+        "id": "squeeze_candidates",
+        "name": "Volatility Squeeze Candidates",
+        "description": "Liquid stocks coiled inside a tight volatility squeeze (Squeeze Ratio < 0%), sorted tightest first.",
+        "market": "IDX",
+        "filters": [
+          { "metric": "avgValue20", "op": "gte", "value": 2000000000 },
+          { "metric": "community.squeeze-momentum:compression_pct", "op": "lt", "value": 0 }
+        ],
+        "sort": { "key": "community.squeeze-momentum:compression_pct", "dir": "asc" },
+        "columns": [
+          "price",
+          "change1d",
+          "community.squeeze-momentum:compression_pct",
+          "community.squeeze-momentum:momentum_score",
+          "volRatio20",
+          "avgValue20"
+        ]
+      }
+    ]
+  }
+}

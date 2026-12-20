@@ -8,7 +8,7 @@ import type { CatalogAddonV2 } from '../../../src/shared/addon-registry-v2';
 // The renderer's api module reads the preload bridge (window.idx) when it loads, and there is no window under Node.
 vi.mock('../../../src/renderer/api', () => ({ api: {} }));
 const {
-  AutoUpdateToggle, CatalogCard, CommunityCatalogCard, InstalledAddonCard, PermissionConsentDialog,
+  AddonSettingsForm, AutoUpdateToggle, CatalogCard, CommunityCatalogCard, InstalledAddonCard, PermissionConsentDialog,
 } = await import('../../../src/renderer/settings/AddonsSection');
 
 /** The opening tag of the element with this test id. */
@@ -126,4 +126,69 @@ it('renders community store cards, permission consent dialogs, and trust/reload 
   }));
   expect(installedHtml).toContain('data-testid="addon-trust-badge">Community<');
   expect(installedHtml).toContain('>Reload<');
+});
+
+it('shows Configure button for add-ons with settingsSchema and renders all field types in AddonSettingsForm', () => {
+  const configurable = addon({
+    manifest: {
+      ...addon().manifest,
+      id: 'community.idx-desk',
+      name: 'IDX Desk',
+      settingsSchema: [
+        { key: 'riskPct', label: 'Default risk %', type: 'number', defaultValue: 1.5, min: 0.1, max: 10, description: 'Position sizing risk percent.', section: 'options' },
+        { key: 'mode', label: 'Checklist preset', type: 'select', defaultValue: 'swing', options: [{ label: 'Swing', value: 'swing' }, { label: 'Intraday', value: 'intraday' }], section: 'options' },
+        { key: 'autoSave', label: 'Auto-save notes', type: 'boolean', defaultValue: true, section: 'options' },
+        { key: 'webhookUrl', label: 'Webhook URL', type: 'string', defaultValue: 'https://example.test/hook', section: 'options' },
+        { key: 'apiKey', label: 'API Key', type: 'secret', sensitive: true, description: 'Stored encrypted.', section: 'credentials' },
+      ],
+    },
+    settings: { riskPct: 2, mode: 'intraday', autoSave: true, webhookUrl: 'https://hooks.local/desk' },
+    secretMasks: { apiKey: '••••9f1a' },
+  });
+
+  const cardWithConfig = renderToStaticMarkup(createElement(InstalledAddonCard, {
+    addon: configurable,
+    busy: false,
+    onToggle: () => {},
+    onNotice: () => {},
+    onUninstall: () => {},
+    onSaveSetting: () => {},
+    onSaveSecret: () => {},
+    onClearSecret: () => {},
+  }));
+  expect(cardWithConfig).toContain('>Configure<');
+
+  const cardWithoutSchema = renderToStaticMarkup(createElement(InstalledAddonCard, {
+    addon: addon(),
+    busy: false,
+    onToggle: () => {},
+    onNotice: () => {},
+    onUninstall: () => {},
+    onSaveSetting: () => {},
+    onSaveSecret: () => {},
+    onClearSecret: () => {},
+  }));
+  expect(cardWithoutSchema).not.toContain('>Configure<');
+
+  const formHtml = renderToStaticMarkup(createElement(AddonSettingsForm, {
+    addon: configurable,
+    busy: false,
+    onSaveSetting: () => {},
+    onSaveSecret: () => {},
+    onClearSecret: () => {},
+  }));
+  expect(formHtml).toContain('data-testid="addon-settings-form-community.idx-desk"');
+  expect(formHtml).toContain('data-testid="addon-setting-community.idx-desk-riskPct"');
+  expect(formHtml).toContain('type="number"');
+  expect(formHtml).toContain('value="2"');
+  expect(formHtml).toContain('data-testid="addon-setting-community.idx-desk-mode"');
+  expect(formHtml).toContain('<option value="intraday" selected="">Intraday</option>');
+  expect(formHtml).toContain('data-testid="addon-setting-community.idx-desk-autoSave"');
+  expect(formHtml).toContain('checked=""');
+  expect(formHtml).toContain('data-testid="addon-setting-community.idx-desk-webhookUrl"');
+  expect(formHtml).toContain('value="https://hooks.local/desk"');
+  expect(formHtml).toContain('data-testid="addon-setting-community.idx-desk-apiKey"');
+  expect(formHtml).toContain('type="password"');
+  expect(formHtml).toContain('Saved (••••9f1a)');
+  expect(formHtml).toContain('>Clear<');
 });

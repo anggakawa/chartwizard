@@ -14,8 +14,11 @@ export const METRIC_KEYS = [
   'foreignNet1d', 'foreignNet5d', 'foreignNet20d', 'foreignStreak',
   'brokerAccum5d', 'brokerAccum20d', 'foreignDeskNet5d', 'foreignDeskNet20d',
 ] as const;
-export type MetricKey = (typeof METRIC_KEYS)[number];
-export type Metrics = Record<MetricKey, number | null>;
+export type BuiltinMetricKey = (typeof METRIC_KEYS)[number];
+/** Community add-on screener metric key, namespaced as `<addonId>:<metricKey>`. */
+export type CommunityMetricKey = `${string}:${string}`;
+export type MetricKey = BuiltinMetricKey | CommunityMetricKey;
+export type Metrics = Record<BuiltinMetricKey, number | null> & Partial<Record<CommunityMetricKey, number | null>>;
 
 /** Metrics that keep a short daily history, so a rule can ask whether one crossed another. */
 export const SERIES_KEYS = [
@@ -80,7 +83,13 @@ export function withMarket(s: Screen, market: Market): Screen {
   return market === 'IDX' ? rest : { ...rest, market };
 }
 
-export const isMetricKey = (v: unknown): v is MetricKey => typeof v === 'string' && (METRIC_KEYS as readonly string[]).includes(v);
+const COMMUNITY_METRIC_RE = /^[a-z0-9][a-z0-9.-]{1,63}:[a-z0-9][a-z0-9._-]{0,63}$/i;
+
+export const isCommunityMetricKey = (v: unknown): v is CommunityMetricKey =>
+  typeof v === 'string' && COMMUNITY_METRIC_RE.test(v);
+
+export const isMetricKey = (v: unknown): v is MetricKey =>
+  typeof v === 'string' && ((METRIC_KEYS as readonly string[]).includes(v) || COMMUNITY_METRIC_RE.test(v));
 
 const MAX_SCREENS = 100;
 const MAX_FILTERS = 30;
@@ -116,7 +125,7 @@ export function parseScreens(v: unknown): Screen[] | null {
     const { id, name, description, filters, sort, columns, market } = s as Record<string, unknown>;
     if (!isText(id, 64) || id === '' || !isText(name, MAX_TEXT) || name.trim() === '' || !isText(description, MAX_TEXT)) return null;
     if (market !== undefined && !isMarket(market)) return null;
-    if (!Array.isArray(filters) || filters.length > MAX_FILTERS || !Array.isArray(columns) || columns.length > METRIC_KEYS.length) return null;
+    if (!Array.isArray(filters) || filters.length > MAX_FILTERS || !Array.isArray(columns) || columns.length > METRIC_KEYS.length + 64) return null;
     const fs: ScreenFilter[] = [];
     for (const f of filters as unknown[]) {
       const rule = parseRule(f);

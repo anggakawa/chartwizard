@@ -1,0 +1,126 @@
+{
+  "sdkVersion": 3,
+  "id": "community.theme-pack",
+  "name": "Developer Theme Pack",
+  "version": "1.0.0",
+  "publisher": "community",
+  "description": "Three crisp dark trading palettes — Tokyo Night, Dracula, and Nord — for Chartwizard charts and UI.",
+  "tier": "community",
+  "categories": ["themes"],
+  "tags": ["themes", "dark", "tokyo-night", "dracula", "nord"],
+  "capabilities": ["ui.theme"],
+  "markets": ["IDX", "US", "CC"],
+  "permissions": [],
+  "settingsSchema": [],
+  "main": "declarative",
+  "minAppVersion": "0.9.10",
+  "contributions": {
+    "themes": [
+      {
+        "id": "tokyo-night",
+        "label": "Tokyo Night",
+        "hint": "Deep storm navy with neon cyan and emerald candles",
+        "dark": true,
+        "chart": {
+          "bg": "#1a1b26",
+          "grid": "#292e42",
+          "axis": "#787c99",
+          "crosshair": "#565f89",
+          "crosshairLabelBg": "#2f3549",
+          "crosshairLabelText": "#c0caf5",
+          "bull": "#9ece6a",
+          "bear": "#f7768e",
+          "volumeBull": "rgba(158, 206, 106, 0.32)",
+          "volumeBear": "rgba(247, 118, 142, 0.32)",
+          "patternBull": "#73daca",
+          "patternBear": "#f7768e",
+          "patternNeutral": "#e0af68",
+          "srLevel": "#7aa2f7",
+          "target": "#9ece6a",
+          "invalidation": "#f7768e"
+        },
+        "ui": {
+          "bg": "#16161e",
+          "panel": "#1a1b26",
+          "panelAlt": "#24283b",
+          "border": "#292e42",
+          "text": "#c0caf5",
+          "muted": "#787c99",
+          "accent": "#7aa2f7",
+          "bull": "#9ece6a",
+          "bear": "#f7768e"
+        }
+      },
+      {
+        "id": "dracula",
+        "label": "Dracula",
+        "hint": "Classic dark slate with violet accent and bright emerald/coral bars",
+        "dark": true,
+        "chart": {
+          "bg": "#282a36",
+          "grid": "#383a59",
+          "axis": "#8be9fd",
+          "crosshair": "#6272a4",
+          "crosshairLabelBg": "#44475a",
+          "crosshairLabelText": "#f8f8f2",
+          "bull": "#50fa7b",
+          "bear": "#ff5555",
+          "volumeBull": "rgba(80, 250, 123, 0.30)",
+          "volumeBear": "rgba(255, 85, 85, 0.30)",
+          "patternBull": "#8be9fd",
+          "patternBear": "#ff79c6",
+          "patternNeutral": "#f1fa8c",
+          "srLevel": "#bd93f9",
+          "target": "#50fa7b",
+          "invalidation": "#ff5555"
+        },
+        "ui": {
+          "bg": "#21222c",
+          "panel": "#282a36",
+          "panelAlt": "#343746",
+          "border": "#44475a",
+          "text": "#f8f8f2",
+          "muted": "#94a3c7",
+          "accent": "#bd93f9",
+          "bull": "#50fa7b",
+          "bear": "#ff5555"
+        }
+      },
+      {
+        "id": "nord",
+        "label": "Nord",
+        "hint": "Arctic frost palette designed for long charting sessions",
+        "dark": true,
+        "chart": {
+          "bg": "#2e3440",
+          "grid": "#3b4252",
+          "axis": "#9aa5b8",
+          "crosshair": "#4c566a",
+          "crosshairLabelBg": "#434c5e",
+          "crosshairLabelText": "#eceff4",
+          "bull": "#a3be8c",
+          "bear": "#bf616a",
+          "volumeBull": "rgba(163, 190, 140, 0.32)",
+          "volumeBear": "rgba(191, 97, 106, 0.32)",
+          "patternBull": "#88c0d0",
+          "patternBear": "#d08770",
+          "patternNeutral": "#ebcb8b",
+          "srLevel": "#81a1c1",
+          "target": "#a3be8c",
+          "invalidation": "#bf616a"
+        },
+        "ui": {
+          "bg": "#242933",
+          "panel": "#2e3440",
+          "panelAlt": "#3b4252",
+          "border": "#434c5e",
+          "text": "#eceff4",
+          "muted": "#9aa5b8",
+          "accent": "#88c0d0",
+          "bull": "#a3be8c",
+          "bear": "#bf616a"
+        }
+      }
+    ]
+  }
+}

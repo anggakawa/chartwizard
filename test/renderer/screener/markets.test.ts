@@ -69,7 +69,7 @@ describe('money per market', () => {
 });
 
 describe('crypto volume is dollars', () => {
-  const VOLUME_KEYS: MetricKey[] = ['volume', 'volMa5', 'volMa20', 'volMa50'];
+  const VOLUME_KEYS = ['volume', 'volMa5', 'volMa20', 'volMa50'] as const;
 
   it('formats, types and explains crypto volume as money, never as shares', () => {
     for (const k of VOLUME_KEYS) {

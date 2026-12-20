@@ -16,7 +16,7 @@ import {
   BookmarkIcon, BuildingIcon, CoinsIcon, ColumnsIcon, DownloadIcon, FlameIcon, PencilIcon, PlusIcon, TagIcon, TrashIcon, TrendIcon,
 } from '../icons';
 import { readStorage, writeStorage } from '../storage';
-import { fmtMetric, METRIC_META, metricMeta, metricOptions } from './metrics-meta';
+import { fmtMetric, metricMeta, metricOptions, screenerMetricsVersion, subscribeScreenerMetrics, type MarketMetricMeta } from './metrics-meta';
 import { RuleList } from './RuleList';
 import { DEFAULT_COLUMNS_BY_MARKET, presetCategoriesFor, presetsFor, presetsVersion, subscribePresets, type PresetCategory } from './presets';
 import {
@@ -54,15 +54,15 @@ const SC_ROW_HEIGHT = 31;
 const SC_OVERSCAN = 15;
 
 /** One table row; memoised so a status push renders none of the rows. */
-const Row = memo(function Row({ r, columns, market, onOpen }: { r: ScreenerRow; columns: readonly MetricKey[]; market: Market; onOpen(code: string): void }) {
+const Row = memo(function Row({ r, columns, market, meta, onOpen }: { r: ScreenerRow; columns: readonly MetricKey[]; market: Market; meta: MarketMetricMeta; onOpen(code: string): void }) {
   return (
     <tr tabIndex={0} onClick={() => onOpen(r.code)} onKeyDown={e => { if (e.key === 'Enter') onOpen(r.code); }}>
       <td className="sc-symbol" title={[r.name, r.sector, r.industry].filter(Boolean).join(' · ')}>
         <span className="sc-code">{r.code}</span><span className="sc-name">{r.name}</span>
       </td>
       {columns.map(k => {
-        const v = r.metrics[k];
-        const tone = METRIC_META[k].format === 'pct' && v !== null && v !== 0 ? (v > 0 ? ' up' : ' down') : '';
+        const v = r.metrics[k] ?? null;
+        const tone = meta[k]?.format === 'pct' && v !== null && v !== 0 ? (v > 0 ? ' up' : ' down') : '';
         return <td key={k} className={`num${tone}`}>{fmtMetric(k, v, market)}</td>;
       })}
       <td className="sc-fill" />
@@ -75,6 +75,7 @@ export const ScreenerTab = memo(function ScreenerTab({ status, onOpen, multiMark
   // The tickers load after the tab mounts, so the remembered market applies only once there is more than IDX to choose from.
   const market: Market = multiMarket ? chosen : 'IDX';
   const presetRev = useSyncExternalStore(subscribePresets, presetsVersion);
+  const metricRev = useSyncExternalStore(subscribeScreenerMetrics, screenerMetricsVersion);
   const categories = useMemo(() => presetCategoriesFor(market), [market, presetRev]);
   // The previous market's rows stay until the new ones arrive, but are never screened as the new market's.
   const [loaded, setLoaded] = useState<{ market: Market; payload: ScreenerPayload } | null>(null);
@@ -103,7 +104,7 @@ export const ScreenerTab = memo(function ScreenerTab({ status, onOpen, multiMark
   }, [syncing]);
 
   const fetchedKeyRef = useRef<string | null>(null);
-  const fetchKey = `${market}|${latestDate ?? ''}|${syncsFinished}|${artharaVersion}`;
+  const fetchKey = `${market}|${latestDate ?? ''}|${syncsFinished}|${artharaVersion}|${metricRev}`;
   useEffect(() => {
     if (!active || fetchedKeyRef.current === fetchKey) return;
     let live = true;   // a response arriving after this effect is cleaned up is for a market or sync no longer shown
@@ -154,16 +155,16 @@ export const ScreenerTab = memo(function ScreenerTab({ status, onOpen, multiMark
   const topPad = startIdx * SC_ROW_HEIGHT;
   const bottomPad = Math.max(0, (shown.length - endIdx) * SC_ROW_HEIGHT);
   const colSpan = work.columns.length + 2;
+  const meta = useMemo(() => metricMeta(market), [market, metricRev]);
   const visibleRows = useMemo(
-    () => shown.slice(startIdx, endIdx).map(r => <Row key={r.code} r={r} columns={work.columns} market={market} onOpen={openCode} />),
-    [shown, startIdx, endIdx, work.columns, market, openCode],
+    () => shown.slice(startIdx, endIdx).map(r => <Row key={r.code} r={r} columns={work.columns} market={market} meta={meta} onOpen={openCode} />),
+    [shown, startIdx, endIdx, work.columns, market, meta, openCode],
   );
   const dirty = useMemo(() => base.kind === 'new' || !sameScreen(work, base.screen), [base, work]);
   const mine = useMemo(() => saved.filter(s => screenMarket(s) === market), [saved, market]);
-  const meta = metricMeta(market);
   const metricGroups = useMemo(
-    () => metricOptions(market).map(o => ({ title: o.group, items: o.keys.map(k => ({ value: k, label: meta[k].label, title: meta[k].help })) })),
-    [market, meta],
+    () => metricOptions(market).map(o => ({ title: o.group, items: o.keys.map(k => ({ value: k, label: meta[k]?.label ?? k, title: meta[k]?.help })) })),
+    [market, meta, metricRev],
   );
 
   function select(kind: Kind, screen: Screen) {
@@ -370,7 +371,7 @@ export const ScreenerTab = memo(function ScreenerTab({ status, onOpen, multiMark
           <table className="sc-table" data-testid="screener-table">
             <thead>
               <tr>
-                {[{ key: 'code' as const, label: 'Symbol', title: undefined }, ...work.columns.map(k => ({ key: k, label: meta[k].label, title: meta[k].help }))]
+                {[{ key: 'code' as const, label: 'Symbol', title: undefined }, ...work.columns.map(k => ({ key: k, label: meta[k]?.label ?? k, title: meta[k]?.help }))]
                   .map(c => {
                     const sorted = work.sort.key === c.key;
                     return (

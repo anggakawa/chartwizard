@@ -1,8 +1,9 @@
 // How each screener metric is labelled, grouped, formatted and typed into a filter, per market: the relative metrics are
 // against that market's benchmark, money is in its own unit, and crypto has no company data, counts calendar days and trades in
 // dollars. Pure.
+import type { AddonScreenerMetricContribution } from '../../shared/addon-sdk';
 import type { Market } from '../../shared/markets';
-import { METRIC_KEYS, type MetricKey } from '../../shared/screener';
+import { METRIC_KEYS, type BuiltinMetricKey, type CommunityMetricKey, type MetricKey } from '../../shared/screener';
 import { fmtMoney, fmtPrice, fmtRatio, fmtVolume, moneyScale, moneyUnit } from '../format';
 
 /**
@@ -19,7 +20,7 @@ export const benchmarkName = (market: Market): BenchmarkName => BENCHMARK_NAME[m
 /** Whose return a relative metric subtracts: "the IHSG’s", "BTC’s". */
 const BENCHMARK_OWNER: Readonly<Record<Market, string>> = { IDX: 'the IHSG’s', US: 'the S&P 500’s', CC: 'BTC’s' };
 
-export type MetricGroup = 'Price & returns' | `Relative to ${BenchmarkName}` | 'Trend' | 'Moving averages' | 'Volume & liquidity' | 'Fundamentals' | 'Foreign flow' | 'Brokers';
+export type MetricGroup = 'Price & returns' | `Relative to ${BenchmarkName}` | 'Trend' | 'Moving averages' | 'Volume & liquidity' | 'Fundamentals' | 'Foreign flow' | 'Brokers' | 'Community';
 
 export type MetricMeta = { label: string; group: MetricGroup; format: MetricFormat; help: string; fundamental?: boolean; flow?: boolean; brokers?: boolean };
 
@@ -31,7 +32,7 @@ const WINDOW_DAYS: Readonly<Record<Market, WindowDays>> = {
 };
 
 /** Crypto volume is in dollars (EODHD quotes it so), a stock's in shares. */
-function volumeMeta(market: Market): Pick<Record<MetricKey, MetricMeta>, 'volume' | 'volMa5' | 'volMa20' | 'volMa50'> {
+function volumeMeta(market: Market): Pick<Record<BuiltinMetricKey, MetricMeta>, 'volume' | 'volMa5' | 'volMa20' | 'volMa50'> {
   const v = (label: string, help: string, dollarHelp: string): MetricMeta => (market === 'CC'
     ? { label, group: 'Volume & liquidity', format: 'money', help: dollarHelp }
     : { label, group: 'Volume & liquidity', format: 'shares', help });
@@ -43,7 +44,7 @@ function volumeMeta(market: Market): Pick<Record<MetricKey, MetricMeta>, 'volume
   };
 }
 
-function buildMeta(market: Market): Record<MetricKey, MetricMeta> {
+function buildMeta(market: Market): Record<BuiltinMetricKey, MetricMeta> {
   const bench = benchmarkName(market);
   const days = WINDOW_DAYS[market];
   const relative: MetricGroup = `Relative to ${bench}`;
@@ -103,48 +104,129 @@ function buildMeta(market: Market): Record<MetricKey, MetricMeta> {
   };
 }
 
-const META_BY_MARKET: Readonly<Record<Market, Readonly<Record<MetricKey, MetricMeta>>>> = { IDX: buildMeta('IDX'), US: buildMeta('US'), CC: buildMeta('CC') };
+export type MarketMetricMeta = Readonly<Record<BuiltinMetricKey, MetricMeta> & Partial<Record<CommunityMetricKey, MetricMeta>>>;
 
-/** Every metric's label, group, format and help in `market`. */
-export const metricMeta = (market: Market): Readonly<Record<MetricKey, MetricMeta>> => META_BY_MARKET[market];
+const BASE_META_BY_MARKET: Readonly<Record<Market, Readonly<Record<BuiltinMetricKey, MetricMeta>>>> = {
+  IDX: buildMeta('IDX'), US: buildMeta('US'), CC: buildMeta('CC'),
+};
 
-/** The IDX labels; the group kind and `fundamental` and `flow` flags of a metric are the same in every market (crypto volume's format is not). */
-export const METRIC_META = metricMeta('IDX');
+const ADDON_FORMAT_MAP: Record<AddonScreenerMetricContribution['format'], MetricFormat> = {
+  number: 'num',
+  percent: 'pct',
+  price: 'price',
+  rp: 'money',
+  ratio: 'ratio',
+};
+
+let communityMetricKeys: CommunityMetricKey[] = [];
+let communityMetaMap: Partial<Record<CommunityMetricKey, MetricMeta>> = {};
+let metricsVersion = 0;
+const metricListeners = new Set<() => void>();
+let metaCache: Record<Market, MarketMetricMeta> | null = null;
+let keysCache: Record<Market, readonly MetricKey[]> | null = null;
+let optionsCache: Record<Market, readonly MetricOption[]> | null = null;
+
+export function subscribeScreenerMetrics(fn: () => void): () => void {
+  metricListeners.add(fn);
+  return () => { metricListeners.delete(fn); };
+}
+
+export const screenerMetricsVersion = (): number => metricsVersion;
+
+/** Registers custom screener metrics contributed by active community add-ons. */
+export function setAddonScreenerMetrics(items: readonly (AddonScreenerMetricContribution & { readonly addonId: string })[]): void {
+  const keys: CommunityMetricKey[] = [];
+  const map: Partial<Record<CommunityMetricKey, MetricMeta>> = {};
+  for (const item of items) {
+    const fullKey = `${item.addonId}:${item.key}` as CommunityMetricKey;
+    if (map[fullKey]) continue;
+    keys.push(fullKey);
+    map[fullKey] = {
+      label: item.label,
+      group: 'Community',
+      format: ADDON_FORMAT_MAP[item.format] ?? 'num',
+      help: item.description || `Custom metric from ${item.addonId}`,
+    };
+  }
+  communityMetricKeys = keys;
+  communityMetaMap = map;
+  metaCache = null;
+  keysCache = null;
+  optionsCache = null;
+  metricsVersion += 1;
+  for (const fn of metricListeners) fn();
+}
+
+/** The IDX built-in labels; the group kind and `fundamental` and `flow` flags of a metric are the same in every market (crypto volume's format is not). */
+export const METRIC_META: Readonly<Record<BuiltinMetricKey, MetricMeta>> = BASE_META_BY_MARKET.IDX;
 
 /** Foreign flow and broker metrics are IDX data, so only IDX stocks have them. */
 const NO_FLOW_KEYS = METRIC_KEYS.filter(k => METRIC_META[k].flow !== true && METRIC_META[k].brokers !== true);
 /** Crypto pairs have no company data (market cap, EPS, P/E, yields); IDX stocks have every metric, US stocks all but foreign flow and brokers. */
-const KEYS_BY_MARKET: Readonly<Record<Market, readonly MetricKey[]>> = {
+const BASE_KEYS_BY_MARKET: Readonly<Record<Market, readonly BuiltinMetricKey[]>> = {
   IDX: METRIC_KEYS, US: NO_FLOW_KEYS, CC: NO_FLOW_KEYS.filter(k => METRIC_META[k].fundamental !== true),
 };
 
+export type MetricOption = { group: MetricGroup; keys: MetricKey[] };
+
+function buildOptions(market: Market): MetricOption[] {
+  const meta = metricMeta(market);
+  const keys = metricKeysFor(market);
+  return metricGroups(market).map(g => ({ group: g, keys: keys.filter(k => meta[k]?.group === g) }));
+}
+
+function rebuildCaches(): void {
+  metaCache = {
+    IDX: communityMetricKeys.length === 0 ? BASE_META_BY_MARKET.IDX : { ...BASE_META_BY_MARKET.IDX, ...communityMetaMap },
+    US: communityMetricKeys.length === 0 ? BASE_META_BY_MARKET.US : { ...BASE_META_BY_MARKET.US, ...communityMetaMap },
+    CC: communityMetricKeys.length === 0 ? BASE_META_BY_MARKET.CC : { ...BASE_META_BY_MARKET.CC, ...communityMetaMap },
+  };
+  keysCache = {
+    IDX: communityMetricKeys.length === 0 ? BASE_KEYS_BY_MARKET.IDX : [...BASE_KEYS_BY_MARKET.IDX, ...communityMetricKeys],
+    US: communityMetricKeys.length === 0 ? BASE_KEYS_BY_MARKET.US : [...BASE_KEYS_BY_MARKET.US, ...communityMetricKeys],
+    CC: communityMetricKeys.length === 0 ? BASE_KEYS_BY_MARKET.CC : [...BASE_KEYS_BY_MARKET.CC, ...communityMetricKeys],
+  };
+  optionsCache = {
+    IDX: buildOptions('IDX'),
+    US: buildOptions('US'),
+    CC: buildOptions('CC'),
+  };
+}
+
+/** Every metric's label, group, format and help in `market` (built-in plus active community metrics). */
+export function metricMeta(market: Market): MarketMetricMeta {
+  if (metaCache === null) rebuildCaches();
+  return metaCache![market];
+}
+
 /** The metrics a market's rows can have, in the metric picker's order. */
-export const metricKeysFor = (market: Market): readonly MetricKey[] => KEYS_BY_MARKET[market];
+export function metricKeysFor(market: Market): readonly MetricKey[] {
+  if (keysCache === null) rebuildCaches();
+  return keysCache![market];
+}
 
 /** The metric picker's groups in `market`, in order; only those with a metric the market has. */
 export function metricGroups(market: Market): MetricGroup[] {
   const meta = metricMeta(market);
-  return [...new Set(metricKeysFor(market).map(k => meta[k].group))];
+  return [...new Set(metricKeysFor(market).map(k => meta[k]?.group).filter((g): g is MetricGroup => g !== undefined))];
 }
 
-/** The IDX groups. */
+/** The IDX built-in groups. */
 export const METRIC_GROUPS: readonly MetricGroup[] = metricGroups('IDX');
 
-export type MetricOption = { group: MetricGroup; keys: MetricKey[] };
-const buildOptions = (market: Market): MetricOption[] =>
-  metricGroups(market).map(g => ({ group: g, keys: metricKeysFor(market).filter(k => metricMeta(market)[k].group === g) }));
-const OPTIONS_BY_MARKET: Readonly<Record<Market, readonly MetricOption[]>> = { IDX: buildOptions('IDX'), US: buildOptions('US'), CC: buildOptions('CC') };
-
 /** The metric pickers' groups in `market`, each with the metrics the market has in it, in order. */
-export const metricOptions = (market: Market): readonly MetricOption[] => OPTIONS_BY_MARKET[market];
+export function metricOptions(market: Market): readonly MetricOption[] {
+  if (optionsCache === null) rebuildCaches();
+  return optionsCache![market];
+}
 
 const INT_FMT = new Intl.NumberFormat('en-US');
 const NUM_FMT = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 /** The number as the table shows it, money in `market`'s; null is a dash. */
-export function fmtMetric(key: MetricKey, v: number | null, market: Market = 'IDX'): string {
-  if (v === null || !Number.isFinite(v)) return '—';
-  switch (metricMeta(market)[key].format) {
+export function fmtMetric(key: MetricKey, v: number | null | undefined, market: Market = 'IDX'): string {
+  if (v === null || v === undefined || !Number.isFinite(v)) return '—';
+  switch (metricMeta(market)[key]?.format ?? 'num') {
     case 'price': return fmtPrice(v);
     case 'pct': return `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(2)}%`;
     case 'pctPlain': return `${v.toFixed(2)}%`;
@@ -156,11 +238,11 @@ export function fmtMetric(key: MetricKey, v: number | null, market: Market = 'ID
   }
 }
 
-const isMoney = (key: MetricKey, market: Market): boolean => metricMeta(market)[key].format === 'money';
+const isMoney = (key: MetricKey, market: Market): boolean => metricMeta(market)[key]?.format === 'money';
 
 /** The unit next to a filter's value box; money is typed in `market`'s unit (`Rp bn`, `$ M`). */
 export function filterUnit(key: MetricKey, market: Market = 'IDX'): string {
-  switch (metricMeta(market)[key].format) {
+  switch (metricMeta(market)[key]?.format ?? 'num') {
     case 'pct': case 'pctPlain': return '%';
     case 'money': return moneyUnit(market);
     case 'ratio': return '×';

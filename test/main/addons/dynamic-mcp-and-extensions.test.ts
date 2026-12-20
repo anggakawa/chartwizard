@@ -11,12 +11,18 @@ import {
   addonIndicatorCacheKey, indicatorDef, searchIndicators, setAddonIndicators, setCachedAddonIndicator,
 } from '../../../src/renderer/chart/indicators';
 import { presetCategoriesFor, presetsFor, setAddonScreenerPresets } from '../../../src/renderer/screener/presets';
+import {
+  fmtMetric, metricGroups, metricKeysFor, metricMeta, metricOptions, setAddonScreenerMetrics,
+} from '../../../src/renderer/screener/metrics-meta';
+import { orderedColumns, runScreen, screenCsv, usesBrokers, usesFlow, usesFundamentals } from '../../../src/renderer/screener/screen';
+import { emptyHistory, isCommunityMetricKey, isMetricKey, METRIC_KEYS, parseRule, parseScreens, type Metrics, type ScreenerRow } from '../../../src/shared/screener';
 
 const quietLog = { info() {}, warn() {}, error() {} };
 const temps: string[] = [];
 afterEach(() => {
   setAddonThemes([]);
   setAddonIndicators([]);
+  setAddonScreenerMetrics([]);
   setAddonScreenerPresets([]);
   while (temps.length > 0) rmSync(temps.pop()!, { recursive: true, force: true });
 });
@@ -66,6 +72,59 @@ describe('Phase 3 & 4 extensions (themes, indicators, presets, dynamic MCP tools
     }]);
     expect(presetsFor('IDX').some(p => p.id === 'acme.pack:rocket')).toBe(true);
     expect(presetCategoriesFor('IDX').some(c => c.id === 'community')).toBe(true);
+  });
+
+  it('wires community screener.metric columns into metadata, filtering, sorting, CSV, and saved screen parsing', () => {
+    setAddonScreenerMetrics([{
+      addonId: 'community.squeeze',
+      key: 'compression20',
+      label: 'Squeeze 20D',
+      format: 'percent',
+      description: '20-day range compression vs 60-day range',
+    }]);
+
+    const key = 'community.squeeze:compression20' as const;
+    expect(isCommunityMetricKey(key)).toBe(true);
+    expect(isMetricKey(key)).toBe(true);
+    expect(metricKeysFor('IDX')).toContain(key);
+    expect(metricGroups('IDX')).toContain('Community');
+    expect(metricOptions('IDX').find(o => o.group === 'Community')?.keys).toEqual([key]);
+    expect(metricMeta('IDX')[key]?.label).toBe('Squeeze 20D');
+    expect(fmtMetric(key, 14.25, 'IDX')).toBe('+14.25%');
+
+    const parsedRule = parseRule({ metric: key, op: 'gte', value: 10 });
+    expect(parsedRule).toEqual({ metric: key, op: 'gte', value: 10 });
+    const parsedScreens = parseScreens([{
+      id: 's1', name: 'Squeeze', description: 'Tight stocks',
+      filters: [parsedRule!],
+      sort: { key, dir: 'desc' },
+      columns: ['price', key],
+    }]);
+    expect(parsedScreens).not.toBeNull();
+    expect(orderedColumns([key, 'price'])).toEqual(['price', key]);
+
+    const baseMetrics = Object.fromEntries(METRIC_KEYS.map(k => [k, null])) as Metrics;
+    const makeRow = (code: string, price: number, val: number | null): ScreenerRow => ({
+      code, name: code, sector: null, industry: null,
+      metrics: { ...baseMetrics, price, [key]: val },
+      history: emptyHistory(),
+    });
+    const rows = [
+      makeRow('BBCA', 9500, 12.5),
+      makeRow('BBRI', 4800, 24.0),
+      makeRow('TLKM', 3000, 5.0),
+      makeRow('ASII', 5100, null),
+    ];
+    const screen = { filters: [parsedRule!], sort: { key, dir: 'desc' as const }, columns: ['price' as const, key] };
+    expect(usesFundamentals(screen)).toBe(false);
+    expect(usesFlow(screen)).toBe(false);
+    expect(usesBrokers(screen)).toBe(false);
+
+    const matched = runScreen(rows, screen);
+    expect(matched.map(r => r.code)).toEqual(['BBRI', 'BBCA']);
+    const csv = screenCsv(matched, screen.columns);
+    expect(csv).toContain(`code,name,sector,industry,price,${key}`);
+    expect(csv).toContain('BBRI,BBRI,,,4800,24');
   });
 
   it('discovers and invokes dynamic add-on MCP tools over the local pipe alongside built-in tools', async () => {

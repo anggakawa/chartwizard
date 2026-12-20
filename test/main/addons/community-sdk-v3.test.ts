@@ -1,9 +1,10 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AddonPermissionError, createAddonContext } from '../../../src/main/addons/context';
 import { createAddonInstaller } from '../../../src/main/addons/installer';
+import { loadExternalAddonDir } from '../../../src/main/addons/loader';
 import { createAddonRegistry } from '../../../src/main/addons/registry';
 import { hashBufferSha256, signCommunityCatalog } from '../../../src/main/addons/signature';
 import { createAddonUpdater } from '../../../src/main/addons/updater';
@@ -581,5 +582,97 @@ describe('SDK v3 security, community GitHub catalog & hot-reload', () => {
     const ok = await installer.installFromCommunityRegistry('bob.store-theme');
     expect(ok.state).toBe('active');
     await expect(installer.installFromCommunityRegistry('bob.evil')).rejects.toThrow(/untrusted download URL/i);
+  });
+
+  it('loads and executes all 3 starter community add-ons from docs/addons/examples/', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cw-starters-'));
+    temps.push(dir);
+    const db = openDb(':memory:');
+    dbs.push(db);
+    const registry = createAddonRegistry({
+      flavor: 'community',
+      db,
+      safe: fakeSafe,
+      userDataDir: dir,
+      appVersion: '0.10.0',
+      isHeadless: false,
+      log: quietLog,
+      fetch: async () => new Response('blocked', { status: 500 }),
+      auth: { isEntitled: () => false, hasScope: () => false, getAccessToken: async () => null },
+      openExternal: async () => {},
+    });
+
+    const examplesRoot = resolve(import.meta.dirname, '../../../docs/addons/examples');
+    for (const slug of ['community.theme-pack', 'community.squeeze-momentum', 'community.idx-desk']) {
+      const loaded = await loadExternalAddonDir(join(examplesRoot, slug), {
+        trustedKeys: addonKeys,
+        allowUnsignedCommunity: true,
+        log: quietLog,
+      });
+      registry.register(loaded, { external: true });
+    }
+    await registry.activateAll();
+
+    const contrib = registry.activeContributions();
+    expect(contrib.themes.map(t => t.id)).toEqual(['tokyo-night', 'dracula', 'nord']);
+    expect(contrib.indicators.map(i => i.id)).toEqual(['squeeze_momentum']);
+    expect(contrib.detectors.map(d => d.id)).toEqual(['squeeze_breakout']);
+    expect(contrib.screenerMetrics.map(m => m.key)).toEqual(['compression_pct', 'momentum_score']);
+    expect(contrib.screenerPresets.map(p => p.id)).toEqual(['squeeze_candidates']);
+    expect(contrib.panels.map(p => p.id)).toEqual(['desk-sidebar']);
+    expect(contrib.commands.map(c => c.id)).toEqual(['desk-summary']);
+    expect(contrib.mcpTools.map(t => t.name)).toEqual(['get_ticker_notes', 'save_ticker_note']);
+
+    // Build synthetic OHLCV series: volatile phase -> tight squeeze -> sharp bullish release.
+    const bars = [];
+    for (let i = 0; i < 60; i++) {
+      let c = 1000;
+      let spread = 40;
+      if (i < 25) {
+        c = 1000 + Math.sin(i * 0.7) * 80;
+        spread = 45;
+      } else if (i < 55) {
+        // Very tight consolidation -> BB shrinks inside Keltner Channel
+        c = 1000 + Math.sin(i * 0.3) * 4;
+        spread = 8;
+      } else {
+        // Explosive upside breakout
+        c = 1040 + (i - 54) * 55;
+        spread = 35;
+      }
+      bars.push({ t: 20260101 + i, o: c - 2, h: c + spread, l: c - spread, c, v: 500_000 });
+    }
+
+    const ind = await registry.computeIndicator('community.squeeze-momentum', 'squeeze_momentum', bars, {});
+    expect(ind).not.toBeNull();
+    expect(ind!.lines.length).toBe(2);
+    expect(ind!.lines[0].values.length).toBe(bars.length);
+
+    const hits = await registry.runCustomDetectors(bars);
+    expect(hits.some(h => h.name.includes('Squeeze Breakout'))).toBe(true);
+
+    const squeezeRatio = await registry.computeScreenerMetric('community.squeeze-momentum', 'compression_pct', { code: 'BBCA', bars });
+    const momScore = await registry.computeScreenerMetric('community.squeeze-momentum', 'momentum_score', { code: 'BBCA', bars });
+    expect(typeof squeezeRatio).toBe('number');
+    expect(typeof momScore).toBe('number');
+
+    // Exercise community.idx-desk settings, events, actions, and MCP tools.
+    registry.setSetting('community.idx-desk', 'defaultRiskPct', 2.5);
+    registry.setSetting('community.idx-desk', 'checklistStyle', 'breakout');
+    await registry.emitEvent({ kind: 'ticker:focus', timestamp: NOW, payload: { code: 'BBCA' } });
+    await registry.callMcpTool('community.idx-desk', 'save_ticker_note', { code: 'BBCA', note: 'Breakout above 9500' });
+    const mcpRead = await registry.callMcpTool('community.idx-desk', 'get_ticker_notes', { code: 'BBCA' });
+    expect(JSON.parse(mcpRead.text).note).toBe('Breakout above 9500');
+
+    const inst = registry.getInstance('community.idx-desk')!;
+    const deskState = await inst.actions!.getTickerState({ code: 'BBCA' }) as {
+      note: string; recent: string[]; config: { defaultRiskPct: number; checklistStyle: string };
+    };
+    expect(deskState.note).toBe('Breakout above 9500');
+    expect(deskState.recent).toEqual(['BBCA']);
+    expect(deskState.config.defaultRiskPct).toBe(2.5);
+    expect(deskState.config.checklistStyle).toBe('breakout');
+
+    await registry.deactivateAll();
   });
 });

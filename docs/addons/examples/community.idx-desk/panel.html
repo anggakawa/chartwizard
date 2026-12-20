@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Trade Desk</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      background: var(--panel, #11161d);
+      color: var(--text, #e6edf3);
+    }
+    h3 {
+      margin: 0 0 6px;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted, #8b949e);
+    }
+    .card {
+      background: var(--panelAlt, rgba(255,255,255,0.03));
+      border: 1px solid var(--border, #2a313c);
+      border-radius: 8px;
+      padding: 10px;
+    }
+    .head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .ticker {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--accent, #58a6ff);
+    }
+    .muted {
+      font-size: 11px;
+      color: var(--muted, #8b949e);
+    }
+    textarea, input {
+      width: 100%;
+      background: var(--bg, #0b0f14);
+      color: var(--text, #e6edf3);
+      border: 1px solid var(--border, #2a313c);
+      border-radius: 6px;
+      padding: 6px 8px;
+      font: inherit;
+    }
+    textarea { min-height: 82px; resize: vertical; }
+    .row { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    label.field { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--muted, #8b949e); }
+    button {
+      background: var(--accent, #58a6ff);
+      color: #0b0f14;
+      border: 0;
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.chip {
+      background: var(--bg, #0b0f14);
+      color: var(--text, #e6edf3);
+      border: 1px solid var(--border, #2a313c);
+      padding: 3px 8px;
+      font-size: 11px;
+      font-weight: 500;
+    }
+    .chips { display: flex; flex-wrap: wrap; gap: 5px; }
+    .check-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 7px;
+      font-size: 12px;
+      padding: 3px 0;
+      cursor: pointer;
+    }
+    .check-item input { width: auto; margin-top: 2px; }
+    .result {
+      margin-top: 8px;
+      padding: 7px 8px;
+      border-radius: 6px;
+      background: var(--bg, #0b0f14);
+      font-size: 12px;
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <div class="head">
+    <div>
+      <div class="ticker" id="tickerLabel">—</div>
+      <div class="muted" id="statusLine">Syncing with Chartwizard…</div>
+    </div>
+    <button type="button" class="chip" id="refreshBtn">Refresh</button>
+  </div>
+
+  <section class="card">
+    <h3>Ticker Notes</h3>
+    <textarea id="noteInput" placeholder="Thesis, key levels, catalysts…"></textarea>
+    <div class="row">
+      <button type="button" id="saveNoteBtn">Save Note</button>
+      <span class="muted" id="saveStatus"></span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h3>Position Sizer (R-Multiple)</h3>
+    <div class="grid">
+      <label class="field">Account Size<input id="acctInput" type="number" value="100000000" min="1" /></label>
+      <label class="field">Risk %<input id="riskInput" type="number" value="1.5" step="0.1" min="0.1" max="10" /></label>
+      <label class="field">Entry Price<input id="entryInput" type="number" placeholder="e.g. 9500" min="0" /></label>
+      <label class="field">Stop Price<input id="stopInput" type="number" placeholder="e.g. 9100" min="0" /></label>
+    </div>
+    <div class="result" id="sizeResult">Enter entry and stop prices to calculate lots &amp; 2R target.</div>
+  </section>
+
+  <section class="card">
+    <h3 id="checklistTitle">Pre-Trade Checklist</h3>
+    <div id="checklistBox"></div>
+  </section>
+
+  <section class="card">
+    <h3>Recent Tickers</h3>
+    <div class="chips" id="recentBox"></div>
+  </section>
+
+  <script>
+    let activeCode = '';
+    let checkedState = [];
+
+    function recalcSize() {
+      const acct = Number(document.getElementById('acctInput').value);
+      const riskPct = Number(document.getElementById('riskInput').value);
+      const entry = Number(document.getElementById('entryInput').value);
+      const stop = Number(document.getElementById('stopInput').value);
+      const box = document.getElementById('sizeResult');
+      if (!Number.isFinite(acct) || acct <= 0 || !Number.isFinite(riskPct) || riskPct <= 0 || !Number.isFinite(entry) || entry <= 0 || !Number.isFinite(stop) || stop <= 0 || entry === stop) {
+        box.textContent = 'Enter entry and stop prices to calculate lots & 2R target.';
+        return;
+      }
+      const riskAmount = acct * (riskPct / 100);
+      const riskPerShare = Math.abs(entry - stop);
+      const shares = Math.floor(riskAmount / riskPerShare);
+      const lots = Math.floor(shares / 100);
+      const dir = entry > stop ? 1 : -1;
+      const target2R = entry + dir * 2 * riskPerShare;
+      const notional = shares * entry;
+      box.textContent =
+        'Risk: ' + Math.round(riskAmount).toLocaleString('en-US') +
+        ' · Size: ' + shares.toLocaleString('en-US') + ' sh (' + lots.toLocaleString('en-US') + ' IDX lots)' +
+        ' · Exposure: ' + Math.round(notional).toLocaleString('en-US') +
+        ' · 2R Target: ' + Math.round(target2R).toLocaleString('en-US');
+    }
+
+    function renderChecklist(items, checked) {
+      checkedState = items.map((_, i) => Boolean(checked[i]));
+      const box = document.getElementById('checklistBox');
+      box.replaceChildren();
+      items.forEach((labelText, idx) => {
+        const lbl = document.createElement('label');
+        lbl.className = 'check-item';
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = checkedState[idx];
+        cb.addEventListener('change', async () => {
+          checkedState[idx] = cb.checked;
+          if (activeCode) {
+            await window.chartwizard.invokeAction('saveChecks', { code: activeCode, checked: checkedState });
+          }
+        });
+        const span = document.createElement('span');
+        span.textContent = labelText;
+        lbl.appendChild(cb);
+        lbl.appendChild(span);
+        box.appendChild(lbl);
+      });
+    }
+
+    function renderRecent(list) {
+      const box = document.getElementById('recentBox');
+      box.replaceChildren();
+      if (!list || list.length === 0) {
+        const empty = document.createElement('span');
+        empty.className = 'muted';
+        empty.textContent = 'Open a few charts to build your quick-jump trail.';
+        box.appendChild(empty);
+        return;
+      }
+      list.forEach(code => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'chip';
+        btn.textContent = code;
+        btn.addEventListener('click', () => window.chartwizard.openTicker(code, 'D'));
+        box.appendChild(btn);
+      });
+    }
+
+    async function load() {
+      try {
+        const ctx = await window.chartwizard.getContext();
+        activeCode = ctx?.activeTicker || '';
+        document.getElementById('tickerLabel').textContent = activeCode || 'No ticker selected';
+        const data = await window.chartwizard.invokeAction('getTickerState', { code: activeCode });
+        document.getElementById('noteInput').value = data.note || '';
+        document.getElementById('riskInput').value = String(data.config?.defaultRiskPct ?? 1.5);
+        document.getElementById('checklistTitle').textContent =
+          'Pre-Trade Checklist (' + (data.config?.checklistStyle || 'swing') + ')';
+        renderChecklist(data.config?.checklistItems || [], data.checked || []);
+        renderRecent(data.recent || []);
+        recalcSize();
+        document.getElementById('statusLine').textContent = 'Synced · local add-on storage';
+      } catch (e) {
+        document.getElementById('statusLine').textContent = String(e?.message || e);
+      }
+    }
+
+    document.getElementById('saveNoteBtn').addEventListener('click', async () => {
+      if (!activeCode) return;
+      const status = document.getElementById('saveStatus');
+      status.textContent = 'Saving…';
+      try {
+        await window.chartwizard.invokeAction('saveNote', {
+          code: activeCode,
+          note: document.getElementById('noteInput').value,
+        });
+        status.textContent = 'Saved';
+      } catch (e) {
+        status.textContent = String(e?.message || e);
+      }
+    });
+
+    ['acctInput', 'riskInput', 'entryInput', 'stopInput'].forEach(id => {
+      document.getElementById(id).addEventListener('input', recalcSize);
+    });
+    document.getElementById('refreshBtn').addEventListener('click', load);
+    load();
+  </script>
+</body>
+</html>
