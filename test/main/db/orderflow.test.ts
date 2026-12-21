@@ -288,4 +288,17 @@ describe('order flow from the Arthara stream', () => {
     expect([...storedCodes(of, D)].sort()).toEqual(['ASII', 'BBCA', 'BBRI', 'TLKM']);
     expect([...storedCodes(of, D, { upgradable: true })].sort()).toEqual(['ASII', 'TLKM']);
   });
+
+  it('repairs book_minutes when user_version is already current but micro/ofi columns are missing', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'of-')), 'orderflow.sqlite');
+    const stale = new Database(file);
+    for (let i = 0; i < 6; i++) stale.exec(ORDERFLOW_MIGRATIONS[i]);
+    stale.pragma(`user_version = ${ORDERFLOW_MIGRATIONS.length}`);
+    stale.close();
+    const db = openOrderflowDb(file);
+    const cols = new Set((db.pragma('table_info(book_minutes)') as { name: string }[]).map(c => c.name));
+    expect(cols.has('micro')).toBe(true);
+    expect(cols.has('ofi')).toBe(true);
+    db.close();
+  });
 });

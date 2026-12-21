@@ -46,7 +46,7 @@ import { electronDialogs } from './electron/dialogs';
 import { createUpdater } from './electron/updater';
 import { registerAddonPanelScheme, serveAddonPanels } from './electron/addon-panel-protocol';
 import { createMainWindow } from './electron/window';
-import { spawnDbWorkerPort } from './electron/db-worker-process';
+import { checkDbFilesOffThread, spawnDbWorkerPort } from './electron/db-worker-process';
 import { spawnWorkerPort } from './electron/worker-process';
 import { createDbWorkerClient } from './db-worker-client';
 import { createHandlers, readWatchlist } from './ipc/handlers';
@@ -137,17 +137,19 @@ function restoreJournalSibling(backupFile: string, paths: AppPaths, logger: Logg
  * Gets the database file ready to open, before anything has opened it. Returns the health check's result, or null when
  * the user chose to quit. A throw (a restore that fails, a locked file) reaches the fatal handler and changes nothing.
  */
-async function prepareDbFile(paths: AppPaths, logger: Logger): Promise<DbCheck | null> {
+async function prepareDbFile(paths: AppPaths, logger: Logger, prechecked?: DbCheck): Promise<DbCheck | null> {
   // Settings → Restore in the previous run. The restore runs here, never in that run, where Windows refuses to replace the
   // files its worker still had open. The file is then checked like any other.
   // The previous run exits just before this one starts, and may still hold the files for a moment (EBUSY/EPERM).
   // A restore of the database onto itself would delete its -wal and -shm and so roll it back to the last checkpoint.
   const restoreFrom = restoreArg(process.argv);
   // `restoreFrom` comes from Settings → Restore, so never in headless mode; the damaged-file prompts below are decided there.
+  let restored = false;
   if (restoreFrom !== null) {
     if (sameFile(restoreFrom, paths.dbFile)) {
       logger.warn(`skipped the restore from ${restoreFrom}: it is the database file itself`);
     } else {
+      restored = true;
       await retryWhileBusy(() => restoreBackup(restoreFrom, paths.dbFile), ms => delay(ms));
       logger.info(`restored the database from ${restoreFrom}`);
       // A manual backup carries the order flow in a file beside it. Without one the stored order flow stays as it is.
@@ -176,7 +178,7 @@ async function prepareDbFile(paths: AppPaths, logger: Logger): Promise<DbCheck |
       }
     }
   }
-  const check = checkDbFile(paths.dbFile);
+  const check = !restored && prechecked !== undefined ? prechecked : checkDbFile(paths.dbFile);
   // The backups are quick_checked only when they are needed.
   const a = startupDbAction(check, check === 'corrupt' ? newestGoodBackup(paths.backupDir) : null);
   if (headless) {
@@ -234,14 +236,29 @@ async function main(paths: AppPaths): Promise<void> {
     ensurePrivateFolder(app.getPath('userData'), process.getuid?.() ?? -1, { mkdirSync, statSync, chmodSync }, logger);
   }
 
-  const check = await prepareDbFile(paths, logger);
+  // Run startup PRAGMA quick_check(1) checks in parallel off Electron's main thread so large SQLite files
+  // never block Chromium's Browser UI thread (which can stall initial window load on cold page cache).
+  const prechecks = restoreArg(process.argv) === null
+    ? await checkDbFilesOffThread([[paths.dbFile], [paths.intradayFile, paths.orderflowFile, paths.journalFile]], logger)
+    : new Map();
+  const precheckedOf = (file: string): DbCheck | undefined => {
+    const r = prechecks.get(file);
+    return r?.ok ? r.state : undefined;
+  };
+  app.on('child-process-gone', (_e, details) => {
+    if (details.reason !== 'clean-exit') {
+      logger.warn(`child process gone: type=${details.type}, name=${details.name ?? ''}, reason=${details.reason}, exitCode=${details.exitCode}`);
+    }
+  });
+
+  const check = await prepareDbFile(paths, logger, precheckedOf(paths.dbFile));
   if (check === null) {
     logger.info('quit at the damaged-database prompt');
     app.quit();
     return;
   }
 
-  prepareJournalFile(paths, logger);
+  prepareJournalFile(paths, logger, new Date(), precheckedOf(paths.journalFile));
   // Opened, and so migrated, here, before anything can spawn the worker: the worker's own openDb relies on main having
   // migrated the schema already. safeStorage is used only now that the app is ready.
   const db = openDb(paths.dbFile);
@@ -274,7 +291,7 @@ async function main(paths: AppPaths): Promise<void> {
   // Order flow lives in a third file, written and read by main only. One that cannot open costs order flow, never the app.
   let of: Db | null = null;
   try {
-    of = openOrderflowSafely(paths.orderflowFile, paths.backupDir, logger, new Date()).of;
+    of = openOrderflowSafely(paths.orderflowFile, paths.backupDir, logger, new Date(), precheckedOf(paths.orderflowFile)).of;
   } catch (e) {
     logger.warn('orderflow.sqlite could not open; running without order flow', e);
   }
@@ -288,7 +305,7 @@ async function main(paths: AppPaths): Promise<void> {
   // Stored intraday history lives in its own file, written and read by main only. One that cannot open costs storage, never the app.
   let intradayDb: Db | null = null;
   try {
-    intradayDb = openIntradayStoreSafely(paths.intradayFile, paths.backupDir, logger, new Date()).store;
+    intradayDb = openIntradayStoreSafely(paths.intradayFile, paths.backupDir, logger, new Date(), precheckedOf(paths.intradayFile)).store;
   } catch (e) {
     logger.error('intraday store could not be opened', e);
   }

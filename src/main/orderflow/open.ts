@@ -21,12 +21,18 @@ function asideName(file: string, now: Date): string {
  * `-wal` and `-shm`, and nothing of it is deleted; the newest daily backup that passes its check is then copied into its place.
  * Throws when the file cannot be moved or the database cannot be opened: the app then runs without order flow.
  */
-export function openOrderflowSafely(file: string, backupDir: string, log: Log, now: Date): { of: Db; recovery: OrderflowRecovery | null } {
+export function openOrderflowSafely(
+  file: string, backupDir: string, log: Log, now: Date, prechecked?: 'ok' | 'missing' | 'corrupt',
+): { of: Db; recovery: OrderflowRecovery | null } {
   let state: 'ok' | 'missing' | 'corrupt';
-  try {
-    state = checkDbFile(file);
-  } catch {
-    state = 'corrupt';
+  if (prechecked !== undefined) {
+    state = prechecked;
+  } else {
+    try {
+      state = checkDbFile(file);
+    } catch {
+      state = 'corrupt';
+    }
   }
   let recovery: OrderflowRecovery | null = null;
   if (state === 'corrupt') {

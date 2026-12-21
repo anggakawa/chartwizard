@@ -112,6 +112,10 @@ export function openOrderflowDb(file: string): Db {
         db.pragma(`user_version = ${applied + 1}`);
       }).immediate();
     }
+    // Guard against a database whose `user_version` was bumped on a branch before `micro`/`ofi` were added.
+    const cols = new Set((db.pragma('table_info(book_minutes)') as { name: string }[]).map(c => c.name));
+    if (!cols.has('micro')) db.exec('ALTER TABLE book_minutes ADD COLUMN micro REAL');
+    if (!cols.has('ofi')) db.exec('ALTER TABLE book_minutes ADD COLUMN ofi REAL');
   } catch (e) {
     db.close();
     throw e;

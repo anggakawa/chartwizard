@@ -11,13 +11,18 @@ export function prepareJournalFile(
   paths: { journalFile: string; backupDir: string },
   logger: { warn(message: string, error?: unknown): void },
   now: Date = new Date(),
+  prechecked?: ReturnType<typeof checkDbFile>,
 ): JournalRecoveryResult {
   let state: ReturnType<typeof checkDbFile>;
-  try {
-    state = checkDbFile(paths.journalFile);
-  } catch (e) {
-    logger.warn('journal.sqlite health check failed; the normal open will report it', e);
-    return 'ok';
+  if (prechecked !== undefined) {
+    state = prechecked;
+  } else {
+    try {
+      state = checkDbFile(paths.journalFile);
+    } catch (e) {
+      logger.warn('journal.sqlite health check failed; the normal open will report it', e);
+      return 'ok';
+    }
   }
   if (state !== 'corrupt') return state;
   const stamp = now.toISOString().replace(/[:.]/g, '-');

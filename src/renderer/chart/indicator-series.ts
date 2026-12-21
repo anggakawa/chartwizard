@@ -47,9 +47,12 @@ export function tailFrom(
 ): number | null {
   const m = prevBars.length, n = bars.length;
   if (m < 2 || (n !== m && n !== m + 1)) return null;
-  if (bars[0].t !== prevBars[0].t || bars[m - 2].t !== prevBars[m - 2].t) return null;
-  if (prevLines.length !== lines.length) return null;
   const from = m - 1;
+  // lightweight-charts' `series.update()` only accepts timestamps >= the series's last bar (`prevBars[m - 1]`).
+  // Replacing the last bar with a different timestamp or updating an earlier bar requires a full `setData`.
+  if (bars[0].t !== prevBars[0].t || bars[m - 2].t !== prevBars[m - 2].t || bars[from].t !== prevBars[from].t) return null;
+  if (n === m + 1 && bars[m].t <= bars[from].t) return null;
+  if (prevLines.length !== lines.length) return null;
   for (let k = 0; k < lines.length; k++) {
     const a = prevLines[k], b = lines[k];
     if (a.kind !== b.kind || a.color !== b.color || (a.colors === undefined) !== (b.colors === undefined)) return null;
@@ -57,15 +60,18 @@ export function tailFrom(
   }
   // O(1) fast path: when live quotes only mutated/appended the tail bar(s) of the same base array and the indicator is
   // strictly causal, indices `< unchangedBefore` are guaranteed identical without scanning all 20,000 points.
-  if (indicatorId !== undefined && CAUSAL_INDICATORS.has(indicatorId)) {
+  // Any bars in `[unchangedBefore, from)` still have to be checked because `series.update()` cannot touch indices `< from`.
+  let scanFrom = 0;
+  if (prevBars !== bars && indicatorId !== undefined && CAUSAL_INDICATORS.has(indicatorId)) {
     const unchangedBefore = barTailUnchangedBefore(prevBars, bars);
-    if (unchangedBefore !== null && unchangedBefore > 0 && unchangedBefore <= from && from - unchangedBefore <= 4) {
-      return unchangedBefore;
+    if (unchangedBefore !== null) {
+      if (unchangedBefore >= from) return from;
+      if (unchangedBefore > 0) scanFrom = unchangedBefore;
     }
   }
   for (let k = 0; k < lines.length; k++) {
     const a = prevLines[k], b = lines[k];
-    for (let i = 0; i < from; i++) {
+    for (let i = scanFrom; i < from; i++) {
       if (!Object.is(a.values[i], b.values[i])) return null;
       if (a.colors !== undefined && a.colors[i] !== b.colors![i]) return null;
     }

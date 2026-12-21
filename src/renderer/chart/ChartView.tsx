@@ -114,6 +114,7 @@ type Props = {
 type SeriesEntry = {
   series: ISeriesApi<'Line' | 'Histogram'>[]; signature: string; levels: string; priceLines: IPriceLine[];
   lastBars: readonly Bar[] | null; lastOut: IndicatorOutput | null;
+  lastParams: IndicatorInstance['params']; lastStyles: IndicatorInstance['styles']; lastThemeId: string;
 };
 type Handles = {
   chart: IChartApi; candles: ISeriesApi<'Candlestick'>; volume: ISeriesApi<'Histogram'>;
@@ -830,15 +831,15 @@ export const ChartView = memo(function ChartView(props: Props) {
     // The new series go into the old pane before the old ones leave it, so the pane (and its height) survives.
     for (const uid of plan.rebuild) {
       const old = map.get(uid)!;
-      map.set(uid, addIndicatorSeries(h.chart, rows.get(uid)!, list, old.series[0]?.getPane().paneIndex()));
+      map.set(uid, addIndicatorSeries(h.chart, rows.get(uid)!, list, themeId, old.series[0]?.getPane().paneIndex()));
       for (const s of old.series) h.chart.removeSeries(s);
     }
-    for (const uid of plan.add) map.set(uid, addIndicatorSeries(h.chart, rows.get(uid)!, list));
+    for (const uid of plan.add) map.set(uid, addIndicatorSeries(h.chart, rows.get(uid)!, list, themeId));
     for (const uid of plan.update) {
       const entry = map.get(uid)!;
       const row = rows.get(uid)!;
       if (entry.lastBars === list && entry.lastOut === row.out) continue;
-      updateIndicatorSeries(entry, row, list);
+      updateIndicatorSeries(entry, row, list, themeId);
     }
     // Indicators with a pane of their own stack in the list's order (a dragged legend row moves its pane, height and all).
     const paneOf = (uid: string) => map.get(uid)?.series[0]?.getPane();
@@ -1247,7 +1248,7 @@ const lastValueVisible = (def: Pick<IndicatorDef, 'placement'>, l: IndicatorLine
 const noFit = () => null;
 
 /** Draws an indicator's series: in pane `at` when given (a rebuild), else in its placement's pane or a new one at the bottom. */
-function addIndicatorSeries(chart: IChartApi, { def, out }: Computed, bars: readonly Bar[], at?: number): SeriesEntry {
+function addIndicatorSeries(chart: IChartApi, { inst, def, out }: Computed, bars: readonly Bar[], themeId: string, at?: number): SeriesEntry {
   const newPane = at === undefined && def.placement === 'pane';
   const pane = at ?? (def.placement === 'pane' ? Math.max(FIXED_PANES, chart.panes().length) : 0);
   const priceFormat = indicatorPriceFormat(def, bars);
@@ -1265,17 +1266,24 @@ function addIndicatorSeries(chart: IChartApi, { def, out }: Computed, bars: read
     s.setData(toIndicatorPoints(bars, l));
     return s;
   });
-  const e: SeriesEntry = { series, signature: seriesSignature(def.placement, out?.lines ?? []), levels: '[]', priceLines: [], lastBars: bars, lastOut: out };
+  const e: SeriesEntry = {
+    series, signature: seriesSignature(def.placement, out?.lines ?? []), levels: '[]', priceLines: [],
+    lastBars: bars, lastOut: out, lastParams: inst.params, lastStyles: inst.styles, lastThemeId: themeId,
+  };
   setLevels(e, out?.levels);
   if (newPane && series.length > 0) chart.panes()[pane]?.setStretchFactor(SUB_PANE_STRETCH);
   return e;
 }
 
 /** Restyles an indicator's series and sets their data, leaving the series, and so their pane, in place. */
-function updateIndicatorSeries(e: SeriesEntry, { def, out }: Computed, bars: readonly Bar[]): void {
+function updateIndicatorSeries(e: SeriesEntry, { inst, def, out }: Computed, bars: readonly Bar[], themeId: string): void {
   const prevBars = e.lastBars, prevOut = e.lastOut;
+  const sameConfig = e.lastParams === inst.params && e.lastStyles === inst.styles && e.lastThemeId === themeId;
   e.lastBars = bars;
   e.lastOut = out;
+  e.lastParams = inst.params;
+  e.lastStyles = inst.styles;
+  e.lastThemeId = themeId;
   if (!out) {
     for (const s of e.series) s.setData([]);
     return;
@@ -1284,7 +1292,9 @@ function updateIndicatorSeries(e: SeriesEntry, { def, out }: Computed, bars: rea
   const lines = seriesLines(out);
   // A live quote or a new bar: when nothing before the previous last bar changed, send only the points from there on, not
   // every point of a long intraday history.
-  const from = prevBars !== null && prevOut !== null && lines.length === e.series.length ? tailFrom(prevBars, seriesLines(prevOut), bars, lines, def.id) : null;
+  const from = prevBars !== null && prevOut !== null && lines.length === e.series.length
+    ? tailFrom(prevBars, seriesLines(prevOut), bars, lines, sameConfig ? def.id : undefined)
+    : null;
   lines.forEach((l, i) => {
     const s = e.series[i];
     s.applyOptions({ priceFormat, lastValueVisible: lastValueVisible(def, l), priceLineVisible: false });

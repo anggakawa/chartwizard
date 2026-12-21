@@ -22,13 +22,17 @@ function asideName(file: string, now: Date): string {
  * Throws when the file cannot be moved or the database cannot be opened: the app then runs without stored intraday bars.
  */
 export function openIntradayStoreSafely(
-  file: string, backupDir: string, log: Log, now: Date,
+  file: string, backupDir: string, log: Log, now: Date, prechecked?: 'ok' | 'missing' | 'corrupt',
 ): { store: Db; recovery: IntradayStoreRecovery | null } {
   let state: 'ok' | 'missing' | 'corrupt';
-  try {
-    state = checkDbFile(file);
-  } catch {
-    state = 'corrupt';
+  if (prechecked !== undefined) {
+    state = prechecked;
+  } else {
+    try {
+      state = checkDbFile(file);
+    } catch {
+      state = 'corrupt';
+    }
   }
   let recovery: IntradayStoreRecovery | null = null;
   if (state === 'corrupt') {
