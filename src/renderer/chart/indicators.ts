@@ -1275,6 +1275,7 @@ const ADDON_BY_ID = new Map<string, IndicatorDef>();
 const ADDON_RESULTS = new Map<string, IndicatorOutput>();
 const ADDON_MAX_CACHE = 128;
 let addonIndicatorRev = 0;
+let addonIndicatorDefsRev = 0;
 const addonIndicatorListeners = new Set<() => void>();
 
 function notifyAddonIndicators(): void {
@@ -1288,6 +1289,9 @@ export function subscribeAddonIndicators(fn: () => void): () => void {
 }
 
 export const addonIndicatorsVersion = (): number => addonIndicatorRev;
+
+/** Changes only when the add-on indicators themselves do, not with every computed value as `addonIndicatorsVersion` does. */
+export const addonIndicatorDefsVersion = (): number => addonIndicatorDefsRev;
 
 /** Deterministic cache key for a sandbox-computed community indicator on a specific bar slice and params. */
 export function addonIndicatorCacheKey(addonId: string, indicatorId: string, bars: readonly Bar[], params: ParamValues): string {
@@ -1365,6 +1369,7 @@ export function setAddonIndicators(items: readonly (AddonIndicatorContribution &
     ADDON_INDICATORS.push(def);
     ADDON_BY_ID.set(fullId, def);
   }
+  addonIndicatorDefsRev += 1;
   notifyAddonIndicators();
 }
 
@@ -1398,9 +1403,24 @@ export function parseParam(spec: NumberParam, text: string): number | null {
   return spec.step >= 1 ? Math.round(n) : n;
 }
 
+/** `saved` as settings of `def`: filled in from the defaults, and a value out of range dropped. */
+function validParams(def: IndicatorDef, saved: Record<string, unknown>): ParamValues {
+  const values = defaultParams(def);
+  for (const spec of def.params) {
+    const v = saved[spec.key];
+    if (spec.kind === 'number' && typeof v === 'number' && parseParam(spec, String(v)) !== null) values[spec.key] = v;
+    if (spec.kind === 'choice' && typeof v === 'string' && spec.options.includes(v)) values[spec.key] = v;
+  }
+  return values;
+}
+
+/** Whether `id` is an add-on's (`<addonId>:<indicatorId>`): no built-in id has a colon. */
+const isAddonIndicatorId = (id: string): boolean => id.indexOf(':') > 0;
+
 /**
  * The saved instances, kept only where they still make sense: a known indicator, its settings filled in from the defaults
- * and dropped when out of range. Anything unreadable gives no instances rather than an error.
+ * and dropped when out of range. An add-on's indicator is kept as it was saved, since add-ons load after the saved list is
+ * read; `availableInstances` checks it once its add-on is there. Anything unreadable gives no instances rather than an error.
  */
 export function parseSaved(text: string | null): IndicatorInstance[] {
   if (!text) return [];
@@ -1416,17 +1436,30 @@ export function parseSaved(text: string | null): IndicatorInstance[] {
     if (typeof r !== 'object' || r === null) continue;
     const { uid, id, params, hidden } = r as Record<string, unknown>;
     const def = typeof id === 'string' ? indicatorDef(id) : undefined;
-    if (!def || typeof uid !== 'string') continue;
+    if (typeof id !== 'string' || typeof uid !== 'string' || (!def && !isAddonIndicatorId(id))) continue;
     const saved = typeof params === 'object' && params !== null ? (params as Record<string, unknown>) : {};
-    const values = defaultParams(def);
-    for (const spec of def.params) {
-      const v = saved[spec.key];
-      if (spec.kind === 'number' && typeof v === 'number' && parseParam(spec, String(v)) !== null) values[spec.key] = v;
-      if (spec.kind === 'choice' && typeof v === 'string' && spec.options.includes(v)) values[spec.key] = v;
-    }
-    out.push({ uid, id: def.id, params: values, hidden: hidden === true, styles: parseStyles((r as Record<string, unknown>).styles) });
+    const values: ParamValues = def ? validParams(def, saved)
+      : Object.fromEntries(Object.entries(saved).filter((e): e is [string, number | string] => typeof e[1] === 'number' || typeof e[1] === 'string'));
+    out.push({ uid, id, params: values, hidden: hidden === true, styles: parseStyles((r as Record<string, unknown>).styles) });
   }
   return out;
+}
+
+/**
+ * The instances whose indicator exists now, an add-on's with its settings checked against the add-on's current ones. The
+ * others belong to an add-on that is off, removed or not loaded yet. `list` itself when that changes nothing.
+ */
+export function availableInstances(list: IndicatorInstance[]): IndicatorInstance[] {
+  const out = list.flatMap(i => {
+    const def = indicatorDef(i.id);
+    if (!def) return [];
+    if (!isAddonIndicatorId(i.id)) return [i];
+    const params = validParams(def, i.params);
+    const keys = Object.keys(params);
+    const same = keys.length === Object.keys(i.params).length && keys.every(k => params[k] === i.params[k]);
+    return [same ? i : { ...i, params }];
+  });
+  return out.length === list.length && out.every((i, n) => i === list[n]) ? list : out;
 }
 
 /** A value as the legend shows it: a price, a plain number to two decimals, or a short volume; a dash where there is none. */

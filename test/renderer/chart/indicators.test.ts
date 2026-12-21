@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { rsi, type Bar } from '../../../src/engine/index';
 import {
   DISTINCT_COLORS, applyStyles, distinctStyles, effectiveColor, lineTemplates, looksAlike, parseStyles, type IndicatorInstance,
   INDICATORS, accumulationDistribution, anchoredVwap, chaikinMoneyFlow, defaultParams, moneyFlowIndex, moneyFlowVolume, fmtIndicatorValue, indicatorDef, instanceLabel, lastSwings, legendApprox, legendLines, lineVisible, parseParam, parseSaved, searchIndicators, toIndicatorPoints,
+  addonIndicatorDefsVersion, availableInstances, setAddonIndicators, setCachedAddonIndicator,
   type NumberParam, type ParamValues, adoptEnginePeriod, divergenceRsiUid, migrateRsi, withPreview, FLOW_NOTES,
 } from '../../../src/renderer/chart/indicators';
 import type { ChartFlow } from '../../../src/shared/foreign-flow';
@@ -235,6 +236,48 @@ it('saved instances keep known indicators and valid settings, and fall back to d
     { uid: 'b', id: 'mma', params: { type: 'SMA', len1: 20, len2: 30, len3: 100, len4: 200 }, hidden: false, styles: {} },
   ]);
   expect([parseSaved(null), parseSaved('{'), parseSaved('{}')]).toEqual([[], [], []]);
+});
+
+describe('saved add-on indicators', () => {
+  const contribution = {
+    addonId: 'acme.pack', id: 'squeeze', name: 'Squeeze', category: 'Community' as const, placement: 'pane' as const, valueFormat: 'number' as const,
+    params: [
+      { kind: 'number' as const, key: 'length', label: 'Length', min: 5, max: 100, step: 1, default: 20 },
+      { kind: 'number' as const, key: 'mult', label: 'Mult', min: 0.5, max: 4, step: 0.1, default: 2 },
+    ],
+    description: '',
+  };
+  const text = JSON.stringify([
+    { uid: 'a', id: 'sma', params: { length: 50 }, hidden: false, styles: {} },
+    { uid: 'b', id: 'acme.pack:squeeze', params: { length: 30, junk: { a: 1 } }, hidden: true, styles: { 0: { color: '#ff9800' } } },
+  ]);
+  afterEach(() => setAddonIndicators([]));
+
+  it('are kept while their add-on is not loaded, but not drawn', () => {
+    const saved = parseSaved(text);
+    expect(saved[1]).toEqual({ uid: 'b', id: 'acme.pack:squeeze', params: { length: 30 }, hidden: true, styles: { 0: { color: '#ff9800' } } });
+    expect(availableInstances(saved).map(i => i.uid)).toEqual(['a']);
+  });
+
+  it('come back with their settings, filled in from the defaults, once the add-on loads', () => {
+    const saved = parseSaved(text);
+    setAddonIndicators([contribution]);
+    expect(availableInstances(saved)[1]).toEqual({ ...saved[1], params: { length: 30, mult: 2 } });
+  });
+
+  it('leave the list itself as it is when every indicator is available and complete', () => {
+    setAddonIndicators([contribution]);
+    const saved = availableInstances(parseSaved(text));
+    expect(availableInstances(saved)).toBe(saved);
+  });
+
+  it('change the definitions version when add-ons change, not when a value is computed', () => {
+    const before = addonIndicatorDefsVersion();
+    setCachedAddonIndicator('k', null);
+    expect(addonIndicatorDefsVersion()).toBe(before);
+    setAddonIndicators([contribution]);
+    expect(addonIndicatorDefsVersion()).not.toBe(before);
+  });
 });
 
 it('legend values and chart points: NaN becomes a dash and whitespace, per-bar colours are kept', () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dropSlot, moveInstance, paneMoves, slotToIndex } from '../../../src/renderer/chart/reorder';
+import { dropSlot, moveAmongShown, moveInstance, paneMoves, slotToIndex } from '../../../src/renderer/chart/reorder';
 
 const list = ['a', 'b', 'c', 'd'].map(uid => ({ uid }));
 const uids = (l: readonly { uid: string }[]) => l.map(i => i.uid).join('');
@@ -51,4 +51,13 @@ describe('paneMoves', () => {
     for (const m of moves) sim.splice(m.to, 0, ...sim.splice(sim.indexOf(m.uid), 1));
     expect(sim).toEqual(['c', 'b', 'a']);
   });
+});
+
+it('moveAmongShown lands on the row the user sees, past saved indicators that are not on the chart', () => {
+  const shown = list.filter(i => i.uid !== 'b');          // a c d: b's add-on is not loaded
+  expect(uids(moveAmongShown(list, shown, 'a', 1))).toBe('bcad');
+  expect(uids(moveAmongShown(list, shown, 'd', 0))).toBe('dabc');
+  expect(uids(moveAmongShown(list, shown, 'a', 9))).toBe('bcda');
+  expect(moveAmongShown(list, shown, 'c', 1)).toBe(list);
+  expect(moveAmongShown(list, [], 'c', 1)).toBe(list);
 });

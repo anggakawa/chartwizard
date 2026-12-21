@@ -1,11 +1,11 @@
 // The indicators the user added: kept in this window's local storage, so they stay across tickers and restarts, with
 // RSI added once for profiles from before it was an indicator.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import {
-  adoptEnginePeriod, defaultParams, distinctStyles, indicatorDef, migrateRsi, parseSaved, withPreview, type IndicatorInstance,
-  type IndicatorPreview,
+  addonIndicatorDefsVersion, adoptEnginePeriod, availableInstances, defaultParams, distinctStyles, indicatorDef, migrateRsi,
+  parseSaved, subscribeAddonIndicators, withPreview, type IndicatorInstance, type IndicatorPreview,
 } from './indicators';
-import { moveInstance } from './reorder';
+import { moveAmongShown } from './reorder';
 
 const INDICATORS_KEY = 'idx-chart.indicators.v1';
 /**
@@ -36,7 +36,7 @@ function loadIndicators(): Loaded {
 }
 
 export type Indicators = {
-  /** The instances as saved; `shown` is what the charts draw. */
+  /** The saved instances whose indicator is available (an add-on's may not be); `shown` is what the charts draw. */
   saved: IndicatorInstance[]; shown: IndicatorInstance[];
   /** Adds a default copy of indicator `id` and returns its uid, or null for an unknown id. */
   add(id: string): string | null;
@@ -52,7 +52,10 @@ export type Indicators = {
 
 export function useIndicators(): Indicators {
   const [loaded] = useState(loadIndicators);
-  const [saved, setSaved] = useState<IndicatorInstance[]>(loaded.list);
+  // Every saved instance, an unavailable add-on's too, so that it is still there when the add-on comes back.
+  const [all, setAll] = useState<IndicatorInstance[]>(loaded.list);
+  const defsRev = useSyncExternalStore(subscribeAddonIndicators, addonIndicatorDefsVersion);
+  const saved = useMemo(() => availableInstances(all), [all, defsRev]);
   const [pending, setPending] = useState<string | null>(loaded.pending);
   // Never saved: only OK, through `update`, writes the dialog's values.
   const [preview, setPreview] = useState<IndicatorPreview | null>(null);
@@ -60,32 +63,32 @@ export function useIndicators(): Indicators {
 
   useEffect(() => {
     try {
-      localStorage.setItem(INDICATORS_KEY, JSON.stringify(saved));
+      localStorage.setItem(INDICATORS_KEY, JSON.stringify(all));
       localStorage.setItem(RSI_MIGRATED_KEY, pending === null ? 'done' : `${PENDING}${pending}`);
     } catch {
       // not saved: the indicators still apply until the app closes, and the migration adds nothing to a list with an RSI
     }
-  }, [saved, pending]);
+  }, [all, pending]);
 
   const add = useCallback((id: string) => {
     const def = indicatorDef(id);
     if (!def) return null;
     const uid = newUid();
     // A second copy of an indicator takes colours the copies already on the chart do not use.
-    setSaved(list => {
+    setAll(list => {
       const params = defaultParams(def);
       return [...list, { uid, id, params, hidden: false, styles: distinctStyles(def, params, list) }];
     });
     return uid;
   }, []);
   const update = useCallback((uid: string, f: (i: IndicatorInstance) => IndicatorInstance) =>
-    setSaved(list => list.map(i => (i.uid === uid ? f(i) : i))), []);
-  const remove = useCallback((uid: string) => setSaved(list => list.filter(i => i.uid !== uid)), []);
+    setAll(list => list.map(i => (i.uid === uid ? f(i) : i))), []);
+  const remove = useCallback((uid: string) => setAll(list => list.filter(i => i.uid !== uid)), []);
   const toggle = useCallback((uid: string) => update(uid, i => ({ ...i, hidden: !i.hidden })), [update]);
-  const move = useCallback((uid: string, to: number) => setSaved(list => moveInstance(list, uid, to)), []);
+  const move = useCallback((uid: string, to: number) => setAll(list => moveAmongShown(list, availableInstances(list), uid, to)), []);
   const adoptRsiPeriod = useCallback((rsiPeriod: number) => {
     if (pending === null) return;
-    setSaved(list => adoptEnginePeriod(list, pending, rsiPeriod));
+    setAll(list => adoptEnginePeriod(list, pending, rsiPeriod));
     setPending(null);
   }, [pending]);
 

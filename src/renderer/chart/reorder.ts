@@ -11,6 +11,12 @@ export function moveInstance<T extends { uid: string }>(list: readonly T[], uid:
   return next;
 }
 
+/** `list` with `uid` moved to where `shown[to]` (clamped) is: `shown` is the part of `list` the user sees and drags in. */
+export function moveAmongShown<T extends { uid: string }>(list: readonly T[], shown: readonly { uid: string }[], uid: string, to: number): T[] {
+  const target = shown[Math.max(0, Math.min(shown.length - 1, to))];
+  return target ? moveInstance(list, uid, list.findIndex(i => i.uid === target.uid)) : list as T[];
+}
+
 /** The gap a row dropped at `y` goes into: how many rows' midpoints are above it (0 is before the first row). */
 export function dropSlot(mids: readonly number[], y: number): number {
   return mids.filter(m => m < y).length;
