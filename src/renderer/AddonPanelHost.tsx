@@ -1,7 +1,9 @@
 // Sandboxed iframe host for SDK v3 `ui.panel` add-on views (tabs and chart sidebar widgets).
-// Enforces `sandbox="allow-scripts"` (opaque origin, zero parent DOM / window.idx / Node access), injects a typed
-// `window.chartwizard` postMessage SDK, and keeps Chartwizard's active CSS theme variables synced live.
+// Enforces `sandbox="allow-scripts"` (opaque origin, zero parent DOM / window.idx / Node access), answers the page's typed
+// `window.chartwizard` postMessage SDK (put in by `main/addons/panel-page.ts`), and keeps Chartwizard's active CSS theme
+// variables synced live.
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { addonPanelUrl } from '../shared/addon-panel';
 import type { AddonId } from '../shared/addon-sdk';
 import type { ChartTf } from '../shared/ipc';
 import { api } from './api';
@@ -29,52 +31,6 @@ function buildThemeCss(themeId: string): string {
   return `:root{color-scheme:${theme.dark ? 'dark' : 'light'};${vars}}body{margin:0;background:var(--bg);color:var(--text);font:13px/1.45 system-ui,-apple-system,sans-serif;}`;
 }
 
-/** Injects a strict CSP, live CSS variables, and the `window.chartwizard` postMessage bridge into the panel HTML. */
-function wrapPanelHtml(rawHtml: string, themeCss: string, addonId: string, panelId: string): string {
-  const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:; font-src data:;">`;
-  const bridge = `<style id="__cw_theme">${themeCss}</style><script>(function(){
-    let nextId = 1;
-    const pending = new Map();
-    const themeListeners = new Set();
-    window.addEventListener('message', function(ev) {
-      const m = ev.data;
-      if (!m || !m.__cwHost) return;
-      if (m.type === 'theme' && typeof m.css === 'string') {
-        const el = document.getElementById('__cw_theme');
-        if (el) el.textContent = m.css;
-        themeListeners.forEach(fn => { try { fn(m.themeId); } catch {} });
-        return;
-      }
-      if (m.type === 'reply' && pending.has(m.rpcId)) {
-        const p = pending.get(m.rpcId);
-        pending.delete(m.rpcId);
-        if (m.ok) p.resolve(m.value);
-        else p.reject(new Error(m.error || 'Panel RPC failed'));
-      }
-    });
-    function call(method, args) {
-      const rpcId = nextId++;
-      return new Promise((resolve, reject) => {
-        pending.set(rpcId, { resolve, reject });
-        window.parent.postMessage({ __cwPanel: true, rpcId, method, args }, '*');
-      });
-    }
-    window.chartwizard = Object.freeze({
-      addonId: ${JSON.stringify(addonId)},
-      panelId: ${JSON.stringify(panelId)},
-      invokeAction: (action, args) => call('invokeAction', { action, args }),
-      openTicker: (code, tf) => call('openTicker', { code, tf }),
-      getContext: () => call('getContext', {}),
-      onThemeChange: (fn) => { themeListeners.add(fn); return () => themeListeners.delete(fn); },
-    });
-  })();</script>`;
-
-  if (/<head[\s>]/i.test(rawHtml)) {
-    return rawHtml.replace(/<head([^>]*)>/i, `<head$1>${csp}${bridge}`);
-  }
-  return `<!doctype html><html><head><meta charset="utf-8">${csp}${bridge}</head><body>${rawHtml}</body></html>`;
-}
-
 export function AddonPanelHost({ addonId, panelId, activeTicker = null, onOpenTicker }: Props) {
   const themeId = useThemeId();
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -93,10 +49,6 @@ export function AddonPanelHost({ addonId, panelId, activeTicker = null, onOpenTi
   }, [addonId, panelId]);
 
   const initialThemeCss = useMemo(() => buildThemeCss(themeId), []);
-  const srcDoc = useMemo(
-    () => (loaded ? wrapPanelHtml(loaded.html, initialThemeCss, addonId, panelId) : null),
-    [loaded, initialThemeCss, addonId, panelId],
-  );
 
   // Sync theme changes live into the running iframe without reloading it.
   useEffect(() => {
@@ -142,15 +94,15 @@ export function AddonPanelHost({ addonId, panelId, activeTicker = null, onOpenTi
   if (error) {
     return <div className="addon-panel-error" data-testid={`addon-panel-error-${addonId}-${panelId}`}>Panel error: {error}</div>;
   }
-  if (!srcDoc) {
+  if (!loaded) {
     return <div className="addon-panel-loading">Loading panel…</div>;
   }
   return (
     <iframe
       ref={iframeRef}
-      title={loaded?.title ?? panelId}
+      title={loaded.title}
       sandbox="allow-scripts"
-      srcDoc={srcDoc}
+      src={addonPanelUrl(addonId, panelId, initialThemeCss)}
       data-testid={`addon-panel-${addonId}-${panelId}`}
       style={{ width: '100%', height: '100%', border: 0, display: 'block', background: 'var(--bg)' }}
     />

@@ -4,7 +4,7 @@
 // token the renderer sent.
 import Database from 'better-sqlite3';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { basename, resolve, sep } from 'node:path';
+import { basename } from 'node:path';
 import { aggregate, resolveConfig } from '../../engine';
 import { ARTHARA_BATCH, BROKER_DESKS, BROKER_WINDOWS, type ArtharaAccount, type BrokerSummaryPayload } from '../../shared/arthara';
 import { ADDON_IDS } from '../../shared/addon-sdk';
@@ -54,6 +54,7 @@ import {
   type SectorResult,
 } from '../../shared/sectors';
 import type { AddonInstaller } from '../addons/installer';
+import { readPanelHtml } from '../addons/panel-page';
 import type { AddonRegistry } from '../addons/registry';
 import type { AccountService } from '../auth/service';
 import type { Controller } from '../controller';
@@ -1629,12 +1630,7 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
     async readAddonPanelHtml(addonId, panelId) {
       if (!d.addons) throw new Error('Add-on registry is not initialized.');
       if (typeof addonId !== 'string' || typeof panelId !== 'string') throw new Error('Invalid panel request.');
-      const panel = d.addons.activeContributions().panels.find(p => p.addonId === addonId && p.id === panelId);
-      if (!panel || !panel.rootDir) throw new Error(`Panel "${panelId}" not found for active add-on "${addonId}".`);
-      const root = resolve(panel.rootDir);
-      const file = resolve(root, panel.entry);
-      if (!file.startsWith(root + sep)) throw new Error('Panel entry escapes add-on package directory.');
-      return { html: readFileSync(file, 'utf8'), title: panel.title };
+      return readPanelHtml(d.addons.activeContributions().panels, addonId, panelId);
     },
 
     async fetchCommunityCatalog() {

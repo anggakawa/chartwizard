@@ -44,6 +44,7 @@ import { getSetting, setSetting } from './db/settings';
 import { createChartRenderer } from './electron/chart-renderer';
 import { electronDialogs } from './electron/dialogs';
 import { createUpdater } from './electron/updater';
+import { registerAddonPanelScheme, serveAddonPanels } from './electron/addon-panel-protocol';
 import { createMainWindow } from './electron/window';
 import { spawnDbWorkerPort } from './electron/db-worker-process';
 import { spawnWorkerPort } from './electron/worker-process';
@@ -110,6 +111,7 @@ let fatalLog: Logger | undefined;
 /** How this start was asked to run (`process.argv.slice(1)`: the exe's own path is not an argument). */
 const mode: RunMode = parseRunMode(process.argv.slice(1));
 const headless = isHeadless(mode);
+registerAddonPanelScheme();
 
 /** Asks what to do about a damaged database: true for `fix`, false for Quit. */
 async function askDamaged(detail: string, fix: string): Promise<boolean> {
@@ -1018,6 +1020,7 @@ async function main(paths: AppPaths): Promise<void> {
     installHeadlessQuit(app, process, logger);
     logger.info(`headless: serving AI agents on ${pipeAddress(app.getPath('userData'))} while access is on`);
   } else {
+    serveAddonPanels(() => addonRegistry.activeContributions().panels);
     win = createMainWindow(join(import.meta.dirname, '../preload/index.cjs'), logger);
     // Closing the main window quits the app. window-all-closed alone is not enough: the hidden chart image window counts as
     // a window and lives on for 2 minutes after each image, so the app would keep running headless, still answering agents,
