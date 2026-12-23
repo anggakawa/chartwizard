@@ -25,7 +25,7 @@ function exitText(trade: PaperTrade): string {
 }
 
 /** Finds a visible bar index for a trade time, or null when the bar lies outside the visible range. */
-function visibleIndex(bars: readonly { t: number }[], timeKey: number): number | null {
+export function visibleIndex(bars: readonly { t: number }[], timeKey: number): number | null {
   if (bars.length === 0) return null;
   const first = bars[0];
   const last = bars[bars.length - 1];

@@ -2689,3 +2689,72 @@
     transform: none;
   }
 }
+
+/* Trade drawer: the chart at the entry and at the exit, and which fib levels were reached. */
+.journal-snippets {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.journal-snippets figure {
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid var(--j-hairline-soft);
+  border-radius: 12px;
+  background: var(--j-surface-2);
+}
+
+.journal-snippets figcaption {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  color: var(--text-strong);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.journal-snippets figcaption span {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.journal-snippet-chart {
+  height: 220px;
+}
+
+.journal-snippet-after,
+.journal-snippet-note {
+  margin: 0;
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.journal-snippet-note {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.journal-snippet-levels {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+
+.journal-snippet-levels li {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) 70px minmax(0, 1.6fr);
+  gap: 8px;
+}
+
+.journal-snippet-levels li > :nth-child(2) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.journal-snippets .up { color: var(--bull-text); }
+.journal-snippets .down { color: var(--bear-text); }

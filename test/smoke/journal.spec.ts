@@ -57,6 +57,13 @@ test.afterAll(async () => {
 });
 
 test('reviews a closed REGB paper trade in the Journal, persists it across reload, and opens the chart', async () => {
+  // A line drawn before the buy, which the trade's chart snippets show even once it is gone from the chart.
+  const chartBox = (await win.getByTestId('chart').boundingBox())!;
+  await win.mouse.click(chartBox.x + chartBox.width * 0.05, chartBox.y + chartBox.height * 0.4);      // out of the search box
+  await win.keyboard.press('Alt+H');
+  await win.mouse.click(chartBox.x + chartBox.width * 0.4, chartBox.y + chartBox.height * 0.2);
+  await expect.poll(() => win.evaluate(() => localStorage.getItem('idx-chart.drawings.v1'))).toContain('hline');
+
   // Place a market buy on REGB and enable Day trade so the same-day close is allowed.
   await win.getByTestId('toggle-paper-trading').click();
   await expect(win.getByTestId('paper-quick-card')).toBeVisible();
@@ -74,6 +81,8 @@ test('reviews a closed REGB paper trade in the Journal, persists it across reloa
 
   await win.getByTestId('paper-close-position').click();
   await expect(win.getByTestId('paper-position-pill')).toBeHidden();
+
+  await win.evaluate(() => localStorage.setItem('idx-chart.drawings.v1', '{}'));
 
   // Open the Journal tab; the active IDR book is selected by default and holds the closed REGB trade.
   await win.getByRole('tab', { name: 'Journal' }).click();
@@ -94,6 +103,14 @@ test('reviews a closed REGB paper trade in the Journal, persists it across reloa
   await expect(row).toBeVisible();
   await row.click();
   await expect(win.getByTestId('journal-detail')).toBeVisible();
+
+  // The trade's chart at the buy and at the sell.
+  await expect(win.getByTestId('journal-snippet-entry').locator('canvas').first()).toBeVisible();
+  await expect(win.getByTestId('journal-snippet-exit').locator('canvas').first()).toBeVisible();
+  await expect(win.getByTestId('journal-snippet-entry')).toHaveAttribute('data-drawings', '1');
+  await expect(win.getByTestId('journal-snippet-exit')).toHaveAttribute('data-drawings', '1');
+  await expect(win.getByTestId('journal-snippets')).toContainText('Your drawings as you had them at the buy.');
+  await expect(win.getByTestId('journal-snippet-after')).toHaveText('No trading days after the sell yet.');
 
   // Fill the review form: setup, thesis, notes, tag, mistake, emotion, confidence, plan, grade, status.
   await win.getByTestId('journal-setup').fill('Breakout');

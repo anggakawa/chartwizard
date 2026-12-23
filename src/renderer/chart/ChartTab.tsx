@@ -42,6 +42,7 @@ import { ReplayBar } from '../paper/ReplayBar';
 import { ReplaySummaryModal } from '../paper/ReplaySummaryModal';
 import { useBarReplay } from '../paper/useBarReplay';
 import { usePaperTrading } from '../paper/usePaperTrading';
+import { TRADE_DRAWINGS_KEY, captureDrawings, parseTradeDrawings } from '../journal/trade-drawings';
 import '../paper/paper.css';
 import { withLiveBook } from './book-indicators';
 import { useThrottled } from './live-throttle';
@@ -54,7 +55,7 @@ import {
   createCrosshairBus, createRangeBus, parseSyncOptions, type CrosshairBus, type RangeBus, type SyncOptions,
 } from './crosshair-sync';
 import { DrawingToolbar } from './DrawingToolbar';
-import { TOOLS, drawnOn, parseSavedDrawings, type Drawing, type ToolId } from './drawings';
+import { DRAWINGS_KEY, TOOLS, drawnOn, parseSavedDrawings, type Drawing, type ToolId } from './drawings';
 import { IndicatorSettings } from './IndicatorSettings';
 import { FLOW_ENSURE_DEBOUNCE_MS, flowCodes } from './flow-ensure';
 import { IndicatorsDialog } from './IndicatorsDialog';
@@ -106,8 +107,7 @@ const NO_DRAWINGS: Drawing[] = [];
 const NO_ORDERS: readonly PaperOrder[] = [];
 const NO_TRADES: readonly PaperTrade[] = [];
 
-/** Where the drawings are kept, by ticker code; and the magnet setting. */
-const DRAWINGS_KEY = 'idx-chart.drawings.v1';
+/** Where the magnet setting is kept. */
 const MAGNET_KEY = 'idx-chart.magnet';
 /** Whether the unusual-volume dots are on. */
 const VOLUME_SIGNALS_KEY = 'idx-chart.volume-signals';
@@ -502,6 +502,16 @@ export const ChartTab = memo(function ChartTab({ tickers, status, openRequest, o
   useEffect(() => writeStorage(DRAWINGS_KEY, JSON.stringify(allDrawings)), [allDrawings]);
   useEffect(() => writeStorage(MAGNET_KEY, magnet ? 'on' : 'off'), [magnet]);
   const drawings = allDrawings[code] ?? NO_DRAWINGS;
+  // A copy of the ticker's drawings for each position as it opens, which the Journal draws on the trade's chart snippets.
+  const allDrawingsRef = useRef(allDrawings);
+  allDrawingsRef.current = allDrawings;
+  useEffect(() => {
+    if (paper.isReplay) return;
+    const text = readStorage(TRADE_DRAWINGS_KEY);
+    const next = captureDrawings(parseTradeDrawings(text), paper.state.positions, allDrawingsRef.current, text === null);
+    if (next !== null) writeStorage(TRADE_DRAWINGS_KEY, JSON.stringify(next));
+    else if (text === null && paper.books !== undefined) writeStorage(TRADE_DRAWINGS_KEY, '{}');
+  }, [paper.isReplay, paper.state.positions, paper.books]);
   /** Saves `list` as the drawings on ticker `c`: each pane saves under its own ticker, so panes on one ticker share them. */
   const setDrawings = useCallback((c: string, list: Drawing[]) => setAllDrawings(all => {
     const next = { ...all };

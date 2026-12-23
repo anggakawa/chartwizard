@@ -61,6 +61,7 @@ export function legacyPositionsFor(book: TradingBook): PaperPosition[] {
     tp: p.tp,
     openedAt: p.openedAt,
     lastEvalBarTime: p.lastEvalBarTime,
+    tradeId: p.tradeId,
   }));
 }
 

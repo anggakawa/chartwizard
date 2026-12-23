@@ -108,6 +108,9 @@ export type Shape = { lines: ShapeLine[]; fills: ShapeFill[]; labels: ShapeLabel
 /** The pane the shape is drawn in: its width (the price scale excluded) and the y of a price, null when off the scale. */
 export type ShapeSpace = { width: number; yOf(price: number): number | null };
 
+/** Where the chart keeps the drawings in local storage, by ticker code. */
+export const DRAWINGS_KEY = 'idx-chart.drawings.v1';
+
 export const DRAW_COLOR = '#2962ff';
 
 /** TradingView's Fibonacci colours by level; any other level is grey. */

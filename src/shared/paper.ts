@@ -77,6 +77,8 @@ export type PaperPosition = {
   entryTags?: string[];
   /** Optional journal note chosen at entry, carried to the closed trade. */
   entryNote?: string;
+  /** The journal's id of the trade this position belongs to; absent in the replay wallet. */
+  tradeId?: string;
 };
 
 export type PaperOrder = {

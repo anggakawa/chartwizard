@@ -26,6 +26,7 @@ import {
 import { JournalInsights } from './JournalInsights';
 import { PlaybookManager } from './PlaybookManager';
 import { ShareReportModal } from './ShareReportModal';
+import { TradeSnippets } from './TradeSnippets';
 import './journal.css';
 
 export type JournalTabProps = {
@@ -1396,6 +1397,7 @@ export function JournalTab({ active, onOpenTicker }: JournalTabProps) {
               </div>
 
               <div className="journal-drawer-body">
+                <TradeSnippets key={trade.id} trade={trade} />
                 <dl className="journal-facts">
                   <Fact label="Qty" value={fmtPaperQtyLong(trade.qty, trade.code)} />
                   <Fact label="Avg entry" value={fmtPrice(trade.avgEntry)} />

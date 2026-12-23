@@ -7,7 +7,7 @@ import {
 } from './indicators';
 import { moveAmongShown } from './reorder';
 
-const INDICATORS_KEY = 'idx-chart.indicators.v1';
+export const INDICATORS_KEY = 'idx-chart.indicators.v1';
 /**
  * Set once the RSI migration has run, so a user who removes the RSI does not get it back: `done`, or `pending:<uid>` while
  * the added RSI waits for the first chart to tell it the engine's RSI period.
