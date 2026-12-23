@@ -1466,6 +1466,15 @@ export function evaluateBars(
   const state: FillState = { draft, events, fills, touchedTradeIds };
   let changed = false;
 
+  /**
+   * When `bar` was hit. A live view leads with the session as one day bar, which has no time of day: the first of its minutes
+   * that is hit too says when. Without one (the app opened later) only the day is known.
+   */
+  function hitTime(bar: OhlcBar, hits: (b: OhlcBar) => boolean): number {
+    if (isMinuteKey(bar.t)) return bar.t;
+    return bars.find(b => isMinuteKey(b.t) && dayOf(b.t) === bar.t && hits(b))?.t ?? bar.t;
+  }
+
   function step(
     bar: OhlcBar,
     due: (lastEvalTime: number) => boolean,
@@ -1498,7 +1507,7 @@ export function evaluateBars(
         }
       }
       if (hit) {
-        const barTime = laterKey(bar.t, pos.openedAt);
+        const barTime = laterKey(hitTime(bar, b => checkPositionBar(pos, b)?.reason === hit.reason), pos.openedAt);
         const tradeDate = opts?.tradeDate ?? dayOf(barTime);
         applyFill(state, {
           code: upper,
@@ -1531,7 +1540,7 @@ export function evaluateBars(
       if (!due(liveOrder.lastEvalBarTime)) continue;
       const fillPrice = checkOrderBar(liveOrder, bar);
       if (fillPrice !== null) {
-        const barTime = laterKey(bar.t, liveOrder.createdAt);
+        const barTime = laterKey(hitTime(bar, b => checkOrderBar(liveOrder, b) !== null), liveOrder.createdAt);
         const tradeDate = opts?.tradeDate ?? dayOf(barTime);
         const posBefore = draft.positions.find(p => p.code === upper) ?? null;
         const incomingSide: TradingPositionSide = liveOrder.side === 'buy' ? 'long' : 'short';

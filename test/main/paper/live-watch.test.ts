@@ -91,6 +91,20 @@ it('checks the whole session of a position held from an earlier day', () => {
   expect(pushed[0].events).toMatchObject([{ kind: 'sl', price: 146, barTime: DAY }]);
 });
 
+it('dates the exit of a position held from an earlier day at the minute that reached the level', () => {
+  buy({ barTime: 202612141500, seenAt: 202612141500 });
+  watch.quotes([quote(916, 154, { open: 149, high: 154, low: 148, minutes: [bar(914, 149, 150, 148, 150), bar(915, 150, 153, 150, 153)] })]);
+  expect(pushed[0].events).toMatchObject([{ kind: 'tp', price: 154, barTime: key(916) }]);
+  expect(getPaperSnapshot(db, nowMs).state.trades).toMatchObject([{ exitReason: 'tp', exitPrice: 154, exitTime: key(916) }]);
+});
+
+it('dates the fill of an order placed on an earlier day at the minute that reached its price', () => {
+  placePaperOrder(db, { code: 'BUAT', side: 'buy', orderType: 'limit', qty: 100, price: 145, currentPrice: 148, barTime: 202612141500 }, nowMs);
+  watch.changed();
+  watch.quotes([quote(916, 147, { open: 149, high: 149, low: 145, minutes: [bar(914, 149, 149, 147, 147), bar(915, 147, 147, 145, 146)] })]);
+  expect(pushed[0].events).toMatchObject([{ kind: 'limit', price: 145, barTime: key(915) }]);
+});
+
 it('fills a pending order and then watches the position it opened', () => {
   placePaperOrder(db, { code: 'TLKM', side: 'buy', orderType: 'limit', qty: 100, price: 2900, currentPrice: 3000, barTime: key(908), seenAt: key(908), sl: 2800 }, nowMs);
   watch.changed();

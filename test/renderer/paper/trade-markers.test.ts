@@ -54,4 +54,27 @@ describe('trade-markers', () => {
     const specs = buildTradeMarkers([tNew, tOld], bars);
     expect(specs.map(s => `${s.id}@${s.idx}`)).toEqual(['old:entry@0', 'new:entry@1', 'old:exit@1', 'new:exit@1']);
   });
+
+  describe('on an hourly chart', () => {
+    const hour = (t: number, h: number, l: number) => ({ t, h, l });
+    const hours = [
+      hour(202612221500, 595, 585), hour(202612221600, 595, 595),
+      hour(202612230900, 615, 595), hour(202612231000, 610, 600), hour(202612231100, 605, 600),
+    ];
+    const exitAt = (exitTime: number, on: typeof hours, exitPrice = 610) => buildTradeMarkers(
+      [trade({ code: 'ENRG', entryTime: 202612221500, exitTime, exitPrice })], on,
+    ).find(s => s.kind === 'exit')?.timeKey;
+
+    it('puts an exit known only by its day on the first bar of that day that reached the price', () => {
+      expect(exitAt(20261223, hours)).toBe(202612230900);
+      expect(exitAt(20261223, hours, 600)).toBe(202612230900);
+      // No bar holds the price: the day's last bar, as before.
+      expect(exitAt(20261223, hours, 700)).toBe(202612231100);
+    });
+
+    it('shows an exit inside the newest bar at once, but not one after that bar', () => {
+      expect(exitAt(202612230916, hours.slice(0, 3))).toBe(202612230900);
+      expect(exitAt(202612231000, hours.slice(0, 3))).toBeUndefined();
+    });
+  });
 });
