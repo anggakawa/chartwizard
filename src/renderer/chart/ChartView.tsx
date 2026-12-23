@@ -43,6 +43,7 @@ import { flowBarTooltip, markTooltip } from './orderflow-indicators';
 import { OverlayPrimitive } from './OverlayPrimitive';
 import { planIndicatorUpdate, seriesSignature, tailFrom } from './indicator-series';
 import { indicatorInputs, sameInputs, type IndicatorInputs } from './indicator-inputs';
+import { pannedRange, pansPrice } from './price-pan';
 import { paneAtY, scaledRange } from './price-wheel';
 import { paneMoves } from './reorder';
 import { focusRange, hitKey, isFaded, type OverlayModel } from './overlays';
@@ -480,6 +481,44 @@ export const ChartView = memo(function ChartView(props: Props) {
       el.dataset.priceRange = `${next.from.toFixed(4)}:${next.to.toFixed(4)}`;
     };
     el.addEventListener('wheel', onWheel, { capture: true, passive: false });
+    // While the prices are fitted to the view, lightweight-charts scrolls a drag sideways only. A drag that goes up or down
+    // releases the fit and pans the main pane's prices until the button is up; from then on lightweight-charts pans them.
+    // Bubbling, so a press a drawing or a placing tool took does not get here. Only a pane's canvas counts: the pane
+    // separators are plain elements.
+    let press: { x: number; y: number } | null = null;
+    let pan: { y: number; range: { from: number; to: number }; perPx: number } | null = null;
+    const onPanDown = (e: MouseEvent) => {
+      press = pan = null;
+      if (e.button !== 0 || !(e.target instanceof HTMLCanvasElement) || !candles.priceScale().options().autoScale) return;
+      const box = el.getBoundingClientRect();
+      const x = e.clientX - box.left, y = e.clientY - box.top;
+      if (x > chart.timeScale().width() || y > chart.panes()[0].getHeight()) return;
+      press = { x: e.clientX, y: e.clientY };
+    };
+    const onPanMove = (e: MouseEvent) => {
+      if (press === null) return;
+      if ((e.buttons & 1) === 0) { press = pan = null; return; }
+      const scale = candles.priceScale();
+      if (pan === null) {
+        if (!pansPrice(e.clientX - press.x, e.clientY - press.y)) return;
+        const range = scale.getVisibleRange();
+        if (!range) return;
+        const { top, bottom } = scale.options().scaleMargins;
+        const height = chart.panes()[0].getHeight() * (1 - top - bottom);
+        if (!(height > 0)) return;
+        pan = { y: e.clientY, range, perPx: (range.to - range.from) / height };
+      } else if (scale.options().autoScale) {      // the view was reset mid-drag: the range held is another chart's
+        press = pan = null;
+        return;
+      }
+      const next = pannedRange(pan.range, e.clientY - pan.y, pan.perPx);
+      scale.setVisibleRange(next);
+      el.dataset.priceRange = `${next.from.toFixed(4)}:${next.to.toFixed(4)}`;
+    };
+    const onPanUp = () => { press = pan = null; };
+    el.addEventListener('mousedown', onPanDown);
+    window.addEventListener('mousemove', onPanMove);
+    window.addEventListener('mouseup', onPanUp);
     handles.current = {
       chart, candles, volume, markers, volumeMarkers, priceOverlay, rsiOverlay, drawings, levels, flow, outline, highlight, maTags: maTagsPrimitive, paper,
     };
@@ -490,6 +529,9 @@ export const ChartView = memo(function ChartView(props: Props) {
       el.removeEventListener('pointerdown', onUserInteract, { capture: true });
       el.removeEventListener('wheel', onUserInteract, { capture: true });
       el.removeEventListener('wheel', onWheel, { capture: true });
+      el.removeEventListener('mousedown', onPanDown);
+      window.removeEventListener('mousemove', onPanMove);
+      window.removeEventListener('mouseup', onPanUp);
       handles.current = null;
       paperPrimRef.current = null;
       shown.current = null;    // a new chart shows nothing yet, so its first data sets the range again
