@@ -1,8 +1,8 @@
-// Changes by an AI agent, end to end: the built app, the switch in Settings, and an MCP client on the stdio bridge that places a
+// Changes by an AI agent, end to end: the built app (or the packaged exe named by IDX_CHART_EXE), the switch in Settings, and an MCP client on the stdio bridge that places a
 // paper order the open window then shows. No Pro licence is needed.
 import { rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -11,15 +11,16 @@ import { _electron as electron, expect, test, type ElectronApplication } from '@
 import { MESSAGES } from '../../src/mcp/wire';
 import { seedSmokeUserData, smokeEnv } from './seed';
 
-const electronBin = createRequire(import.meta.url)('electron') as string;
-const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
+const exe = process.env.IDX_CHART_EXE;
+const electronBin = exe ? resolve(exe) : createRequire(import.meta.url)('electron') as string;
+const appRoot = exe ? join(dirname(resolve(exe)), 'resources/app.asar') : fileURLToPath(new URL('../..', import.meta.url));
 let userData: string;
 let app: ElectronApplication;
 let client: Client | null = null;
 
 test.beforeAll(async () => {
   userData = await seedSmokeUserData({ pro: false });
-  app = await electron.launch({ args: ['.'], env: smokeEnv(userData) });
+  app = await electron.launch({ ...(exe ? { executablePath: electronBin, args: [] } : { args: ['.'] }), env: smokeEnv(userData) });
 });
 test.afterAll(async () => {
   try {
@@ -39,7 +40,7 @@ test('an agent changes things only once the user has switched it on', async () =
 
   client = new Client({ name: 'chartwizard-smoke', version: '1.0.0' });
   await client.connect(new StdioClientTransport({
-    command: electronBin, args: [join(repoRoot, 'out/main/mcp-bridge.js')], env: { ...smokeEnv(userData), ELECTRON_RUN_AS_NODE: '1' },
+    command: electronBin, args: [join(appRoot, 'out/main/mcp-bridge.js')], env: { ...smokeEnv(userData), ELECTRON_RUN_AS_NODE: '1' },
   }));
   const call = async (name: string, args: Record<string, unknown> = {}): Promise<{ error: boolean; text: string }> => {
     const r = (await client!.callTool({ name, arguments: args })) as CallToolResult;
