@@ -258,7 +258,7 @@ describe('the built bridge', () => {
     const client = new Client({ name: 'test', version: '1' });
     clients.push(client);
     await client.connect(transport);
-    expect((await client.listTools()).tools).toHaveLength(20);
+    expect((await client.listTools()).tools).toHaveLength(34);
     const r = await client.callTool({ name: 'get_status', arguments: {} });
     expect(r.isError).toBe(true);
     expect(textOf(r)).toBe(MESSAGES.not_running);
