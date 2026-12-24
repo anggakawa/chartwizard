@@ -343,8 +343,10 @@ export const ScannerTab = memo(function ScannerTab({ status, active = true, onOp
   useEffect(() => {
     if (!active) return;
     let live = true;
-    api.getSettings().then(s => { if (live) setWatchlist(new Set(s.watchlist)); }, () => {});
-    return () => { live = false; };
+    const read = () => { api.getSettings().then(s => { if (live) setWatchlist(new Set(s.watchlist)); }, () => {}); };
+    read();
+    const off = api.onOutsideChange(what => { if (what === 'watchlist') read(); });
+    return () => { live = false; off(); };
   }, [active]);
 
   // Persist filters, per-market liquidity floors, and view toggles across reloads.

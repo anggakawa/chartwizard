@@ -116,7 +116,9 @@ export const ScreenerTab = memo(function ScreenerTab({ status, onOpen, multiMark
   }, [active, market, fetchKey]);
 
   useEffect(() => {
-    api.getSavedScreens().then(setSaved, e => setActionError(errorText(e)));
+    const read = () => { api.getSavedScreens().then(setSaved, e => setActionError(errorText(e))); };
+    read();
+    return api.onOutsideChange(what => { if (what === 'screens') read(); });
   }, []);
 
   const onOpenRef = useRef(onOpen);

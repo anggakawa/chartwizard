@@ -10,7 +10,7 @@ export type HeadlessCommand =
   | { cmd: 'provider'; id: string; acceptNotice: boolean } | { cmd: 'set-token' }
   | { cmd: 'arthara-key'; acceptNotice: boolean }
   | { cmd: 'invezgo-key'; acceptNotice: boolean } | { cmd: 'extra-source'; source: string }
-  | { cmd: 'mcp'; on: boolean } | { cmd: 'sign-out' } | { cmd: 'arthara-link' }
+  | { cmd: 'mcp'; on: boolean } | { cmd: 'mcp-write'; on: boolean } | { cmd: 'sign-out' } | { cmd: 'arthara-link' }
   | { cmd: 'login' } | { cmd: 'logout' } | { cmd: 'whoami' } | { cmd: 'addons' }
   | { cmd: 'addon-search'; query?: string }
   | { cmd: 'addon-install'; target: string }
@@ -35,6 +35,7 @@ export const HEADLESS_USAGE = [
   '                                  choose which service collects broker summary and exact foreign flow (artharaAddon:',
   '                                  the Arthara live data add-on, when it is active)',
   '  mcp on|off                      turn AI agent access on or off (on needs Pro)',
+  '  mcp-write on|off                let AI agents make changes: paper orders, journal, watchlist, screens, alerts, sync',
   '  arthara-link                    print the Arthara live data activation URL to open in a browser (needs Pro)',
   '  sign-out                        drop the licence from this machine',
   '  login                           sign in to your Chartwizard account via browser device code (RFC 8628)',
@@ -95,6 +96,8 @@ export function parseRunMode(argv: readonly string[]): RunMode {
       return args.length === 0 ? command({ cmd: 'invezgo-key', acceptNotice }) : usage('invezgo-key reads the key from stdin, not an argument');
     case 'extra-source':
       return args.length === 1 && isExtraSource(args[0]) ? command({ cmd: 'extra-source', source: args[0] }) : usage('extra-source needs arthara, invezgo or artharaAddon');
+    case 'mcp-write':
+      return args.length === 1 && (args[0] === 'on' || args[0] === 'off') ? command({ cmd: 'mcp-write', on: args[0] === 'on' }) : usage('mcp-write needs on or off');
     case 'mcp':
       return args.length === 1 && (args[0] === 'on' || args[0] === 'off') ? command({ cmd: 'mcp', on: args[0] === 'on' }) : usage('mcp needs on or off');
     case 'addon-search':

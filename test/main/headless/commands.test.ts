@@ -44,8 +44,9 @@ beforeEach(() => {
     activateLicense: vi.fn(async (): Promise<LicenseResult> => ({ ok: true, license: proView })),
     releaseDevice: vi.fn(async (): Promise<LicenseResult> => ({ ok: true, license: proView })),
     signOutLicense: vi.fn(async () => freeView),
-    getMcp: vi.fn(async (): Promise<McpView> => ({ enabled: true, lastUsed: null, desktopConfig: '{"mcpServers":{"chartwizard":{}}}', codeCommand: 'claude mcp add …' })),
-    setMcpEnabled: vi.fn(async (on: boolean): Promise<McpView> => ({ enabled: on, lastUsed: null, desktopConfig: '{}', codeCommand: '' })),
+    getMcp: vi.fn(async (): Promise<McpView> => ({ enabled: true, write: false, lastUsed: null, desktopConfig: '{"mcpServers":{"chartwizard":{}}}', codeCommand: 'claude mcp add …' })),
+    setMcpWrite: vi.fn(async (on: boolean): Promise<McpView> => ({ enabled: true, write: on, lastUsed: null, desktopConfig: '{}', codeCommand: '' })),
+    setMcpEnabled: vi.fn(async (on: boolean): Promise<McpView> => ({ enabled: on, write: false, lastUsed: null, desktopConfig: '{}', codeCommand: '' })),
   };
 });
 

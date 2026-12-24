@@ -23,6 +23,7 @@ import type { TradeMode, TradePlan } from '../../shared/signal-check';
 import type { OrderDraftRequest } from '../chart/OrderbookPanel';
 import { api } from '../api';
 import { fmtPrice } from '../format';
+import { orderPlanText } from './order-plan';
 import { CloseIcon, DownloadIcon, GearIcon, LockIcon } from '../icons';
 
 type PanelTab = 'order' | 'positions' | 'orders' | 'history';
@@ -993,9 +994,13 @@ export function OrderPanel({
                 <div className="op-card-meta">
                   <span>{fmtPaperQtyLong(o.qty, o.code)}</span>
                   {o.sl !== null && <span>SL {fmtPrice(o.sl)}</span>}
-                  {o.tp !== null && <span>TP {fmtPrice(o.tp)}</span>}
+                  {o.targets !== undefined
+                    ? <span>TP {o.targets.map(t => fmtPrice(t.price)).join(' / ')}</span>
+                    : o.tp !== null && <span>TP {fmtPrice(o.tp)}</span>}
                   <span>{displayDate(o.createdAt)}</span>
+                  {o.origin === 'agent' && <span>AI agent</span>}
                 </div>
+                {orderPlanText(o, displayDate) !== '' && <div className="op-card-meta"><span>{orderPlanText(o, displayDate)}</span></div>}
                 <div className="op-card-actions">
                   <span />
                   <button type="button" className="paper-close-btn" onClick={() => onCancelOrder(o.id)}>Cancel</button>

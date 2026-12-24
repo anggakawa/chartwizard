@@ -8,6 +8,9 @@ const NAMES: ToolName[] = [
   'get_chart_image', 'scan_patterns', 'list_screens', 'run_screen', 'get_sectors',
   'get_engine_settings', 'set_engine_settings', 'get_backtest', 'run_strategy', 'get_broker_flow',
   'get_journal_summary', 'search_trades', 'get_trade_context', 'compare_cohorts', 'get_review',
+  'list_paper_orders', 'place_paper_order', 'modify_paper_order', 'cancel_paper_order', 'update_paper_brackets', 'close_paper_position',
+  'update_trade_journal', 'list_playbooks', 'update_watchlist', 'save_screen', 'sync_now',
+  'list_price_alerts', 'create_price_alert', 'delete_price_alert',
 ];
 
 const refusal = (name: ToolName, args: unknown): string => {
@@ -17,7 +20,23 @@ const refusal = (name: ToolName, args: unknown): string => {
 };
 
 describe('MCP tool definitions', () => {
-  it('lists the twenty tools in the spec order', () => {
+  it('marks every tool that changes something, and only those, as not read-only', () => {
+    expect(TOOLS.filter(t => !t.readOnly).map(t => t.name)).toEqual([
+      'set_engine_settings', 'place_paper_order', 'modify_paper_order', 'cancel_paper_order', 'update_paper_brackets', 'close_paper_position',
+      'update_trade_journal', 'update_watchlist', 'save_screen', 'sync_now', 'create_price_alert', 'delete_price_alert',
+    ]);
+  });
+
+  it('checks a paper order before it leaves the bridge', () => {
+    const order = { code: 'SGER', side: 'buy', type: 'limit', lots: 125, price: 580 };
+    expect(parseArgs('place_paper_order', order).ok).toBe(true);
+    expect(refusal('place_paper_order', { ...order, qty: 100 })).toBe('give lots or qty, exactly one');
+    expect(refusal('place_paper_order', { ...order, price: undefined })).toBe('price is needed for a limit or stop order, and not for a market order');
+    expect(refusal('place_paper_order', { ...order, type: 'market' })).toBe('price is needed for a limit or stop order, and not for a market order');
+    expect(refusal('place_paper_order', { ...order, condition: { kind: 'close-above' } })).toBe('condition price goes with close-above and close-below only');
+  });
+
+  it('lists the tools in order', () => {
     expect(TOOLS.map(t => t.name)).toEqual(NAMES);
     for (const t of TOOLS) expect(t.description.length).toBeGreaterThan(20);
   });

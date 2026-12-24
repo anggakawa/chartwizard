@@ -8,6 +8,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { _electron as electron, expect, test, type ElectronApplication } from '@playwright/test';
+import { TOOLS } from '../../src/mcp/tools';
 import { MESSAGES } from '../../src/mcp/wire';
 import { PRESETS } from '../../src/renderer/screener/presets';
 import { seedSmokeUserData, smokeEnv } from './seed';
@@ -75,7 +76,7 @@ test('an MCP client reads the app through the stdio bridge while access is on', 
   const call = async (name: string, args: Record<string, unknown> = {}) => (await client!.callTool({ name, arguments: args })) as CallToolResult;
 
   const { tools } = await client.listTools();
-  expect(tools).toHaveLength(15);
+  expect(tools).toHaveLength(TOOLS.length);
 
   // No Arthara key in this profile: the tool answers, and says why it has nothing to show.
   const flow = await call('get_broker_flow');

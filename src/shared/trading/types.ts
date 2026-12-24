@@ -56,6 +56,33 @@ export type PositionLot = {
   settleDate: number;
 };
 
+/** What a waiting order needs before it may fill; checked on finished daily bars after the day the order was made. */
+export type OrderTrigger =
+  /** A close above the bar's open and above the previous close. */
+  | { kind: 'reversal-up' }
+  | { kind: 'close-above'; price: number }
+  | { kind: 'close-below'; price: number };
+
+/** One step of a staged exit: `qty` leaves at `price`. The last step takes whatever is left. */
+export type OrderTarget = { price: number; qty: number };
+
+/** The plan an order may carry beyond its price and brackets. Every field is optional: books stored earlier have none. */
+export type OrderPlan = {
+  trigger?: OrderTrigger;
+  /** Cancels the order when a finished daily bar closes below this before it fills. */
+  cancelIfCloseBelow?: number;
+  /** The last session (yyyymmdd) the order may fill on. */
+  expiresOn?: number;
+  /** Rising staged targets of a buy; `tp` is then the first one's price. */
+  targets?: OrderTarget[];
+  /** Moves the stop to the entry price once the first staged target fills. */
+  stopToEntry?: boolean;
+  tags?: string[];
+  note?: string;
+  /** 'agent' when an AI agent placed the order over MCP. */
+  origin?: 'agent';
+};
+
 export type TradingPosition = {
   id: string;
   bookId: string;
@@ -74,12 +101,19 @@ export type TradingPosition = {
   initialRiskMinor: number | null;
   /** Remaining entry fees attributed to this open quantity. */
   entryFeesMinor: number;
+  /** The staged targets still ahead, `tp` being the first; absent when the whole position leaves at `tp`. */
+  targets?: OrderTarget[];
+  stopToEntry?: boolean;
   /** Cost of the open quantity excluding fees, in minor units. */
   costMinor: number;
   lots: PositionLot[];
 };
 
-export type TradingOrder = {
+export type TradingOrder = OrderPlan & {
+  /** The bar whose close met the trigger; the order may fill on later bars. */
+  armedAt?: number;
+  /** The last daily bar whose close was checked against the trigger and the cancel level. */
+  checkedThrough?: number;
   id: string;
   bookId: string;
   code: string;
@@ -237,7 +271,7 @@ export type EngineContext = {
   tradeDate?: number;
 };
 
-export type TradingOrderInput = {
+export type TradingOrderInput = OrderPlan & {
   code: string;
   side: TradingOrderSide;
   orderType: TradingOrderType;
@@ -310,6 +344,8 @@ export type TradingEventType =
   | 'order.modified'
   | 'order.cancelled'
   | 'order.rejected'
+  | 'order.expired'
+  | 'order.armed'
   | 'order.filled'
   | 'brackets.updated'
   | 'position.opened'

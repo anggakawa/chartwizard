@@ -1230,12 +1230,12 @@ it('setAutoUpdate passes a boolean through and rejects anything else before it r
 });
 
 it('getMcp is off and unused on a fresh database, with the snippets', async () => {
-  expect(await setup().getMcp()).toEqual({ enabled: false, lastUsed: null, ...SNIPPETS });
+  expect(await setup().getMcp()).toEqual({ enabled: false, write: false, lastUsed: null, ...SNIPPETS });
 });
 it('getMcp reports the stored toggle and the last use in Unix ms', async () => {
   const h = setup({ mcp: mcpFake(new Date('2026-10-28T07:32:00Z')) });
   setSetting(env.db, KEYS.mcpEnabled, 'on');
-  expect(await h.getMcp()).toEqual({ enabled: true, lastUsed: Date.parse('2026-10-28T07:32:00Z'), ...SNIPPETS });
+  expect(await h.getMcp()).toEqual({ enabled: true, write: false, lastUsed: Date.parse('2026-10-28T07:32:00Z'), ...SNIPPETS });
 });
 it('setMcpEnabled(true) as Pro stores on and opens the host', async () => {
   const mcp = mcpFake();
@@ -1258,6 +1258,13 @@ it('setMcpEnabled(false) works on the free plan, so a lapsed licence can still t
   expect(await h.setMcpEnabled(false)).toMatchObject({ enabled: false });
   expect(getSetting(env.db, KEYS.mcpEnabled)).toBe('off');
   expect(mcp.setEnabled.mock.calls).toEqual([[false]]);
+});
+it('setMcpWrite turns changes by agents on and off, apart from access, and takes only a boolean', async () => {
+  const h = setup();
+  expect(await h.setMcpWrite(true)).toMatchObject({ enabled: false, write: true });
+  expect(await h.setMcpWrite(false)).toMatchObject({ write: false });
+  await expect(h.setMcpWrite('on' as never)).rejects.toThrow('Changes by AI agents must be on or off');
+  expect(await h.getMcp()).toMatchObject({ write: false });
 });
 it('setMcpEnabled rejects anything but a boolean before it stores or toggles', async () => {
   const mcp = mcpFake();

@@ -28,12 +28,13 @@ type PanelProps = {
   /** Which snippet was just copied, for its "Copied" note. */
   copied: Snippet | null;
   onToggle(on: boolean): void;
+  onToggleWrite(on: boolean): void;
   onCopy(which: Snippet, text: string): void;
   onUnlock(): void;
 };
 
 /** The section's body for a loaded view; stateless so it renders the same under a test. */
-export function McpPanel({ view, pro, busy, copied, onToggle, onCopy, onUnlock }: PanelProps) {
+export function McpPanel({ view, pro, busy, copied, onToggle, onToggleWrite, onCopy, onUnlock }: PanelProps) {
   const toggle = (
     <label className="settings-row">
       <input type="checkbox" data-testid="mcp-toggle" checked={view.enabled} disabled={busy}
@@ -61,6 +62,14 @@ export function McpPanel({ view, pro, busy, copied, onToggle, onCopy, onUnlock }
       {toggle}
       {view.enabled && (
         <>
+          <label className="settings-row">
+            <input type="checkbox" data-testid="mcp-write-toggle" checked={view.write} disabled={busy}
+              onChange={e => onToggleWrite(e.target.checked)} />
+            <span>Let AI agents make changes</span>
+          </label>
+          <p className="settings-note">
+            Paper orders, the trade journal, the watchlist, saved screens, price alerts and starting a sync. Paper trading only: an agent can never place a real order.
+          </p>
           <p className="settings-note">Claude Desktop: add this to claude_desktop_config.json, then restart Claude Desktop.</p>
           <div className="mcp-snippet">
             <pre data-testid="mcp-desktop-config">{view.desktopConfig}</pre>
@@ -108,9 +117,9 @@ export function McpSection({ status, onUnlock }: { status: AppStatus | null; onU
     return () => clearTimeout(timer);
   }, [copied]);
 
-  function toggle(on: boolean) {
+  function change(to: Promise<McpView>) {
     setBusy(true);
-    api.setMcpEnabled(on).then(
+    to.then(
       v => { setView(v); setError(null); },
       e => setError(errorText(e)),
     ).finally(() => setBusy(false));
@@ -126,7 +135,7 @@ export function McpSection({ status, onUnlock }: { status: AppStatus | null; onU
       <h2>AI agents (MCP)</h2>
       {view === null || status === null
         ? error === null && <p className="settings-note">Loading…</p>
-        : <McpPanel view={view} pro={true} busy={busy} copied={copied} onToggle={toggle} onCopy={copy} onUnlock={onUnlock} />}
+        : <McpPanel view={view} pro={true} busy={busy} copied={copied} onToggle={on => change(api.setMcpEnabled(on))} onToggleWrite={on => change(api.setMcpWrite(on))} onCopy={copy} onUnlock={onUnlock} />}
       {error !== null && <p className="settings-error">{error}</p>}
     </section>
   );

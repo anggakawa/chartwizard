@@ -2,7 +2,7 @@
 import { isCode } from './codes';
 import { marketOf, type Market } from './markets';
 import type { LimitLockReason } from './idx-rules';
-import type { FeePresetKind } from './trading/types';
+import type { FeePresetKind, OrderPlan, OrderTarget, OrderTrigger } from './trading/types';
 
 /** The two virtual wallet currencies: IDR for IDX, USD for US and Crypto. */
 export type PaperCurrency = 'IDR' | 'USD';
@@ -77,11 +77,17 @@ export type PaperPosition = {
   entryTags?: string[];
   /** Optional journal note chosen at entry, carried to the closed trade. */
   entryNote?: string;
+  /** The staged targets still ahead, `tp` being the first. */
+  targets?: OrderTarget[];
+  stopToEntry?: boolean;
   /** The journal's id of the trade this position belongs to; absent in the replay wallet. */
   tradeId?: string;
 };
 
-export type PaperOrder = {
+export type PaperOrder = Omit<OrderPlan, 'tags' | 'note'> & {
+  /** The bar whose close met the order's condition; absent while it still waits. */
+  armedAt?: number;
+  checkedThrough?: number;
   id: string;
   currency: PaperCurrency;
   code: string;
@@ -145,7 +151,7 @@ export type PaperEvalResult = {
   events: PaperFillEvent[];
 };
 
-export type PlaceOrderRequest = {
+export type PlaceOrderRequest = Omit<OrderPlan, 'tags' | 'note'> & {
   code: string;
   side: OrderSide;
   orderType: OrderType;
@@ -253,6 +259,44 @@ function isOptionalFeeBps(v: unknown): v is number | undefined {
   return v === undefined || (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= MAX_FEE_BPS);
 }
 
+function parseTrigger(v: unknown): OrderTrigger {
+  const { kind, price } = (typeof v === 'object' && v !== null ? v : {}) as Record<string, unknown>;
+  if (kind === 'reversal-up') return { kind };
+  if ((kind === 'close-above' || kind === 'close-below') && isPositiveFinite(price)) return { kind, price };
+  throw new Error('Invalid order condition');
+}
+
+/** The optional plan fields of an order request, only those that are set. The engine checks them against the order. */
+function parseOrderPlan(r: Record<string, unknown>): Omit<OrderPlan, 'tags' | 'note'> {
+  const plan: Omit<OrderPlan, 'tags' | 'note'> = {};
+  if (r.trigger !== undefined) plan.trigger = parseTrigger(r.trigger);
+  if (r.cancelIfCloseBelow !== undefined) {
+    if (!isPositiveFinite(r.cancelIfCloseBelow)) throw new Error('Cancel level must be positive');
+    plan.cancelIfCloseBelow = r.cancelIfCloseBelow;
+  }
+  if (r.expiresOn !== undefined) {
+    if (!isBarTime(r.expiresOn) || r.expiresOn > 99_991_231) throw new Error('Invalid expiry date');
+    plan.expiresOn = r.expiresOn;
+  }
+  if (r.targets !== undefined) {
+    if (!Array.isArray(r.targets)) throw new Error('Staged targets must be a list');
+    plan.targets = r.targets.map((t: unknown): OrderTarget => {
+      const { price, qty } = (typeof t === 'object' && t !== null ? t : {}) as Record<string, unknown>;
+      if (!isPositiveFinite(price) || !isPositiveFinite(qty)) throw new Error('A staged target needs a price and a quantity');
+      return { price, qty };
+    });
+  }
+  if (r.stopToEntry !== undefined) {
+    if (typeof r.stopToEntry !== 'boolean') throw new Error('Stop to entry must be true or false');
+    plan.stopToEntry = r.stopToEntry;
+  }
+  if (r.origin !== undefined) {
+    if (r.origin !== 'agent') throw new Error('Invalid order origin');
+    plan.origin = r.origin;
+  }
+  return plan;
+}
+
 export function parsePlaceOrderRequest(raw: unknown): PlaceOrderRequest {
   if (typeof raw !== 'object' || raw === null) throw new Error('Invalid order request');
   const r = raw as Record<string, unknown>;
@@ -277,6 +321,7 @@ export function parsePlaceOrderRequest(raw: unknown): PlaceOrderRequest {
     tp: r.tp ?? null,
     ...(r.tags !== undefined ? { tags: parseTradeTags(r.tags) } : {}),
     ...(r.note !== undefined ? { note: parseTradeNote(r.note) } : {}),
+    ...parseOrderPlan(r),
     ...optionalBarTime(r, 'seenAt'),
   };
 }

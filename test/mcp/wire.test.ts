@@ -95,6 +95,6 @@ describe('MESSAGES', () => {
   it('holds the spec texts', () => {
     expect(MESSAGES.not_running).toBe('Chartwizard isn\'t open, or AI agent access is off (Settings → AI agents).');
     expect(MESSAGES.no_data).toContain('{code}');
-    expect(Object.keys(MESSAGES).sort()).toEqual(['closed', 'no_data', 'no_sync', 'not_running', 'pro_required', 'protocol', 'render_failed']);
+    expect(Object.keys(MESSAGES).sort()).toEqual(['closed', 'no_data', 'no_sync', 'not_running', 'pro_required', 'protocol', 'render_failed', 'write_off']);
   });
 });

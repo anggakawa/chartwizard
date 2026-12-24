@@ -13,7 +13,7 @@ import type {
 } from '../paper';
 import { fromMinor, toMinor } from './money';
 import { IDX_RULEBOOK_VERSION, getFeeSchedule } from './rulebook';
-import type { TradingBook, TradingFill } from './types';
+import type { OrderPlan, TradingBook, TradingFill } from './types';
 
 export function bookToLegacyAccount(book: TradingBook): PaperAccount {
   // Legacy renderer summaries define Balance as realized balance before open-position principal: equity is then
@@ -31,6 +31,13 @@ export function bookToLegacyAccount(book: TradingBook): PaperAccount {
   };
 }
 
+/** The optional plan fields of an order, only those that are set. */
+function planOf(o: OrderPlan & { armedAt?: number; checkedThrough?: number }): OrderPlan & { armedAt?: number; checkedThrough?: number } {
+  const { trigger, armedAt, checkedThrough, cancelIfCloseBelow, expiresOn, targets, stopToEntry, tags, note, origin } = o;
+  const all = { trigger, armedAt, checkedThrough, cancelIfCloseBelow, expiresOn, targets, stopToEntry, tags, note, origin };
+  return Object.fromEntries(Object.entries(all).filter(([, v]) => v !== undefined));
+}
+
 export function legacyOrdersFor(book: TradingBook): PaperOrder[] {
   return book.orders
     .filter(o => o.status === 'open')
@@ -46,6 +53,7 @@ export function legacyOrdersFor(book: TradingBook): PaperOrder[] {
       tp: o.tp,
       createdAt: o.createdAt,
       lastEvalBarTime: o.lastEvalBarTime,
+      ...planOf(o),
     }));
 }
 
@@ -62,6 +70,8 @@ export function legacyPositionsFor(book: TradingBook): PaperPosition[] {
     openedAt: p.openedAt,
     lastEvalBarTime: p.lastEvalBarTime,
     tradeId: p.tradeId,
+    ...(p.targets === undefined ? {} : { targets: p.targets }),
+    ...(p.stopToEntry === undefined ? {} : { stopToEntry: p.stopToEntry }),
   }));
 }
 
@@ -128,8 +138,11 @@ export function legacyStateToBook(state: PaperState, currency: PaperCurrency): T
       entryFeesMinor: 0,
       costMinor: 0,
       lots: [],
+      ...(p.targets === undefined ? {} : { targets: p.targets }),
+      ...(p.stopToEntry === undefined ? {} : { stopToEntry: p.stopToEntry }),
     })),
     orders: state.orders.filter(o => o.currency === currency).map(o => ({
+      ...planOf(o),
       id: o.id,
       bookId,
       code: o.code,

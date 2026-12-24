@@ -16,7 +16,7 @@ import { RelayError } from '../arthara-addon/relay-client';
 import type { HeadlessCommand } from './args';
 
 export type CommandDeps = {
-  invoke: Pick<IdxInvoke, 'getStatus' | 'getSettings' | 'saveArtharaKey' | 'saveInvezgoKey' | 'setExtraSource' | 'getLicense' | 'activateLicense' | 'releaseDevice' | 'signOutLicense' | 'getMcp' | 'setMcpEnabled'>;
+  invoke: Pick<IdxInvoke, 'getStatus' | 'getSettings' | 'saveArtharaKey' | 'saveInvezgoKey' | 'setExtraSource' | 'getLicense' | 'activateLicense' | 'releaseDevice' | 'signOutLicense' | 'getMcp' | 'setMcpEnabled' | 'setMcpWrite'>;
   ctrl: Pick<Controller, 'setProvider' | 'acceptNotice' | 'noticeAccepted' | 'saveToken'>;
   readSecret(): Promise<string>;
   out(line: string): void;
@@ -116,7 +116,7 @@ async function status(d: CommandDeps): Promise<Code> {
   // Shown while order flow is collected, and after it was: a failed run must not read as nothing to say.
   const of = settings.orderflow ?? null;
   if (of !== null && (of.settings.mode !== 'off' || st.orderflow.lastAttempt !== null)) d.out(orderflowLine(of, st.orderflow));
-  d.out(`AI agent access: ${mcp.enabled ? 'on' : 'off'}, last used ${mcp.lastUsed === null ? 'never' : new Date(mcp.lastUsed).toISOString()}`);
+  d.out(`AI agent access: ${mcp.enabled ? 'on' : 'off'}, changes ${mcp.write ? 'on' : 'off'}, last used ${mcp.lastUsed === null ? 'never' : new Date(mcp.lastUsed).toISOString()}`);
   d.out(`socket: ${d.socketPath}`);
   d.out('MCP config for the bot:');
   d.out(mcp.desktopConfig);
@@ -351,6 +351,11 @@ export async function runCommand(c: HeadlessCommand, d: CommandDeps): Promise<Co
       case 'extra-source': {
         const v = await d.invoke.setExtraSource(c.source as ExtraSource);
         d.out(`extra data source: ${v.extraSource}`);
+        return 0;
+      }
+      case 'mcp-write': {
+        const v = await d.invoke.setMcpWrite(c.on);
+        d.out(`changes by AI agents: ${v.write ? 'on' : 'off'}`);
         return 0;
       }
       case 'mcp': {

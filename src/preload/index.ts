@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { ADDONS_EVENT, BOOK_EVENT, INVOKE_CHANNELS, LIVE_BRIDGE_EVENT, PAPER_EVENT, STATUS_EVENT, type AppStatus, type IdxApi, type IdxInvoke, type PaperEvalResponse } from '../shared/ipc';
+import { ADDONS_EVENT, BOOK_EVENT, INVOKE_CHANNELS, LIVE_BRIDGE_EVENT, OUTSIDE_EVENT, PAPER_EVENT, STATUS_EVENT, type AppStatus, type IdxApi, type IdxInvoke, type OutsideChange, type PaperEvalResponse } from '../shared/ipc';
 import type { ActiveAddonContributions } from '../shared/addon-sdk';
 import type { BookReading } from '../shared/book-pressure';
 import type { LiveBridgeUpdate } from '../shared/live-feed';
@@ -35,6 +35,11 @@ const api: IdxApi = {
     const l = (_e: unknown, c: ActiveAddonContributions): void => cb(c);
     ipcRenderer.on(ADDONS_EVENT, l);
     return () => { ipcRenderer.removeListener(ADDONS_EVENT, l); };
+  },
+  onOutsideChange(cb) {
+    const l = (_e: unknown, what: OutsideChange): void => cb(what);
+    ipcRenderer.on(OUTSIDE_EVENT, l);
+    return () => { ipcRenderer.removeListener(OUTSIDE_EVENT, l); };
   },
 };
 

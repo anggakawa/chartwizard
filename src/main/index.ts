@@ -7,11 +7,13 @@ import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from '
 import { hostname } from 'node:os';
 import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { app, dialog, ipcMain, safeStorage, shell, type BrowserWindow } from 'electron';
+import { app, dialog, ipcMain, Notification, safeStorage, shell, type BrowserWindow } from 'electron';
 import { ACTIVE_BUILD_FLAVOR, createFlavorAddons } from '@flavor-addons';
 import { ADDON_IDS } from '../shared/addon-sdk';
 import { ENTITLEMENT_IDS } from '../shared/entitlements';
-import { ADDONS_EVENT, BOOK_EVENT, LIVE_BRIDGE_EVENT, PAPER_EVENT, STATUS_EVENT, type LiveFocus } from '../shared/ipc';
+import { ADDONS_EVENT, BOOK_EVENT, LIVE_BRIDGE_EVENT, OUTSIDE_EVENT, PAPER_EVENT, STATUS_EVENT, type LiveFocus, type OutsideChange } from '../shared/ipc';
+import { marketOf } from '../shared/markets';
+import { createPriceAlerts } from './alerts';
 import { createAddonHostClient } from '../addon-host/client';
 import { spawnAddonHostPort } from './electron/addon-host-process';
 import { getBars } from './db/bars';
@@ -678,7 +680,10 @@ async function main(paths: AppPaths): Promise<void> {
     emit: s => {
       if (win && !win.isDestroyed()) win.webContents.send(STATUS_EVENT, s);
     },
-    paperSwept: () => paperWatch.changed(),
+    paperSwept: () => {
+      paperWatch.changed();
+      alerts.swept();
+    },
     license: () => license.status(),
     hasProResearch: proResearchInstalled,
     proResearch: () => addonRegistry.getInstance(ADDON_IDS.proResearch)?.proResearch ?? null,
@@ -742,12 +747,37 @@ async function main(paths: AppPaths): Promise<void> {
       return addonRegistry.callMcpTool(found.addonId, found.name, args);
     },
   });
+  // The tickers whose prices stream for paper trading and for alerts, whether or not a chart shows them.
+  let paperCodes: string[] = [];
+  const watchPrices = (): void => addonStream.setWatch([...new Set([...paperCodes, ...alerts.codes().filter(c => marketOf(c) === 'IDX')])]);
+  const outside = (what: OutsideChange): void => {
+    if (win && !win.isDestroyed()) win.webContents.send(OUTSIDE_EVENT, what);
+  };
+  const alerts = createPriceAlerts({
+    db,
+    now: Date.now,
+    fire: a => {
+      const at = a.fired?.price ?? a.price;
+      logger.info(`price alert: ${a.code} ${a.when} ${a.price}, at ${at}`);
+      if (headless || !Notification.isSupported()) return;
+      const n = new Notification({ title: `${a.code} ${a.when === 'above' ? 'rose to' : 'fell to'} ${at}`, body: a.note || `Your alert: ${a.when} ${a.price}` });
+      n.on('click', () => { if (win && !win.isDestroyed()) win.show(); });
+      n.show();
+    },
+    changed: () => {
+      watchPrices();
+      outside('alerts');
+    },
+  });
   // Open paper positions and orders, checked against every live quote of their tickers; the add-on's stream carries those
   // tickers for it (`setWatch`), and the local live feed sends what it has.
   const paperWatch = createPaperWatch({
     read: () => getActivePaperBook(db, 'IDR', Date.now(), journalDb),
     evaluate: req => evaluatePaperTicker(db, req, Date.now(), journalDb),
-    want: codes => addonStream.setWatch(codes),
+    want: codes => {
+      paperCodes = codes;
+      watchPrices();
+    },
     push: r => {
       for (const e of r.events) {
         logger.info(e.kind === 'blocked'
@@ -794,7 +824,10 @@ async function main(paths: AppPaths): Promise<void> {
     log: logger,
     lookupConfluence: createConfluenceLookup(db),
     onUpdate: u => {
-      if (u.quotes !== undefined && db.open) paperWatch.quotes(u.quotes);
+      if (u.quotes !== undefined && db.open) {
+        paperWatch.quotes(u.quotes);
+        alerts.quotes(u.quotes);
+      }
       if (u.removedBooks !== undefined) bookWatch.removed(u.removedBooks);
       if (u.orderbooks !== undefined) bookWatch.books(u.orderbooks);
       if (win && !win.isDestroyed()) win.webContents.send(LIVE_BRIDGE_EVENT, u);
@@ -867,6 +900,7 @@ async function main(paths: AppPaths): Promise<void> {
     log: line => logger.warn(line),
   });
   paperWatch.changed();
+  watchPrices();
   bookWatch.changed();
   cryptoLive.changed();
   // The closing order-flow snapshot (src/main/arthara-addon/snapshot.ts): 15:45 and 16:20 WIB, while order flow comes from the
@@ -976,6 +1010,7 @@ async function main(paths: AppPaths): Promise<void> {
     addonInstaller,
     account,
     paperWatch,
+    alerts,
     bookWatch,
     cryptoLive,
     setLiveFocus: f => {
@@ -988,6 +1023,13 @@ async function main(paths: AppPaths): Promise<void> {
   const mcpService = createMcpService({
     handlers,
     isPro: proResearchInstalled,
+    canWrite: () => getSetting(db, KEYS.mcpWrite) === 'on',
+    now: Date.now,
+    paperChanged: s => {
+      if (win && !win.isDestroyed()) win.webContents.send(PAPER_EVENT, { ...s, events: [] });
+    },
+    changed: outside,
+    warn: m => logger.warn(m),
     canReadSource: id => addonRegistry.canMcpReadSource(id),
     render: job => chartRenderer.render(job),
     runStrategy: request => {

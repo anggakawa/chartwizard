@@ -4,7 +4,7 @@ import { McpError } from '../../../src/main/mcp/errors';
 import { createMcpService, type McpServiceDeps, type RenderJob } from '../../../src/main/mcp/service';
 import { DEFAULTS } from '../../../src/engine';
 import { WHOLE_NUMBERS } from '../../../src/main/engine-settings';
-import { TOOLS, type ToolName } from '../../../src/mcp/tools';
+import { TOOLS, WRITE_TOOLS, type ToolName } from '../../../src/mcp/tools';
 import { MESSAGES } from '../../../src/mcp/wire';
 import { INDICATORS } from '../../../src/renderer/chart/indicators';
 import { hitKey } from '../../../src/renderer/chart/overlays';
@@ -295,7 +295,11 @@ function setup(over: Over = {}) {
   };
   const render = vi.fn<(job: RenderJob) => Promise<string>>(over.render ?? (async () => 'PNGDATA'));
   const runStrategy = vi.fn(async (_r: StrategyRequest): Promise<StrategyResult | null> => strategyResult);
-  const service = createMcpService({ handlers, isPro: () => over.pro ?? true, render, runStrategy });
+  // The tools that change things have tests of their own, over a real database (write-tools.test.ts).
+  const service = createMcpService({
+    handlers: handlers as unknown as McpServiceDeps['handlers'], isPro: () => over.pro ?? true, render, runStrategy,
+    canWrite: () => false, now: Date.now, paperChanged: () => {}, changed: () => {}, warn: () => {},
+  });
   return { handlers, render, runStrategy, service };
 }
 const ranHandler = (h: ReturnType<typeof setup>['handlers']) => Object.values(h).some(f => f.mock.calls.length > 0);
@@ -312,9 +316,24 @@ const SAMPLE: Record<ToolName, unknown> = {
   get_chart_image: { code: 'BBCA', tf: 'D' }, scan_patterns: { tf: 'D' }, list_screens: {}, run_screen: { screen: 'top-gainers' }, get_sectors: {},
   get_engine_settings: {}, set_engine_settings: { overrides: {} }, get_backtest: {}, run_strategy: {}, get_broker_flow: {},
   get_journal_summary: {}, search_trades: {}, get_trade_context: { tradeId: 't1' }, compare_cohorts: { dimension: 'setup' }, get_review: {},
+  list_paper_orders: {}, place_paper_order: { code: 'BBCA', side: 'buy', type: 'market', lots: 1 }, modify_paper_order: { orderId: 'o1', price: 1 },
+  cancel_paper_order: { orderId: 'o1' }, update_paper_brackets: { code: 'BBCA', sl: 1 }, close_paper_position: { code: 'BBCA' },
+  update_trade_journal: { tradeId: 't1', notes: 'x' }, list_playbooks: {}, update_watchlist: { add: ['BBCA'] },
+  save_screen: { name: 's', filters: [{ metric: 'price', op: 'gt', value: 1 }] }, sync_now: {},
+  list_price_alerts: {}, create_price_alert: { code: 'BBCA', when: 'above', price: 1 }, delete_price_alert: { alertId: 'a1' },
 };
 
 describe('the gates', () => {
+  it('refuses every tool that changes the user\'s things while they have that off, before any handler runs', async () => {
+    const { service, handlers } = setup();
+    for (const name of WRITE_TOOLS) {
+      const e = await rejection(service.call(name, SAMPLE[name]));
+      expect([name, e.code]).toEqual([name, 'write_off']);
+      expect(e.message).toBe(MESSAGES.write_off);
+    }
+    expect(ranHandler(handlers)).toBe(false);
+  });
+
   it('refuses Pro Research MCP tools (get_backtest, run_strategy) without entitlement while allowing free Open-Core tools', async () => {
     const { service, handlers, runStrategy } = setup({ pro: false });
     for (const name of ['get_backtest', 'run_strategy'] as const) {
@@ -982,7 +1001,7 @@ describe('journal tools', () => {
         trade: t1,
         meta: t1.meta,
         checklist: tradeChecklist,
-        note: 'Read-only journal record; metadata edits require explicit user confirmation in the app.',
+        note: 'The user\'s own journal record; not investment advice.',
       });
     });
 

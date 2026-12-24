@@ -110,6 +110,10 @@ export function applyCorporateAction(
     target.avgEntry = target.costMinor / (newQty * scale);
     if (target.sl !== null) target.sl = target.sl * priceFactor;
     if (target.tp !== null) target.tp = target.tp * priceFactor;
+    if (target.targets !== undefined) {
+      target.targets = target.targets.map(t => ({ price: t.price * priceFactor, qty: Math.round(t.qty * qtyFactor) }));
+      target.tp = target.targets[0].price;
+    }
     if (target.initialStop !== null) target.initialStop = target.initialStop * priceFactor;
     const trade = next.trades.find(t => t.id === target.tradeId);
     if (trade !== undefined) {
@@ -139,6 +143,14 @@ export function applyCorporateAction(
       order.price = newOrderPrice;
       if (order.sl !== null) order.sl = roundTick(order.sl * priceFactor);
       if (order.tp !== null) order.tp = roundTick(order.tp * priceFactor);
+      if (order.trigger !== undefined && order.trigger.kind !== 'reversal-up') {
+        order.trigger = { ...order.trigger, price: order.trigger.price * priceFactor };
+      }
+      if (order.cancelIfCloseBelow !== undefined) order.cancelIfCloseBelow *= priceFactor;
+      if (order.targets !== undefined) {
+        order.targets = order.targets.map(t => ({ price: roundTick(t.price * priceFactor), qty: Math.round(t.qty * qtyFactor) }));
+        order.tp = order.targets[0].price;
+      }
       if (order.side === 'buy') {
         const n = notionalMinor(order.qty, order.price, next.currency);
         order.reserveMinor = n + calculateFeeBreakdown(n, 'buy', order.feeSchedule).total;

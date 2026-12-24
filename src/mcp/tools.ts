@@ -9,16 +9,18 @@ import { SCANNER_BIASES, SCANNER_KINDS, SCANNER_STATUSES } from '../shared/scann
 import { METRIC_KEYS, parseRule, type ScreenFilter } from '../shared/screener';
 import { MAX_COST, MAX_HOLD, PCT_MAX, PCT_MIN } from '../shared/strategy';
 import { JOURNAL_TIMEFRAMES, type JournalTimeframe } from '../shared/trading/journal-types';
+import { READ_ONLY_HERE, WRITE_DESCRIPTIONS, WRITE_SCHEMAS, type WriteToolName } from './write-tools';
 
 /** The tools, in the order `tools/list` shows them. */
 export type ToolName =
   | 'get_status' | 'list_tickers' | 'get_watchlist' | 'list_indicators' | 'get_chart_data'
   | 'get_chart_image' | 'scan_patterns' | 'list_screens' | 'run_screen' | 'get_sectors'
   | 'get_engine_settings' | 'set_engine_settings' | 'get_backtest' | 'run_strategy' | 'get_broker_flow'
-  | 'get_journal_summary' | 'search_trades' | 'get_trade_context' | 'compare_cohorts' | 'get_review';
+  | 'get_journal_summary' | 'search_trades' | 'get_trade_context' | 'compare_cohorts' | 'get_review'
+  | WriteToolName;
 
-/** A tool as `tools/list` shows it: its name, what it returns and when to use it, and the arguments it takes. */
-export type ToolDef = { name: ToolName; description: string; input: z.ZodObject };
+/** A tool as `tools/list` shows it: its name, what it returns and when to use it, the arguments it takes, and whether it only reads. */
+export type ToolDef = { name: ToolName; description: string; input: z.ZodObject; readOnly: boolean };
 
 const MAX_INDICATORS = 8;
 const MAX_FILTERS = 30;
@@ -212,6 +214,7 @@ const SCHEMAS = {
     bookId: journalBook,
     timeframe: journalTimeframe('30d'),
   }),
+  ...WRITE_SCHEMAS,
 } satisfies Record<ToolName, z.ZodObject>;
 
 /** What each tool takes once `parseArgs` has checked it and applied the defaults. */
@@ -267,16 +270,23 @@ const DESCRIPTIONS: Record<ToolName, string> = {
   search_trades: 'Searches the closed trades of one paper book (default: first active IDR book) within a timeframe, by side, win/loss, review status, '
     + 'exact setup or mistake tag, and free text across code, setup, thesis, notes, tags, mistakes and emotions. Returns compact rows and how many matched. Read-only and free.',
   get_trade_context: 'One closed trade in full from the user\'s paper journal, with its metadata and playbook checklist snapshot. Give bookId to look in one book, '
-    + 'or leave it out to search every paper book. Read-only: metadata edits need the user\'s explicit confirmation in the app.',
+    + 'or leave it out to search every paper book. Use update_trade_journal to change the metadata.',
   compare_cohorts: 'Compares closed trades of one paper book (default: first active IDR book) by setup, symbol, side, exit-reason, mistake, emotion or weekday: '
     + 'trades, net P&L, win rate and average R per group, with smallSample true under 20 trades. Read-only and free; groups with fewer than 20 trades are not an edge.',
   get_review: 'A review sheet for one paper book (default timeframe 30d): KPI, top mistake leaks (impact is the loss when the group lost money), top setups, '
     + 'and the newest unreviewed trades to review. Built only from the user\'s own journal records; not investment advice. Read-only and free.',
+  ...WRITE_DESCRIPTIONS,
 };
 
-/** The twenty tools, in the spec's order. */
+/** The tools that need the user's leave to change things (Settings → AI agents), off until they give it. */
+export const WRITE_TOOLS: ReadonlySet<ToolName> = new Set(
+  (Object.keys(WRITE_SCHEMAS) as WriteToolName[]).filter(n => !READ_ONLY_HERE.includes(n)),
+);
+
+/** Every tool, in the order `tools/list` shows them. */
 export const TOOLS: readonly ToolDef[] = (Object.keys(DESCRIPTIONS) as ToolName[]).map(name => ({
   name, description: DESCRIPTIONS[name], input: SCHEMAS[name],
+  readOnly: !WRITE_TOOLS.has(name) && name !== 'set_engine_settings',
 }));
 
 const pathText = (path: readonly PropertyKey[]): string => path.map(String).join('.');

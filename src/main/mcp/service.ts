@@ -1,8 +1,8 @@
-// The twenty MCP tools, answered from the app's own IPC handlers and the pure shared code (and, for `run_strategy`, from the
-// worker on the agents' own lane). Every tool only reads, except `set_engine_settings`, which saves the engine thresholds as the
-// Settings tab does. No `electron` import: it runs under vitest.
+// The MCP tools, answered from the app's own IPC handlers and the pure shared code (and, for `run_strategy`, from the
+// worker on the agents' own lane). Every tool here only reads, except `set_engine_settings`, which saves the engine thresholds as the
+// Settings tab does; those that change more, and need the user's leave, are in `write-tools.ts`. No `electron` import: it runs under vitest.
 import { DEFAULTS } from '../../engine';
-import { parseArgs, type ToolArgs, type ToolName } from '../../mcp/tools';
+import { parseArgs, WRITE_TOOLS, type ToolArgs, type ToolName } from '../../mcp/tools';
 import { MESSAGES, type WireResult } from '../../mcp/wire';
 import { INDICATORS } from '../../renderer/chart/indicators';
 import { hitKey } from '../../renderer/chart/overlays';
@@ -28,6 +28,7 @@ import { validateOverrides, WHOLE_NUMBERS } from '../engine-settings';
 import { ProRequiredError, requirePro } from '../license/gate';
 import { chartDataText, imageCaption, resolveIndicators, sliceChart, type ChartWindow, type ResolvedIndicator } from './chart-data';
 import { McpError } from './errors';
+import { createWriteTools, type WriteToolDeps } from './write-tools';
 import { ADDON_IDS } from '../../shared/addon-sdk';
 import { EXTRA_SOURCE_NAMES, type ExtraSource } from '../../shared/invezgo';
 
@@ -38,10 +39,12 @@ export type RenderJob = { window: ChartWindow; indicators: ResolvedIndicator[]; 
  * The handlers the tools read from, whether the licence is Pro, the chart renderer (it resolves to a base64 PNG), and the strategy
  * run: on the agents' lane of the worker, where no run is ever cancelled, by the Backtest tab or by another agent call.
  */
-export type McpServiceDeps = {
-  handlers: Pick<IdxInvoke, 'getStatus' | 'listTickers' | 'getSettings' | 'loadChart' | 'listScanner' | 'getSavedScreens' | 'listScreener' | 'listSectors' | 'getBacktestStats' | 'setEngineOverrides'
+export type McpServiceDeps = Omit<WriteToolDeps, 'handlers'> & {
+  handlers: WriteToolDeps['handlers'] & Pick<IdxInvoke, 'getStatus' | 'listTickers' | 'getSettings' | 'loadChart' | 'listScanner' | 'getSavedScreens' | 'listScreener' | 'listSectors' | 'getBacktestStats' | 'setEngineOverrides'
     | 'getBrokerRotation' | 'getRotationStock' | 'getRotationBroker' | 'journalGetBooks' | 'journalGetBook'>;
   isPro: () => boolean;
+  /** Whether the user lets agents make changes; asked on every call. */
+  canWrite: () => boolean;
   /** Optional policy hook (Add-on Registry `canMcpReadSource`): returns false when partner terms restrict MCP AI-agent reads. */
   canReadSource?: (addonId: string) => boolean;
   render: (job: RenderJob) => Promise<string>;
@@ -86,7 +89,7 @@ const snapshotOf = (s: { date: number; count: number; error: string | null } | n
 // --- Journal tools (read-only, free) ---------------------------------------
 const JOURNAL_BOOK_SCAN_LIMIT = 50;
 const SUMMARY_NOTE = 'Personal paper-trading journal, not investment advice. Values are in the book currency (major units).';
-const TRADE_CONTEXT_NOTE = 'Read-only journal record; metadata edits require explicit user confirmation in the app.';
+const TRADE_CONTEXT_NOTE = 'The user\'s own journal record; not investment advice.';
 const COHORT_NOTE = 'Groups with fewer than 20 trades are small samples; do not treat them as an edge.';
 const REVIEW_NOTE = 'Built only from the user\'s own journal records; not investment advice.';
 
@@ -194,6 +197,7 @@ export function createMcpService(d: McpServiceDeps): McpService {
   }
 
   const tools: { [N in ToolName]: (a: ToolArgs[N]) => Promise<WireResult> } = {
+    ...createWriteTools(d),
     async get_status() {
       const [s, settings] = await Promise.all([h.getStatus(), h.getSettings()]);
       return json({
@@ -571,6 +575,7 @@ export function createMcpService(d: McpServiceDeps): McpService {
 
   return {
     async call(tool, args) {
+      if (WRITE_TOOLS.has(tool) && !d.canWrite()) throw new McpError('write_off', MESSAGES.write_off);
       const parsed = parseArgs(tool, args);
       if (!parsed.ok) throw new McpError('invalid_input', parsed.message);
       if (PRO_RESEARCH_TOOLS.has(tool)) {

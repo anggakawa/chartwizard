@@ -3,6 +3,7 @@ import type { ActiveAddonContributions, AddonCapabilityKind, AddonId, AddonIndic
 import type { CatalogV2, CommunityCatalogV3 } from './addon-registry-v2';
 import type { AccountView, PaymentOrderView } from './entitlements';
 import type { ExtraSource, InvezgoAttempt, InvezgoSettings, InvezgoView } from './invezgo';
+import type { PriceAlert, PriceAlertRequest } from './alerts';
 import type { BookReading, ChartBook } from './book-pressure';
 import type { ChartOrderflow, OrderflowAttempt, OrderflowPart, OrderflowSettings, OrderflowSource, OrderflowView } from './orderflow';
 import type { ArtharaAttempt, ArtharaSettings, ArtharaView, BrokerSummaryPayload, BrokerSummaryRequest } from './arthara';
@@ -193,11 +194,14 @@ export type AppStatus = {
 export type SyncOutcomeStatus = 'ok' | 'partial' | 'failed' | 'auth_error' | 'network_error' | 'no_token' | 'no_notice';
 export type SyncOutcome = { status: SyncOutcomeStatus; message: string };
 export type RestoreResult = 'restarting' | 'canceled' | 'invalid';
+/** What was changed outside the window, for the part showing it to read again. */
+export type OutsideChange = 'watchlist' | 'screens' | 'alerts';
+
 /**
- * Settings → AI agents (MCP): whether agents may read the app's data, when one last called a tool (Unix ms, null since the app
+ * Settings → AI agents (MCP): whether agents may read the app's data, whether they may also make changes, when one last called a tool (Unix ms, null since the app
  * started without one), and the Claude Desktop config and Claude Code command that connect them.
  */
-export type McpView = { enabled: boolean; lastUsed: number | null; desktopConfig: string; codeCommand: string };
+export type McpView = { enabled: boolean; write: boolean; lastUsed: number | null; desktopConfig: string; codeCommand: string };
 
 /** Live paper-trading portfolio snapshot plus latest stored closes for open positions. */
 export type PaperSnapshot = {
@@ -308,6 +312,12 @@ export interface IdxApi {
   getMcp(): Promise<McpView>;
   /** Turning it on needs Pro; turning it off works on any plan. */
   setMcpEnabled(on: boolean): Promise<McpView>;
+  /** Lets AI agents make changes (paper orders, journal, watchlist, screens, alerts, sync), or only read again. */
+  setMcpWrite(on: boolean): Promise<McpView>;
+  listPriceAlerts(): Promise<PriceAlert[]>;
+  /** Adds an alert that fires once; refuses a price already reached. */
+  createPriceAlert(req: PriceAlertRequest): Promise<PriceAlert[]>;
+  deletePriceAlert(id: string): Promise<PriceAlert[]>;
   /** The user agreed to the foreign-flow notice: records it and turns foreign flow on. */
   enableForeignFlow(): Promise<SettingsView>;
   /** Turns foreign flow off; the stored days stay. */
@@ -434,10 +444,12 @@ export interface IdxApi {
   onBook(cb: (r: BookReading[]) => void): () => void;
   /** Fired whenever add-on state or active contributions change (install, toggle, reload, uninstall). */
   onAddonsChanged(cb: (c: ActiveAddonContributions) => void): () => void;
+  /** Fired when something the window shows was changed outside it: by an AI agent, or an alert that fired. */
+  onOutsideChange(cb: (what: OutsideChange) => void): () => void;
 }
 
 /** The request/response half of `IdxApi`; push subscriptions have no invoke channel. */
-export type IdxInvoke = Omit<IdxApi, 'onStatus' | 'onLiveBridge' | 'onPaper' | 'onBook' | 'onAddonsChanged'>;
+export type IdxInvoke = Omit<IdxApi, 'onStatus' | 'onLiveBridge' | 'onPaper' | 'onBook' | 'onAddonsChanged' | 'onOutsideChange'>;
 
 /** One `ipcMain.handle` channel per `IdxInvoke` method; the `satisfies` clause fails typecheck when a method has none. */
 export const INVOKE_CHANNELS = {
@@ -455,7 +467,8 @@ export const INVOKE_CHANNELS = {
   signOutLicense: 'license:sign-out', openLicenseLink: 'license:open-link',
   getArtharaAddon: 'addon:get', activateArtharaAddon: 'addon:activate',
   checkForUpdates: 'update:check', installUpdate: 'update:install', setAutoUpdate: 'update:set-auto',
-  getMcp: 'mcp:get', setMcpEnabled: 'mcp:set-enabled',
+  getMcp: 'mcp:get', setMcpEnabled: 'mcp:set-enabled', setMcpWrite: 'mcp:set-write',
+  listPriceAlerts: 'alerts:list', createPriceAlert: 'alerts:create', deletePriceAlert: 'alerts:delete',
   enableForeignFlow: 'flow:enable', disableForeignFlow: 'flow:disable',
   saveArtharaKey: 'arthara:save-key', clearArtharaKey: 'arthara:clear-key', setArtharaSettings: 'arthara:set-settings',
   refreshArtharaAccount: 'arthara:refresh-account', getBrokerSummary: 'arthara:broker-summary',
@@ -503,6 +516,8 @@ export const STATUS_EVENT = 'status:changed';
 export const LIVE_BRIDGE_EVENT = 'bridge:update';
 /** Main-to-renderer push channel carrying a `PaperEvalResponse` with fills. */
 export const PAPER_EVENT = 'paper:fills';
+/** Main-to-renderer push channel carrying an `OutsideChange`. */
+export const OUTSIDE_EVENT = 'outside:changed';
 /** Main-to-renderer push channel carrying `BookReading[]`. */
 export const BOOK_EVENT = 'book:pressure';
 /** Main-to-renderer push channel carrying updated `ActiveAddonContributions`. */

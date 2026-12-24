@@ -74,8 +74,10 @@ describe('the tool list', () => {
     const { client } = await setup({ open: false });
     const { tools } = await client.listTools();
     expect(tools.map(t => t.name)).toEqual(TOOLS.map(t => t.name));
-    expect(tools).toHaveLength(20);
+    expect(tools).toHaveLength(34);
     for (const t of tools) expect(t.description).toBeTruthy();
+    const readOnly = (name: string) => tools.find(t => t.name === name)?.annotations?.readOnlyHint;
+    expect(['get_status', 'set_engine_settings', 'place_paper_order'].map(readOnly)).toEqual([true, false, false]);
   });
 
   it('shows defaulted fields as optional', async () => {
@@ -246,7 +248,7 @@ describe('the connection', () => {
 const built = join(process.cwd(), 'out', 'main', 'mcp-bridge.js');
 
 describe('the built bridge', () => {
-  it.skipIf(!existsSync(built))('lists twenty tools and says the app is not open', async () => {
+  it.skipIf(!existsSync(built))('lists the tools and says the app is not open', async () => {
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [built],

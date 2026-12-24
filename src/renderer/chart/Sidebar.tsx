@@ -112,8 +112,10 @@ export const Sidebar = memo(function Sidebar({
 
   useEffect(() => {
     let live = true;
-    api.getSettings().then(s => { if (live) setWatch(s.watchlist); }, e => { if (live) onError(errorText(e)); });
-    return () => { live = false; };
+    const read = () => { api.getSettings().then(s => { if (live) setWatch(s.watchlist); }, e => { if (live) onError(errorText(e)); }); };
+    read();
+    const off = api.onOutsideChange(what => { if (what === 'watchlist') read(); });
+    return () => { live = false; off(); };
   }, [onError]);
 
   const showBook = useAnyBookPressure();

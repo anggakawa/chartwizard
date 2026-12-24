@@ -128,7 +128,7 @@ export function createBridge(d: BridgeDeps): Server {
       const parsed = JSON.parse(res.text) as unknown;
       return Array.isArray(parsed) ? (parsed as DynamicToolDef[]) : [];
     } catch {
-      // App is closed or MCP pipe is off: still return all 20 built-in tools cleanly.
+      // App is closed or MCP pipe is off: still return the built-in tools cleanly.
       return [];
     }
   }
@@ -137,7 +137,7 @@ export function createBridge(d: BridgeDeps): Server {
     const builtin = TOOLS.map(t => {
       // `io: 'input'` so a defaulted field is optional: the agent may leave it out.
       const { $schema: _unused, ...inputSchema } = z.toJSONSchema(t.input, { io: 'input' });
-      return { name: t.name, description: t.description, inputSchema: { ...inputSchema, type: 'object' as const }, annotations: { readOnlyHint: true } };
+      return { name: t.name, description: t.description, inputSchema: { ...inputSchema, type: 'object' as const }, annotations: { readOnlyHint: t.readOnly } };
     });
     const dynamic = (await fetchDynamicTools()).map(t => ({
       name: t.name,

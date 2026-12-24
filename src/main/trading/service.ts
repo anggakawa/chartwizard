@@ -48,6 +48,7 @@ import type {
 } from '../../shared/trading/types';
 import type { CreatePaperBookInput, PaperBookSettingsPatch, TradingBookInfo } from '../../shared/trading/views';
 import { getBars, codeBarsSql } from '../db/bars';
+import { listTradeMetadata, upsertTradeMetadata } from '../db/journal-meta';
 import type { Db } from '../db/open';
 import {
   getActiveBook,
@@ -284,6 +285,25 @@ function runEngine<T>(
   return { book: outcome.book, result: outcome.replayed ? undefined : captured };
 }
 
+/**
+ * Writes the tags and note given with an order to the journal record of the trade its fill opened. A trade that already
+ * has a record is left alone: the user may have edited it.
+ */
+function recordEntryNotes(env: TradingEnv, book: TradingBook, result: EngineResult<unknown> | undefined, nowMs: number): void {
+  for (const e of result?.events ?? []) {
+    if (e.type !== 'trade.opened') continue;
+    const tradeId = e.payload.tradeId as string;
+    const orderId = result?.fills.find(f => f.tradeId === tradeId && f.orderId !== null)?.orderId;
+    const order = orderId === undefined ? undefined : book.orders.find(o => o.id === orderId);
+    if (order === undefined || (order.tags === undefined && order.note === undefined)) continue;
+    if (listTradeMetadata(env.journalDb, book.id).has(tradeId)) continue;
+    upsertTradeMetadata(env.journalDb, book.id, tradeId, {
+      ...(order.tags === undefined ? {} : { tags: order.tags }),
+      ...(order.note === undefined ? {} : { notes: order.note }),
+    }, nowMs);
+  }
+}
+
 function activeBookWithOrder(env: TradingEnv, nowMs: number, id: string): TradingBook {
   const books = activeBooks(env, nowMs);
   const found = books.IDR.orders.find(o => o.id === id) !== undefined
@@ -299,7 +319,9 @@ export function placePaperOrder(env: TradingEnv, req: PlaceOrderRequest, nowMs =
   const book = activeBooks(env, nowMs)[currencyForCode(req.code)];
   const date = dayOf(req.barTime);
   const previousClose = previousCloseBefore(env.marketDb, req.code, date);
-  runEngine(env, book.id, nowMs, b => placeOrder(b, {
+  const { trigger, cancelIfCloseBelow, expiresOn, targets, stopToEntry, tags, note, origin } = req;
+  const { book: next, result } = runEngine(env, book.id, nowMs, b => placeOrder(b, {
+    trigger, cancelIfCloseBelow, expiresOn, targets, stopToEntry, tags, note, origin,
     code: req.code,
     side: req.side,
     orderType: req.orderType,
@@ -312,6 +334,7 @@ export function placePaperOrder(env: TradingEnv, req: PlaceOrderRequest, nowMs =
     tp: req.tp ?? null,
     previousClose,
   }, { nowMs }));
+  recordEntryNotes(env, next, result, nowMs);
   return getPaperSnapshot(env, nowMs);
 }
 
@@ -607,6 +630,7 @@ export function evaluatePaperTicker(
     settledBefore: req.settledBefore,
     seenAt: req.seenAt,
   }));
+  recordEntryNotes(env, next, result, nowMs);
   const snapshot = getPaperSnapshot(env, nowMs);
   return {
     ...snapshot,
@@ -628,6 +652,7 @@ export function evaluateOpenPaperTickers(env: TradingEnv, nowMs = Date.now()): P
       if (bars.length === 0) continue;
       const { book: next, result } = runEngine(env, book.id, nowMs, b => evaluateBars(b, code, bars, { nowMs }));
       book = next;
+      recordEntryNotes(env, next, result, nowMs);
       if (result !== undefined && result.fills.length > 0) {
         allEvents.push(...legacyFillEventsFromResult(next, result.fills));
       }

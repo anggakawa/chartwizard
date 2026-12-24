@@ -157,7 +157,7 @@ config to copy:
 Both run the app's own `Chartwizard.exe` as the connector, so nothing else needs installing. Turning the switch off closes
 the connection; the agent's next call says Chartwizard isn't open or access is off.
 
-The twenty tools:
+The tools that read (and `set_engine_settings`):
 
 - `get_status`: the latest data date, live bars, the last sync, the app version, and rescan and backtest progress.
 - `list_tickers`: tickers with name and last bar date, matched on code or name.
@@ -182,7 +182,27 @@ The twenty tools:
 - `compare_cohorts`: a paper book's closed trades grouped by setup, symbol, side, exit reason, mistake, emotion or weekday.
 - `get_review`: a paper book's review sheet: leaks, setup stats, unreviewed count and review queue.
 
-The five Journal tools are read-only and free (no Pro licence needed); metadata edits stay in the app.
+- `list_paper_orders`: the paper accounts, waiting orders and open positions.
+- `list_playbooks`: your playbooks and their checklists.
+- `list_price_alerts`: your price alerts, waiting and fired.
+
+The Journal tools are free (no Pro licence needed).
+
+The tools that make changes work only after you also turn on **Let AI agents make changes** in the same section. It is off by
+default, and an agent cannot turn it on. On a server: `chartwizard mcp-write on`.
+
+- `place_paper_order`: a market, limit or stop order in the paper account, with stop loss, take profit, tags and a note. It can
+  wait for a daily candle (`condition`), leave in steps (`targets`, `stopToEntry`), be cancelled by a close below a level
+  (`cancelIfCloseBelow`) and expire (`expiresInSessions`, `expiresOn`).
+- `modify_paper_order`, `cancel_paper_order`, `update_paper_brackets`, `close_paper_position`: manage orders and positions.
+- `update_trade_journal`: a trade's setup, thesis, notes, tags, mistakes, emotions, grade and review status.
+- `update_watchlist`: adds and removes codes.
+- `save_screen`: saves a screen to the Screener.
+- `create_price_alert`, `delete_price_alert`: an alert shows one notification when its price is reached.
+- `sync_now`: starts a sync.
+
+Orders are paper trades: simulated money, never a real order. Those an agent places say "AI agent" in the order panel and carry
+the tag `AI agent` in the journal. Resetting the account, deleting data, the licence and API keys are not available to agents.
 
 What an agent reads is sent to that agent's AI provider.
 

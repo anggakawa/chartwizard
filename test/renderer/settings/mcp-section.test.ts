@@ -8,9 +8,9 @@ import type { McpView } from '../../../src/shared/ipc';
 vi.mock('../../../src/renderer/api', () => ({ api: {} }));
 const { lastUsedText, McpPanel } = await import('../../../src/renderer/settings/McpSection');
 
-const VIEW: McpView = { enabled: false, lastUsed: null, desktopConfig: '{ "mcpServers": {} }', codeCommand: 'claude mcp add chartwizard -- "x"' };
+const VIEW: McpView = { enabled: false, write: false, lastUsed: null, desktopConfig: '{ "mcpServers": {} }', codeCommand: 'claude mcp add chartwizard -- "x"' };
 const panel = (view: Partial<McpView>, pro: boolean) => renderToStaticMarkup(createElement(McpPanel, {
-  view: { ...VIEW, ...view }, pro, busy: false, copied: null, onToggle: () => {}, onCopy: () => {}, onUnlock: () => {},
+  view: { ...VIEW, ...view }, pro, busy: false, copied: null, onToggle: () => {}, onToggleWrite: () => {}, onCopy: () => {}, onUnlock: () => {},
 }));
 
 it('the last use reads as local HH:MM, or Not used yet', () => {

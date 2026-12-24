@@ -13,6 +13,7 @@ import { LicenseSection } from './LicenseSection';
 import { LiveBridgeSection } from './LiveBridgeSection';
 import { DataSection } from './DataSection';
 import { ProvidersSection } from './ProvidersSection';
+import { AlertsSection } from './AlertsSection';
 import { McpSection } from './McpSection';
 import { UpdatesSection } from './UpdatesSection';
 import { buildOverrides, configFields, fieldText, initialEdits, type ConfigField } from './thresholds';
@@ -246,7 +247,8 @@ export const SettingsTab = memo(function SettingsTab({ status }: { status: AppSt
     {
       group: 'Integrations',
       items: [
-        { id: 'settings-mcp', label: 'AI Agents (MCP)', keywords: 'mcp claude desktop code ai agent pipe' },
+        { id: 'settings-mcp', label: 'AI Agents (MCP)', keywords: 'mcp claude desktop code ai agent pipe write changes paper orders' },
+        { id: 'settings-alerts', label: 'Price Alerts', keywords: 'price alert alarm notification' },
         { id: 'settings-live-bridge', label: 'Local Live Bridge', keywords: 'live bridge localhost http quotes orderbook ticks' },
       ],
     },
@@ -444,6 +446,7 @@ export const SettingsTab = memo(function SettingsTab({ status }: { status: AppSt
           <div className="settings-group">
             <div className="settings-group-heading">Integrations</div>
             {matches('settings-mcp') && <div id="settings-mcp" className="settings-anchor"><McpSection status={status} onUnlock={() => jumpTo('settings-pro-research')} /></div>}
+            {matches('settings-alerts') && <div id="settings-alerts" className="settings-anchor"><AlertsSection /></div>}
             {matches('settings-live-bridge') && <div id="settings-live-bridge" className="settings-anchor"><LiveBridgeSection /></div>}
           </div>
         )}

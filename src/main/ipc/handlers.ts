@@ -72,6 +72,7 @@ import { SPARK_BARS, watchQuote, type WatchQuote } from '../../shared/watch-quot
 import { getSnapshotInfo, setSnapshotInfo } from '../db/companies';
 import { checkDbFile, type Db } from '../db/open';
 import { clearPatterns, getIntradayScan, listPatterns } from '../db/patterns';
+import type { PriceAlerts } from '../alerts';
 import { getJson, getSetting, setJson, setSetting } from '../db/settings';
 import { lastRun } from '../db/sync-runs';
 import { listTickers as storedTickers, tickerName, UNIVERSE_TYPE } from '../db/tickers';
@@ -158,6 +159,8 @@ export type HandlerDeps = {
   liveBridge?: LiveBridgeServer;
   /** Checks open paper positions and orders against live quotes; absent where nothing streams. */
   paperWatch?: Pick<PaperWatch, 'changed' | 'seenAt'>;
+  /** The user's price alerts. */
+  alerts?: Pick<PriceAlerts, 'list' | 'create' | 'remove'>;
   /** Follows the watchlist's order books; absent where nothing streams. */
   bookWatch?: Pick<BookWatch, 'changed' | 'readings'>;
   /** Crypto's live prices and order books from the exchanges; absent where nothing streams. */
@@ -629,8 +632,13 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
     ctrl.refreshStatus();
   }
 
+  function alerts(): Pick<PriceAlerts, 'list' | 'create' | 'remove'> {
+    if (!d.alerts) throw new Error('Price alerts are not available in this app.');
+    return d.alerts;
+  }
+
   function mcpView(): McpView {
-    return { enabled: getSetting(db, KEYS.mcpEnabled) === 'on', lastUsed: d.mcp.lastUsed()?.getTime() ?? null, ...d.mcp.snippets };
+    return { enabled: getSetting(db, KEYS.mcpEnabled) === 'on', write: getSetting(db, KEYS.mcpWrite) === 'on', lastUsed: d.mcp.lastUsed()?.getTime() ?? null, ...d.mcp.snippets };
   }
 
   /**
@@ -1317,6 +1325,24 @@ export function createHandlers(d: HandlerDeps): IdxInvoke {
         await d.mcp.setEnabled(false);
       }
       return mcpView();
+    },
+
+    async setMcpWrite(on) {
+      if (typeof on !== 'boolean') throw new Error('Changes by AI agents must be on or off');
+      setSetting(db, KEYS.mcpWrite, on ? 'on' : 'off');
+      return mcpView();
+    },
+
+    async listPriceAlerts() {
+      return alerts().list();
+    },
+
+    async createPriceAlert(req) {
+      return alerts().create(req);
+    },
+
+    async deletePriceAlert(id) {
+      return alerts().remove(id);
     },
 
     async paperGetState() {

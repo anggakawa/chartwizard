@@ -43,7 +43,7 @@ export type WireRequest = { id: number; tool: ToolName | (string & {}); args: un
 export type WireResult = { text: string; png?: string };
 /** Why a call failed, as the app tells the bridge. */
 export type ErrorCode = 'pro_required' | 'invalid_input' | 'no_data' | 'no_sync' | 'render_failed' | 'bad_token'
-  | 'protocol' | 'busy' | 'internal';
+  | 'protocol' | 'busy' | 'internal' | 'write_off';
 /** The app's answer to a `WireRequest` with the same `id`: a result or an error. */
 export type WireAnswer = { id: number; result: WireResult } | { id: number; error: { code: ErrorCode; message: string } };
 
@@ -88,7 +88,7 @@ export function writeLine(socket: Socket, v: unknown): void {
 }
 
 /** What the agent reads when a call fails, as the spec's error table words it; `no_data` has `{code}` for the caller to fill. */
-export const MESSAGES: Record<'not_running' | 'pro_required' | 'no_data' | 'no_sync' | 'closed' | 'protocol' | 'render_failed', string> = {
+export const MESSAGES: Record<'not_running' | 'pro_required' | 'no_data' | 'no_sync' | 'closed' | 'protocol' | 'render_failed' | 'write_off', string> = {
   not_running: 'Chartwizard isn\'t open, or AI agent access is off (Settings → AI agents).',
   pro_required: 'This needs Chartwizard Pro.',
   no_data: 'No data for {code}. Use list_tickers.',
@@ -96,4 +96,5 @@ export const MESSAGES: Record<'not_running' | 'pro_required' | 'no_data' | 'no_s
   closed: 'Chartwizard closed while answering. Open it and try again.',
   protocol: 'Chartwizard was updated. Restart your AI client to reconnect.',
   render_failed: 'The chart image could not be drawn; get_chart_data still works.',
+  write_off: 'The user has not let AI agents make changes. Only they can turn it on, in Chartwizard: Settings → AI agents → Let AI agents make changes.',
 };

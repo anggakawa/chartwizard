@@ -2,7 +2,7 @@
 // No DOM, no Electron, no SQLite, no wall clock (timestamps come from caller context).
 import { dayOf, isMinuteKey, laterKey } from '../bar-time';
 import { marketOf } from '../markets';
-import { idxDateOfEpochMs, idxSettlementDate } from './calendar';
+import { idxDateOfEpochMs, idxSessionAtEpochMs, idxSettlementDate } from './calendar';
 import { calculateFeeBreakdown, currencyScale, notionalMinor, toMinor } from './money';
 import {
   IDX_RULEBOOK_VERSION,
@@ -10,6 +10,7 @@ import {
   isValidLot,
   isValidTick,
   minPriceFor,
+  tickSizeFor,
   priceLimitFor,
 } from './rulebook';
 import type {
@@ -24,6 +25,8 @@ import type {
   IdxBoard,
   ModifyOrderInput,
   OhlcBar,
+  OrderPlan,
+  OrderTarget,
   PositionLot,
   TradingBook,
   TradingCashEntry,
@@ -95,11 +98,14 @@ function assertPositivePrice(price: number, label = 'Price'): void {
   }
 }
 
+const cloneTargets = (x: { targets?: OrderTarget[] }): { targets?: OrderTarget[] } =>
+  (x.targets === undefined ? {} : { targets: x.targets.map(t => ({ ...t })) });
+
 function cloneBook(book: TradingBook): TradingBook {
   return {
     ...book,
-    positions: book.positions.map(p => ({ ...p, lots: p.lots.map(l => ({ ...l })) })),
-    orders: book.orders.map(o => ({ ...o, feeSchedule: { ...o.feeSchedule } })),
+    positions: book.positions.map(p => ({ ...p, lots: p.lots.map(l => ({ ...l })), ...cloneTargets(p) })),
+    orders: book.orders.map(o => ({ ...o, feeSchedule: { ...o.feeSchedule }, ...cloneTargets(o) })),
     trades: book.trades.map(t => ({ ...t })),
     fills: book.fills.map(f => ({ ...f, fees: { ...f.fees } })),
     cashEntries: book.cashEntries.map(c => ({ ...c })),
@@ -279,6 +285,57 @@ function validateBracketTerms(
   if (tp !== null) validateIdxPriceTerms(book, code, tp, date, 'Take profit');
 }
 
+const MAX_TARGETS = 5;
+
+/** The conditions, staged targets and expiry an order asks for, checked; throws INVALID_PLAN. Returns only the fields that are set. */
+function validatePlan(
+  book: TradingBook,
+  code: string,
+  order: { side: TradingOrderSide; orderType: TradingOrderType; qty: number; price: number },
+  plan: OrderPlan,
+  date: number,
+  hasPosition: boolean,
+): OrderPlan {
+  const bad = (message: string): never => { throw new TradingError('INVALID_PLAN', message, { code }); };
+  const waits = plan.trigger !== undefined || plan.cancelIfCloseBelow !== undefined || plan.expiresOn !== undefined;
+  if (waits && order.orderType === 'market') bad('A market order fills at once: a condition, cancel level or expiry needs a limit or stop order');
+  if (plan.trigger !== undefined && plan.trigger.kind !== 'reversal-up') {
+    assertPositivePrice(plan.trigger.price, 'Trigger price');
+  }
+  if (plan.cancelIfCloseBelow !== undefined) assertPositivePrice(plan.cancelIfCloseBelow, 'Cancel level');
+  if (plan.expiresOn !== undefined && plan.expiresOn < date) bad('The order would already have expired');
+  if (plan.targets !== undefined) {
+    const { targets } = plan;
+    if (order.side !== 'buy') bad('Staged targets are for buy orders');
+    if (hasPosition) bad(`There is already a position on ${code}: staged targets are only for a new one`);
+    if (targets.length < 2 || targets.length > MAX_TARGETS) bad(`Give 2 to ${MAX_TARGETS} staged targets`);
+    let before = order.price;
+    let total = 0;
+    for (const t of targets) {
+      if (!(t.price > before)) bad('Staged targets must rise from the entry price');
+      validateIdxPriceTerms(book, code, t.price, date, 'Target');
+      assertPositiveQty(t.qty);
+      if (marketOf(code) === 'IDX' && !isValidLot(t.qty, date)) bad(`Target quantity ${t.qty} is not a whole number of lots`);
+      before = t.price;
+      total += t.qty;
+    }
+    if (Math.abs(total - order.qty) > EPS) bad(`The staged targets add up to ${total}, the order is for ${order.qty}`);
+  }
+  if (plan.stopToEntry === true && plan.targets === undefined) bad('Moving the stop to entry needs staged targets');
+  return {
+    ...(plan.trigger === undefined ? {} : { trigger: { ...plan.trigger } }),
+    ...(plan.cancelIfCloseBelow === undefined ? {} : { cancelIfCloseBelow: plan.cancelIfCloseBelow }),
+    ...(plan.expiresOn === undefined ? {} : { expiresOn: plan.expiresOn }),
+    ...cloneTargets(plan),
+    ...(plan.stopToEntry === true ? { stopToEntry: true } : {}),
+    ...(plan.tags === undefined || plan.tags.length === 0 ? {} : { tags: [...plan.tags] }),
+    ...(plan.note === undefined || plan.note === '' ? {} : { note: plan.note }),
+    ...(plan.origin === undefined ? {} : { origin: plan.origin }),
+  };
+}
+
+const runsLater = (o: OrderPlan, date: number): boolean => o.trigger !== undefined || (o.expiresOn !== undefined && o.expiresOn > date);
+
 function validateIdxTerms(
   book: TradingBook,
   params: {
@@ -290,6 +347,8 @@ function validateIdxTerms(
     board: IdxBoard;
     previousClose: number | undefined;
     position: TradingPosition | null;
+    /** The order waits for a condition or runs past today, so today's ARA/ARB band says nothing about the day it may fill. */
+    laterDays?: boolean;
   },
 ): void {
   const { code, side, qty, price, tradeDate, board, position } = params;
@@ -316,7 +375,7 @@ function validateIdxTerms(
   }
 
   const previousClose = params.previousClose ?? book.lastCloses[code];
-  if (previousClose !== undefined && Number.isFinite(previousClose) && previousClose > 0) {
+  if (params.laterDays !== true && previousClose !== undefined && Number.isFinite(previousClose) && previousClose > 0) {
     const limit = priceLimitFor({ price, board, previousClose, date: tradeDate });
     if (limit && (price < limit.lower || price > limit.upper)) {
       throw new TradingError(
@@ -355,6 +414,9 @@ type ApplyFillParams = {
   tp: number | null;
   feeSchedule: FeeSchedule;
   seenAt?: number;
+  /** Staged targets for the position this fill opens. */
+  targets?: OrderTarget[];
+  stopToEntry?: boolean;
   /** If true, attached brackets that became invalid against the fill price are dropped instead of rejecting. */
   dropInvalidBrackets?: boolean;
 };
@@ -573,6 +635,8 @@ function applyFill(state: FillState, params: ApplyFillParams): TradingFill {
       entryFeesMinor: feesMinor,
       costMinor: notional,
       lots: [{ qty, price, acquiredDate: params.tradeDate, settleDate: lotSettleDate }],
+      ...(tp !== null ? cloneTargets(params) : {}),
+      ...(tp !== null && params.stopToEntry === true ? { stopToEntry: true } : {}),
     };
     draft.positions.push(position);
 
@@ -643,6 +707,7 @@ function applyFill(state: FillState, params: ApplyFillParams): TradingFill {
     existing.entryFeesMinor += feesMinor;
     existing.lots.push({ qty, price, acquiredDate: params.tradeDate, settleDate: lotSettleDate });
     existing.sl = newSl;
+    if (newTp !== existing.tp) delete existing.targets;
     existing.tp = newTp;
     existing.lastEvalBarTime = laterKey(existing.lastEvalBarTime, filledAt);
 
@@ -1003,13 +1068,17 @@ export function placeOrder(
     tradeDate,
     board,
     previousClose: req.previousClose,
+    laterDays: runsLater(req, tradeDate),
     position: existingPos,
   });
 
-  if (orderType !== 'market') {
+  const plan = validatePlan(book, code, { side, orderType, qty: req.qty, price: req.price }, req, tradeDate, existingPos !== null);
+  const tpPrice = plan.targets?.[0].price ?? req.tp ?? null;
+  // A conditional order's price is compared with the market once its condition is met, not today.
+  if (orderType !== 'market' && plan.trigger === undefined) {
     validatePendingPrice(side, orderType, req.price, req.currentPrice);
   }
-  validateBracketTerms(book, code, orderPosSide, req.price, req.sl ?? null, req.tp ?? null, tradeDate);
+  validateBracketTerms(book, code, orderPosSide, req.price, req.sl ?? null, tpPrice, tradeDate);
 
   const schedule = book.feeSchedule;
   const notional = notionalMinor(req.qty, req.price, book.currency);
@@ -1041,6 +1110,8 @@ export function placeOrder(
   const lastEval = req.seenAt === undefined ? req.barTime : laterKey(req.barTime, req.seenAt);
   const orderId = idGen();
   const baseOrder = {
+    ...plan,
+    ...(plan.trigger === undefined && plan.cancelIfCloseBelow === undefined ? {} : { checkedThrough: dayOf(lastEval) }),
     id: orderId,
     bookId: book.id,
     code,
@@ -1049,7 +1120,7 @@ export function placeOrder(
     qty: req.qty,
     price: req.price,
     sl: req.sl ?? null,
-    tp: req.tp ?? null,
+    tp: tpPrice,
     createdAt: req.barTime,
     createdAtMs: nowMs,
     updatedAtMs: nowMs,
@@ -1063,7 +1134,7 @@ export function placeOrder(
     rulebookVersion: book.rulebookVersion,
     feeSchedule: { ...schedule },
     reserveMinor: 0,
-  } as const;
+  };
 
   const placedPayload = {
     orderId,
@@ -1073,14 +1144,13 @@ export function placeOrder(
     qty: req.qty,
     price: req.price,
     sl: req.sl ?? null,
-    tp: req.tp ?? null,
+    tp: tpPrice,
+    ...plan,
   };
 
   if (orderType !== 'market') {
     const order: TradingOrder = {
       ...baseOrder,
-      sl: req.sl ?? null,
-      tp: req.tp ?? null,
       status: 'open',
       reserveMinor: side === 'buy' ? required : 0,
     };
@@ -1097,8 +1167,6 @@ export function placeOrder(
   // Market order: accept and fill immediately at req.price.
   const order: TradingOrder = {
     ...baseOrder,
-    sl: req.sl ?? null,
-    tp: req.tp ?? null,
     status: 'filled',
     filledQty: req.qty,
     avgFillPrice: req.price,
@@ -1144,6 +1212,8 @@ export function placeOrder(
       reason: classification.reason,
       sl: order.sl,
       tp: order.tp,
+      ...cloneTargets(plan),
+      stopToEntry: plan.stopToEntry,
       feeSchedule: order.feeSchedule,
       seenAt: req.seenAt,
     },
@@ -1180,6 +1250,11 @@ export function modifyOrder(
 
   assertPositiveQty(qty);
   assertPositivePrice(price);
+  // Staged targets stand for their own quantities and prices, so an edit of either replaces them with one target.
+  const keepsTargets = order.targets !== undefined && tp === order.tp;
+  if (keepsTargets && Math.abs(qty - order.qty) > EPS) {
+    throw new TradingError('INVALID_PLAN', 'This order has staged targets: cancel it and place a new one to change its quantity', { orderId: order.id });
+  }
 
   const tradeDate = ctx?.tradeDate ?? req.tradeDate
     ?? (ctx?.nowMs !== undefined ? idxDateOfEpochMs(ctx.nowMs) : dayOf(order.createdAt));
@@ -1192,10 +1267,12 @@ export function modifyOrder(
     tradeDate,
     board: order.board,
     previousClose: req.previousClose,
+    laterDays: runsLater(order, tradeDate),
     position: existingPos,
   });
 
-  if (currentPrice !== undefined && Number.isFinite(currentPrice) && currentPrice > 0) {
+  const waiting = order.trigger !== undefined && order.armedAt === undefined;
+  if (!waiting && currentPrice !== undefined && Number.isFinite(currentPrice) && currentPrice > 0) {
     validatePendingPrice(order.side, order.orderType, price, currentPrice);
   }
 
@@ -1231,6 +1308,10 @@ export function modifyOrder(
   target.qty = qty;
   target.sl = sl;
   target.tp = tp;
+  if (!keepsTargets) {
+    delete target.targets;
+    delete target.stopToEntry;
+  }
   target.reserveMinor = newReserve;
   target.lastEvalBarTime = req.seenAt === undefined
     ? order.lastEvalBarTime
@@ -1318,6 +1399,10 @@ export function updateBrackets(
   const next = cloneBook(book);
   const target = next.positions[posIdx];
   target.sl = req.sl;
+  if (req.tp !== target.tp) {
+    delete target.targets;
+    delete target.stopToEntry;
+  }
   target.tp = req.tp;
   if (req.seenAt !== undefined) {
     target.lastEvalBarTime = laterKey(target.lastEvalBarTime, req.seenAt);
@@ -1442,6 +1527,17 @@ function checkOrderBar(order: TradingOrder, bar: OhlcBar): number | null {
   return null;
 }
 
+/** The minute of the day (WIB) from which the day's IDX bar is final: closing and post-trading are over. */
+const IDX_DAY_FINAL_MINUTE = 16 * 60 + 30;
+
+/** Whether the daily bar of `date` can no longer change, so its close may arm or cancel an order. */
+function isFinalDay(code: string, date: number, settledBefore: number, nowMs: number): boolean {
+  if (date < dayOf(settledBefore)) return true;
+  if (nowMs <= 0 || marketOf(code) !== 'IDX') return false;
+  const now = idxSessionAtEpochMs(nowMs);
+  return now.date > date || (now.date === date && now.minuteOfDay >= IDX_DAY_FINAL_MINUTE);
+}
+
 export function evaluateBars(
   book: TradingBook,
   code: string,
@@ -1475,6 +1571,40 @@ export function evaluateBars(
     return bars.find(b => isMinuteKey(b.t) && dayOf(b.t) === bar.t && hits(b))?.t ?? bar.t;
   }
 
+  function closeUnfilled(order: TradingOrder, status: 'expired' | 'cancelled', reason: string, at: number): void {
+    order.status = status;
+    order.rejectReason = reason;
+    order.updatedAtMs = nowMs;
+    order.closedAtMs = nowMs;
+    events.push(makeEvent(status === 'expired' ? 'order.expired' : 'order.cancelled', at, nowMs, {
+      orderId: order.id, code: upper, side: order.side, qty: order.qty, price: order.price, reason,
+    }));
+    changed = true;
+  }
+
+  /** Checks a finished day's close against the trigger and cancel level of each waiting order. */
+  function checkClose(bar: OhlcBar, prev: OhlcBar | null): void {
+    for (const order of draft.orders) {
+      if (order.code !== upper || order.status !== 'open' || order.checkedThrough === undefined) continue;
+      // Days are checked in turn: with a day missing in between, as in a chart's short view, the next full pass takes over.
+      if (bar.t <= order.checkedThrough || prev === null || prev.t > order.checkedThrough) continue;
+      order.checkedThrough = bar.t;
+      changed = true;
+      if (order.cancelIfCloseBelow !== undefined && bar.c < order.cancelIfCloseBelow * (1 - TOL)) {
+        closeUnfilled(order, 'cancelled', 'CLOSE_BELOW', bar.t);
+        continue;
+      }
+      const { trigger } = order;
+      if (trigger === undefined || order.armedAt !== undefined) continue;
+      const met = trigger.kind === 'reversal-up' ? bar.c > bar.o && bar.c > prev.c
+        : trigger.kind === 'close-above' ? bar.c > trigger.price : bar.c < trigger.price;
+      if (!met) continue;
+      order.armedAt = bar.t;
+      order.lastEvalBarTime = laterKey(order.lastEvalBarTime, bar.t);
+      events.push(makeEvent('order.armed', bar.t, nowMs, { orderId: order.id, code: upper, trigger, close: bar.c }));
+    }
+  }
+
   function step(
     bar: OhlcBar,
     due: (lastEvalTime: number) => boolean,
@@ -1484,6 +1614,7 @@ export function evaluateBars(
     // 1. Evaluate open position SL/TP first.
     const pos = draft.positions.find(p => p.code === upper) ?? null;
     if (pos && due(pos.lastEvalBarTime)) {
+      const entry = pos.avgEntry;
       const hit = checkPositionBar(pos, bar);
       if (settled) {
         const trade = draft.trades.find(t => t.id === pos.tradeId && t.status === 'open');
@@ -1509,22 +1640,51 @@ export function evaluateBars(
       if (hit) {
         const barTime = laterKey(hitTime(bar, b => checkPositionBar(pos, b)?.reason === hit.reason), pos.openedAt);
         const tradeDate = opts?.tradeDate ?? dayOf(barTime);
-        applyFill(state, {
-          code: upper,
-          side: pos.side === 'long' ? 'sell' : 'buy',
-          qty: pos.qty,
-          price: hit.price,
-          barTime,
-          tradeDate,
-          nowMs,
-          idGen,
-          orderId: null,
-          fillKind: hit.reason === 'sl' ? 'exit-sl' : 'exit-tp',
-          reason: hit.reason,
-          sl: null,
-          tp: null,
-          feeSchedule: draft.feeSchedule,
-        });
+        const exit = (qty: number, price: number): void => {
+          applyFill(state, {
+            code: upper,
+            side: pos.side === 'long' ? 'sell' : 'buy',
+            qty,
+            price,
+            barTime,
+            tradeDate,
+            nowMs,
+            idGen,
+            orderId: null,
+            fillKind: hit.reason === 'sl' ? 'exit-sl' : 'exit-tp',
+            reason: hit.reason,
+            sl: null,
+            tp: null,
+            feeSchedule: draft.feeSchedule,
+          });
+        };
+        if (hit.reason === 'sl' || pos.targets === undefined) {
+          exit(pos.qty, hit.price);
+        } else {
+          // Every staged target this bar reached fills, each at its price or at the open after a gap; the last takes the rest.
+          const ahead = [...pos.targets];
+          while (ahead.length > 0 && gte(bar.h, ahead[0].price)) {
+            const t = ahead.shift() as OrderTarget;
+            exit(ahead.length === 0 ? pos.qty : Math.min(t.qty, pos.qty), Math.max(bar.o, t.price));
+            if (!draft.positions.includes(pos)) break;
+          }
+          if (draft.positions.includes(pos)) {
+            pos.tp = ahead[0].price;
+            if (ahead.length > 1) pos.targets = ahead;
+            else delete pos.targets;
+            if (pos.stopToEntry === true) {
+              const tick = marketOf(upper) === 'IDX' ? tickSizeFor(entry, tradeDate) : 0;
+              const stop = tick > 0 ? Math.floor(entry / tick + EPS) * tick : entry;
+              if (pos.sl === null || pos.sl < stop) pos.sl = stop;
+              delete pos.stopToEntry;
+            }
+            // The new stop counts from the next bar: this one was at the target, not at the entry.
+            pos.lastEvalBarTime = laterKey(pos.lastEvalBarTime, barTime);
+            events.push(makeEvent('brackets.updated', barTime, nowMs, {
+              positionId: pos.id, code: upper, side: pos.side, sl: pos.sl, tp: pos.tp, refPrice: hit.price,
+            }));
+          }
+        }
         changed = true;
       } else if (settled) {
         pos.lastEvalBarTime = bar.t;
@@ -1537,6 +1697,12 @@ export function evaluateBars(
     for (const snapshot of pending) {
       const liveOrder = draft.orders.find(o => o.id === snapshot.id);
       if (!liveOrder || liveOrder.status !== 'open') continue;
+      if (liveOrder.expiresOn !== undefined && dayOf(bar.t) > liveOrder.expiresOn) {
+        closeUnfilled(liveOrder, 'expired', 'EXPIRED', liveOrder.expiresOn);
+        continue;
+      }
+      // Not armed yet: the bar is not marked as seen, as the day it belongs to may still fill the order once it is.
+      if (liveOrder.trigger !== undefined && (liveOrder.armedAt === undefined || dayOf(bar.t) <= dayOf(liveOrder.armedAt))) continue;
       if (!due(liveOrder.lastEvalBarTime)) continue;
       const fillPrice = checkOrderBar(liveOrder, bar);
       if (fillPrice !== null) {
@@ -1546,11 +1712,17 @@ export function evaluateBars(
         const incomingSide: TradingPositionSide = liveOrder.side === 'buy' ? 'long' : 'short';
 
         let sl = liveOrder.sl;
-        let tp = liveOrder.tp;
+        // Added to a position made meanwhile, staged targets no longer fit: that position keeps its own.
+        let tp = liveOrder.targets !== undefined && posBefore !== null ? null : liveOrder.tp;
         try {
           validateBrackets(incomingSide, fillPrice, sl, tp);
         } catch (err) {
           if (err instanceof TradingError && err.code === 'INVALID_BRACKETS') {
+            // An agent's order that opens beyond its stop or target is dropped: nobody is watching a position without a stop.
+            if (liveOrder.origin === 'agent') {
+              closeUnfilled(liveOrder, 'cancelled', 'GAP_PAST_BRACKETS', barTime);
+              continue;
+            }
             sl = null;
             tp = null;
           } else {
@@ -1627,6 +1799,8 @@ export function evaluateBars(
           reason: classification.reason,
           sl,
           tp,
+          ...(posBefore === null ? cloneTargets(liveOrder) : {}),
+          stopToEntry: posBefore === null ? liveOrder.stopToEntry : undefined,
           feeSchedule: liveOrder.feeSchedule,
           seenAt,
           dropInvalidBrackets: true,
@@ -1639,6 +1813,7 @@ export function evaluateBars(
     }
   }
 
+  let prevDay: OhlcBar | null = null;
   for (const bar of bars) {
     step(
       bar,
@@ -1646,6 +1821,9 @@ export function evaluateBars(
       bar.t < settledBefore,
       bar === last ? opts?.seenAt : undefined,
     );
+    if (isMinuteKey(bar.t)) continue;
+    if (isFinalDay(upper, bar.t, settledBefore, nowMs)) checkClose(bar, prevDay);
+    prevDay = bar;
   }
   const seenAt = opts?.seenAt;
   // After a fill above, the next price decides: this one may be the very price that filled.

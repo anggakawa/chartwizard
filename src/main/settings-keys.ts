@@ -34,6 +34,10 @@ export const KEYS = {
   addonDevMode: 'addons.devMode',
   /** 'on' when AI agents may read the app's data over MCP (Pro only to turn on); any other value, or none, is off. */
   mcpEnabled: 'mcp.enabled',
+  /** 'on' when AI agents may also change things: paper orders, journal, watchlist, screens, alerts, sync; any other value, or none, is off. */
+  mcpWrite: 'mcp.write',
+  /** JSON `PriceAlert[]`. */
+  priceAlerts: 'alerts.price',
   /** 'on' when foreign flow is turned on; any other value, or none, is off. */
   flowEnabled: 'flow.enabled',
   /** The `FLOW_NOTICE_VERSION` the user agreed to; any other value, or none, is not agreed. */
